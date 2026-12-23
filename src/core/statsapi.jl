@@ -145,6 +145,7 @@ const _MEM_STAT_MODEL_UNION = Union{
     QuantileFAVAR, QuantileFactorPanelModel,
     RIEstimationResult, RILogitModel,
     LeontiefModel, GhoshModel, SVARModel,
+    MIPooledModel,
 }
 
 StatsAPI.coeftable(m::_MEM_STAT_MODEL_UNION; level::Real=default_ci_level(m)) =
@@ -795,3 +796,34 @@ end
 # Also allow `fit(VARModel, d::TimeSeriesData, p::Int; kwargs...)` cleanly without
 # colliding with existing `fit(::Type{VARModel}, Y::AbstractMatrix, p::Int)`.
 StatsAPI.fit(::Type{VARModel}, d::TimeSeriesData, p::Int; kwargs...) = estimate_var(d, p; kwargs...)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. Policy Counterfactual Optimality & Modesty Inference (#1120)
+# ─────────────────────────────────────────────────────────────────────────────
+
+StatsAPI.isfitted(::Union{OPPResult,ConstrainedOPPResult,ModestyDiagnostic}) = true
+StatsAPI.islinear(::Union{OPPResult,ConstrainedOPPResult}) = false
+StatsAPI.coef(r::OPPResult) = r.delta
+StatsAPI.coef(cr::ConstrainedOPPResult) = cr.result.delta
+StatsAPI.coefnames(r::OPPResult) = r.shock_labels
+StatsAPI.coefnames(cr::ConstrainedOPPResult) = cr.result.shock_labels
+
+function StatsAPI.vcov(r::OPPResult)
+    w = _opp_wald(r)
+    w.Sigma === nothing && throw(ArgumentError(
+        "vcov(::OPPResult) requires simulation draws from estimate_opp(...); point-only opp(...) carries no covariance matrix"))
+    return w.Sigma
+end
+StatsAPI.vcov(cr::ConstrainedOPPResult) = StatsAPI.vcov(cr.result)
+
+function StatsAPI.stderror(r::OPPResult{T}) where {T<:AbstractFloat}
+    S = StatsAPI.vcov(r)
+    return T[sqrt(max(zero(T), S[i, i])) for i in axes(S, 1)]
+end
+StatsAPI.stderror(cr::ConstrainedOPPResult) = StatsAPI.stderror(cr.result)
+
+StatsAPI.dof(r::OPPResult) = r.wald_df
+StatsAPI.dof(cr::ConstrainedOPPResult) = cr.result.wald_df
+
+StatsAPI.pvalue(md::ModestyDiagnostic) = md.mahalanobis_pvalue
+StatsAPI.dof(md::ModestyDiagnostic) = md.mahalanobis_df

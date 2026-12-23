@@ -2,24 +2,6 @@
 
 Linear-Gaussian unobserved components and state-space models decompose observed macroeconomic series into latent trends, drifting slopes, cycles, and time-varying regression parameters via exact Kalman filtering and Rauch-Tung-Striebel smoothing. This page documents general [`StateSpaceModel`](@ref) specifications, maximum likelihood estimation ([`estimate_statespace`](@ref)), canonical structural wrappers ([`estimate_local_level`](@ref), [`estimate_local_linear_trend`](@ref), [`estimate_tvp_reg`](@ref)), asymptotic Riccati analysis ([`steady_state_kalman`](@ref)), and multi-step forecasting ([`forecast`](@ref)).
 
-```@setup uc_ssm
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Annual Nile river flow at Aswan (Durbin-Koopman canonical local-level benchmark)
-y_nile = vec(to_matrix(load_example(:nile)))
-
-# Quarterly U.S. real GDP (100 × log GDPC1) for local linear trend extraction
-qd = load_example(:fred_qd)
-y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
-
-# Time-varying parameter regression benchmark with drifting slope
-T_tvp  = 120
-x_tvp  = randn(rng, T_tvp, 1)
-beta_t = cumsum(0.05 .* randn(rng, T_tvp)) .+ 1.0
-y_tvp  = 0.5 .+ beta_t .* x_tvp[:, 1] .+ 0.3 .* randn(rng, T_tvp)
-```
-
 ## Syntax
 
 ```julia
@@ -37,6 +19,9 @@ ss_mle   = estimate_statespace(y, build, θ0; init_mode=:kappa, kappa=1e6,
 # Canonical unobserved-components wrappers
 ss_ll    = estimate_local_level(y; init_mode=:kappa, kappa=1e6)
 ss_llt   = estimate_local_linear_trend(y; init_mode=:kappa, kappa=1e6)
+ss_bsm   = estimate_basic_structural(y; s=nothing, seasonal=:dummy,
+                                     init_mode=:kappa, kappa=1e6,
+                                     max_iter=1000, tol=nothing)
 ss_tvp   = estimate_tvp_reg(y, X; include_intercept=true, init_mode=:kappa,
                             kappa=1e6, max_iter=1000, tol=default_abstol(Float64))
 
@@ -47,17 +32,15 @@ fc       = forecast(ss_ll, h; conf_level=DEFAULT_CI_MACRO)
 
 ## Quick Start
 
-Estimate the textbook Durbin-Koopman local-level model on the annual Nile river flow series (`load_example(:nile)`) and inspect the maximum likelihood variance estimates and standardized residual diagnostics:
+Estimate the textbook Durbin-Koopman local-level model on the annual Nile river flow series (`load_example(:nile)`), inspect the maximum likelihood variance estimates and standardized residual diagnostics, and generate a six-year-ahead forecast with analytical state-space uncertainty bands:
 
 ```@example uc_ssm
+using MacroEconometricModels, Dates, Statistics
+
+y_nile = vec(to_matrix(load_example(:nile)))
 ss_nile = estimate_local_level(y_nile)
-report(ss_nile)
-```
-
-Generate a six-year-ahead forecast with analytical state-space uncertainty bands:
-
-```@example uc_ssm
 fc_nile = forecast(ss_nile, 6)
+report(ss_nile)
 report(fc_nile)
 ```
 
@@ -89,11 +72,28 @@ where:
 
 ### Local Linear Trend on Quarterly Real GDP
 
-Fitting [`estimate_local_linear_trend`](@ref) to quarterly U.S. real GDP (`100 * log(GDPC1)` from `:fred_qd`) extracts both a smooth stochastic level and a time-varying trend growth rate ``\nu_t`` tracking the post-1970s and post-2000s productivity slowdowns:
+Fitting [`estimate_local_linear_trend`](@ref) to quarterly US real GDP (`100 * log(GDPC1)` from `:fred_qd` [mccracken_ng2020](@cite)) extracts both a smooth stochastic level and a time-varying trend growth rate ``\nu_t`` tracking the post-1970s and post-2000s productivity slowdowns:
 
 ```@example uc_ssm
+qd = load_example(:fred_qd)
+y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
+
 ss_gdp = estimate_local_linear_trend(y_gdp)
 report(ss_gdp)
+```
+
+### Basic Structural Model on Not-Seasonally-Adjusted GDP
+
+Passing quarterly BEA not-seasonally-adjusted real GDP (`ND000334Q` from `:us_nsa_q` [census_bea_nsa](@cite)) as a `TimeSeriesData` container allows [`estimate_basic_structural`](@ref) to infer seasonal period `s = 4` automatically and jointly estimate irregular, level, slope, and seasonal state-innovation variances:
+
+```@example uc_ssm
+nsa_q = load_example(:us_nsa_q)
+y_nsa_q = TimeSeriesData(100.0 .* log.(nsa_q[:, "ND000334Q"]);
+                         varname="log_gdp_nsa", frequency=Quarterly,
+                         dates=dates(nsa_q))
+
+ss_bsm = estimate_basic_structural(y_nsa_q)
+report(ss_bsm)
 ```
 
 ### Custom Parametric State-Space Builder
@@ -117,12 +117,18 @@ ss_custom = estimate_statespace(y_nile_dm, build_ar_noise, [log(12000.0), atanh(
 report(ss_custom)
 ```
 
-### Time-Varying Parameter Regression
+### Time-Varying US Phillips Curve
 
-[`estimate_tvp_reg`](@ref) estimates observation noise ``\sigma_\varepsilon^2`` and diagonal state-innovation variances for every drifting regression coefficient by MLE and stores the full smoothed coefficient path in `smoothed_state`:
+[`estimate_tvp_reg`](@ref) estimates observation noise ``\sigma_\varepsilon^2`` and diagonal state-innovation variances for every drifting regression coefficient by MLE and stores the full smoothed coefficient path in `smoothed_state`. Fitting quarterly US GDP-deflator inflation (`infl`) on the output gap (`ygap`) from `:mp_shocks` [mckay_wolf2023](@cite) tracks both the drifting inflation anchor (``\alpha_t``) and the flattening Phillips-curve slope (``\beta_t``) over 1969Q1–2015Q3:
 
 ```@example uc_ssm
-ss_tvp = estimate_tvp_reg(y_tvp, x_tvp; tol=1e-4)
+mp_pc = dropna(load_example(:mp_shocks)[:, ["ygap", "infl"]])
+pc_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+y_infl_ts = TimeSeriesData(mp_pc[:, "infl"]; varname="infl",
+                           frequency=Quarterly, dates=pc_dates)
+X_ygap = to_matrix(mp_pc[:, ["ygap"]])
+
+ss_tvp = estimate_tvp_reg(y_infl_ts, X_ygap; tol=1e-4)
 report(ss_tvp)
 ```
 
@@ -150,8 +156,10 @@ On the Nile series, `estimate_local_level` recovers the textbook [durbin_koopman
 | `param_names` | `Union{Nothing,AbstractVector}` | `nothing` | Labels for unconstrained hyper-parameters ``\theta`` in parametric `StateSpaceModel` |
 | `theta_transform` | `Function` | `identity` | Post-MLE map transforming ``\hat{\theta}`` for storage and display in `report` |
 | `display_names` | `Union{Nothing,AbstractVector}` | `nothing` | Optional labels overriding `param_names` in `report` |
+| `s` | `Union{Nothing,Int}` | `nothing` | Seasonal period in `estimate_basic_structural` (`nothing` infers `4`/`12` from `TimeSeriesData`) |
+| `seasonal` | `Symbol` | `:dummy` | Seasonal state representation in `estimate_basic_structural`: `:dummy` or `:trigonometric` |
 | `include_intercept` | `Bool` | `true` | Prepend a time-varying intercept column to `X` in `estimate_tvp_reg` |
-| `max_iter` | `Int` | `1000` | Maximum L-BFGS iterations in `estimate_statespace` and `estimate_tvp_reg` |
+| `max_iter` | `Int` | `1000` | Maximum L-BFGS iterations in `estimate_statespace`, `estimate_basic_structural`, and `estimate_tvp_reg` |
 | `tol` | `Union{Nothing,Real}` | `nothing` (`default_abstol(Float64)` in `estimate_tvp_reg`) | Gradient convergence tolerance for L-BFGS MLE |
 | `conf_level` | `Real` | `DEFAULT_CI_MACRO` (`0.68`) | Prediction-interval coverage probability in `(0, 1)` for `forecast` |
 

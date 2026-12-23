@@ -1,15 +1,6 @@
 # [Sequence-Space General Equilibrium](@id sequence_space_jacobian)
 
-Sequence-space perturbation computes exact first-order general-equilibrium aggregate dynamics of heterogeneous-agent economies with arbitrary block DAGs in milliseconds by exploiting the fake-news algorithm [auclert_etal2021](@cite). **MacroEconometricModels.jl** solves multi-block `Economy` DAGs—combining `@agent` populations, `@block` aggregate equations, and external custom blocks—via `solve(econ, SSJ(...))`, `economy_ssj_jacobian`, and `combine_blocks`, building a Ho–Kalman minimal state-space realization (`SSJEconomySolution`) for `irf`, `fevd`, and `simulate` alongside full nonlinear MIT-shock shooting (`transition`).
-
-```@setup ssj_ge
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-econ_ks = Presets.krusell_smith(; n_a=24, n_e=2, a_max=800.0)
-ss_ks = steady_state(econ_ks; unknowns=[:K], targets=[:asset_mkt],
-                     bounds=(1.0, 80.0), tol=1e-4, max_iter=35)
-```
+Sequence-space perturbation computes exact first-order general-equilibrium aggregate dynamics of heterogeneous-agent economies with arbitrary block DAGs in milliseconds by exploiting the fake-news algorithm [auclert_etal2021](@cite). **MacroEconometricModels.jl** solves multi-block `@agent` and `@block` `Economy` DAGs via `solve(econ, SSJ(...))`, `economy_ssj_jacobian`, and `combine_blocks`, building a Ho–Kalman minimal state-space realization (`SSJEconomySolution`) for `irf`, `fevd`, and `simulate` alongside full nonlinear MIT-shock shooting (`transition`).
 
 ## Syntax
 
@@ -19,13 +10,13 @@ sol = solve(econ::Economy, SSJ(; T_horizon=300, n_reduced=30, eps=1e-4); ss=ss)
 sol = solve(econ::Economy; method=:ssj, T_horizon=300, n_reduced=30, ss=ss)
 ge  = economy_ssj_jacobian(econ::Economy, T_horizon::Int;
                            unknowns=..., targets=..., shocks=...,
-                           exogenous=..., ss=nothing, eps=1e-4)
+                           exogenous=..., eps=1e-5)
 
 # Post-solution dynamics and nonlinear MIT transitions
 ir  = irf(sol::SSJEconomySolution, horizon)
 fv  = fevd(sol::SSJEconomySolution, horizon)
 sim = simulate(sol::SSJEconomySolution, T_periods; rng=Random.default_rng())
-tr  = transition(econ::Economy, shock_path; ss=ss, tol=1e-5, max_iter=15)
+tr  = transition(econ::Economy, shock_paths::AbstractDict; ss=ss, tol=1e-5, max_iter=15)
 
 # Lower-level SimpleBlock / HetBlock sequence-space assembly
 mod = combine_blocks(blocks::AbstractSSJBlock...; name=:ssj_model, ss_tol=1e-6)
@@ -33,17 +24,66 @@ mod = combine_blocks(blocks::AbstractSSJBlock...; name=:ssj_model, ss_tol=1e-6)
 
 ## Quick Start
 
-Solve the first-order sequence-space general-equilibrium dynamics of the Krusell–Smith incomplete-markets economy and display the reduced state-space summary:
+Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) in `@agent` and `@block`, solve its stationary equilibrium, compute the first-order sequence-space solution, and display the general-equilibrium impulse responses of aggregate capital, output, consumption, and factor prices to a total factor productivity shock:
 
 ```@example ssj_ge
-sol_ssj = solve(econ_ks, SSJ(; T_horizon=12, n_reduced=4); ss=ss_ks)
+using MacroEconometricModels
+hh_ks = @agent SSJKSHousehold begin
+    @time discrete infinite
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta  = 0.98
+        sigma = 1.0
+    end
+    @states begin
+        @state a ∈ [0.0, 600.0] grid=GeometricGrid(60)
+    end
+    @shocks begin
+        e ~ Rouwenhorst(0.90, 0.20, 5; sigma_is=:unconditional)
+    end
+    @controls c
+    @objective discount=beta flow=log(c)
+    @transition begin
+        a' = (1.0 + r) * a + w * e - c
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+
+firms_ks = @block SSJKSFirms begin
+    @inputs K, Z
+    @outputs r, w, Y
+    @parameters begin
+        alpha = 0.36
+        delta = 0.025
+    end
+    @equations begin
+        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha
+    end
+end
+
+mkt_ks = @block SSJKSAssetMkt begin
+    @inputs A, K
+    @outputs asset_mkt
+    @equations begin
+        :asset_mkt => asset_mkt[t] = A[t] - K[t]
+    end
+end
+
+econ_ks = Economy(firms_ks, hh_ks, mkt_ks;
+    name=:ks_ssj,
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.0, 80.0),
+    shock_rho=0.95, shock_sigma=0.007)
+ss_ks = steady_state(econ_ks; tol=1e-9, max_iter=80)
+sol_ssj = solve(econ_ks, SSJ(; T_horizon=40, n_reduced=8); ss=ss_ks)
 report(sol_ssj)
-```
-
-Compute and display the general-equilibrium impulse responses of aggregate capital, output, consumption, and factor prices to a total factor productivity shock:
-
-```@example ssj_ge
-ir_ssj = irf(sol_ssj, 10)
+ir_ssj = irf(sol_ssj, 12)
 report(ir_ssj)
 ```
 
@@ -73,16 +113,117 @@ where:
 
 ## Empirical Usage
 
-### One-Asset HANK Monetary Dynamics
+### Sticky-Wage Monetary-Fiscal HANK
 
-Solve a one-asset Heterogeneous-Agent New Keynesian (`Presets.one_asset_hank`) economy with sticky nominal prices and monetary policy shocks via `SSJ` [kaplan_moll_violante2018, auclert_etal2021](@cite):
+Build a transparent one-asset Heterogeneous-Agent New Keynesian (HANK) economy following [auclert_etal2021](@citet) with nominal wage rigidity, an active Taylor monetary policy rule, a Fisher real-rate relation, a balanced-budget government issuing real liquid bonds ``\bar{B} = 2.5`` financed by lump-sum taxes ``\tau_t = G_t + r_t \bar{B}``, and three aggregate shocks (nominal monetary policy ``\varepsilon^m_t``, government spending ``G_t``, and productivity ``Z_t``). Pin down the exact steady-state real interest rate ``r^*`` clearing the liquid bond market at ``Y = 1, G = 0.20``, close the sticky-wage policy and Phillips-curve blocks around `(r_star, chi_star)`, solve the two-unknown (`Y`, `pi`), three-shock (`eps_m`, `G`, `Z`) sequence-space general equilibrium, and compute the impulse responses across all nine endogenous observables:
 
 ```@example ssj_ge
-econ_hank = Presets.one_asset_hank(; n_a=24, n_e=2)
-ss_hank = steady_state(econ_hank; tol=1e-4, max_iter=35)
-sol_hank = solve(econ_hank, SSJ(; T_horizon=12, n_reduced=4); ss=ss_hank)
+hh_hank = @agent ABRSHousehold begin
+    @time discrete infinite
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta  = 0.98
+        sigma = 1.0
+    end
+    @states begin
+        @state a ∈ [0.0, 120.0] grid=GeometricGrid(60)
+    end
+    @shocks begin
+        e ~ Rouwenhorst(0.90, 0.20, 5; sigma_is=:unconditional)
+    end
+    @controls c
+    @objective discount=beta flow=log(c)
+    @transition begin
+        a' = (1.0 + r) * a + w * e - c
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+
+tax_init = @block NetIncomeInit begin
+    @inputs r, G
+    @outputs w
+    @parameters begin
+        B_bar = 2.5
+    end
+    @equations begin
+        :w => w[t] = 1.0 - G[t] - r[t] * B_bar
+    end
+end
+
+mkt_init = @block BondMarketInit begin
+    @inputs A
+    @outputs bond_res
+    @parameters begin
+        B_bar = 2.5
+    end
+    @equations begin
+        :bond_res => bond_res[t] = A[t] - B_bar
+    end
+end
+
+econ_init = Economy(tax_init, hh_hank, mkt_init;
+    name=:hank_bond_init,
+    unknowns=[:r], targets=[:bond_res], ge_shocks=[:G],
+    exogenous=(G=0.20,), bounds=(-0.02, 0.0195))
+ss_init = steady_state(econ_init; tol=1e-9, max_iter=80)
+r_star = ss_init[:r]
+chi_star = 1.0 / (1.2 * ss_init[:C])
+report(ss_init)
+
+hank_policy = @block HankPolicy begin
+    @inputs Y, pi, G, eps_m, Z
+    @outputs i_nom, r, N, tau, w
+    @parameters begin
+        r_ss   = r_star
+        B_bar  = 2.5
+        phi_pi = 1.5
+        phi_y  = 0.125
+        Y_ss   = 1.0
+    end
+    @equations begin
+        :i_nom => i_nom[t] = r_ss + phi_pi * pi[t] + phi_y * (Y[t] - Y_ss) + eps_m[t]
+        :r     => r[t] = i_nom[t] - pi[t + 1]
+        :N     => N[t] = Y[t] / Z[t]
+        :tau   => tau[t] = G[t] + r[t] * B_bar
+        :w     => w[t] = Y[t] - tau[t]
+    end
+end
+
+hank_clear = @block HankClearing begin
+    @inputs A, C, N, Z, pi
+    @outputs bond_mkt, nkpc_res
+    @parameters begin
+        B_bar   = 2.5
+        beta_f  = 0.98
+        kappa_w = 0.08
+        varphi  = 2.0
+        mu_w    = 1.2
+        chi_n   = chi_star
+    end
+    @equations begin
+        :bond_mkt => bond_mkt[t] = A[t] - B_bar
+        :nkpc_res => nkpc_res[t] = pi[t] - beta_f * pi[t + 1] - kappa_w * (chi_n * N[t]^varphi - Z[t] / (mu_w * C[t]))
+    end
+end
+
+econ_hank = Economy(hank_policy, hh_hank, hank_clear;
+    name=:abrs_hank,
+    unknowns=[:Y, :pi], targets=[:bond_mkt, :nkpc_res],
+    ge_shocks=[:eps_m, :G, :Z],
+    exogenous=(eps_m=0.0, G=0.20, Z=1.0),
+    initial_guess=[1.0, 0.0], shock_rho=0.75, shock_sigma=0.0025)
+ss_hank = steady_state(econ_hank; tol=1e-8, max_iter=60)
+sol_hank = solve(econ_hank, SSJ(; T_horizon=60, n_reduced=12); ss=ss_hank)
 report(sol_hank)
+ir_hank = irf(sol_hank, 16)
+report(ir_hank)
 ```
+
+Under a positive 25-basis-point nominal monetary shock ``\varepsilon^m_0 = 0.0025``, the active Taylor principle raises the real interest rate ``r_t``, inducing saving and depressing aggregate demand ``C_t``, output ``Y_t``, hours ``N_t``, and wage inflation ``\pi_t``. Under a balanced-budget spending hike ``G_t``, higher lump-sum taxes ``\tau_t`` reduce disposable income ``w_t = Y_t - \tau_t`` and crowd out consumption most strongly among borrowing-constrained high-MPC households, dampening the fiscal multiplier relative to deficit finance [auclert_etal2021](@cite).
 
 ### Nonlinear MIT Transitions
 
@@ -90,13 +231,13 @@ When shocks are large or nonlinear price-distribution feedback matters beyond fi
 
 ```@example ssj_ge
 z_mit = [1.0 + 0.01 * 0.85^(t - 1) for t in 1:8]
-tr_ks = transition(econ_ks, z_mit; ss=ss_ks, tol=1e-4, max_iter=12)
+tr_ks = transition(econ_ks, Dict(:Z => z_mit); ss=ss_ks, tol=1e-4, max_iter=12)
 report(tr_ks)
 ```
 
 ### Multi-Population Economy Closure
 
-Because `Economy` validates and composes arbitrary mixtures of heterogeneous populations (`HasFakeNewsSSJ`, `HasMitSSJ`) and aggregate `@block`s (`HasFlatResiduals`), researchers can close multi-population models—for example, combining heterogeneous households, lumpy-investment plants (`Presets.khan_thomas(; block_only=true)`), and financial intermediaries (`Presets.bewley_banks(; block_only=true)`)—by declaring vector `:ge_unknowns`, `:ge_targets`, and `:ge_shocks` and invoking the identical `steady_state` and `solve(mixed_econ, SSJ(...))` pipeline. Furthermore, `with_information` wraps any block to apply information frictions (`StickyInformation`, `CognitiveDiscounting`, `Shannon`) to ``\mathcal{J}^{o,i}`` **before** general-equilibrium inversion [auclert_rognlie_straub2020](@cite).
+Because `Economy` validates and composes arbitrary mixtures of heterogeneous populations (`HasFakeNewsSSJ`, `HasMitSSJ`) and aggregate `@block`s (`HasFlatResiduals`), researchers can close multi-population models—combining distinct `@agent` household, firm, and financial intermediary blocks—by declaring vector `unknowns`, `targets`, and `ge_shocks` and invoking the identical `steady_state` and `solve(mixed_econ, SSJ(...))` pipeline. Furthermore, `with_information` wraps any block to apply information frictions (`StickyInformation`, `CognitiveDiscounting`, `Shannon`) to ``\mathcal{J}^{o,i}`` **before** general-equilibrium inversion [auclert_rognlie_straub2020](@cite).
 
 ## Options
 
@@ -104,14 +245,17 @@ Because `Economy` validates and composes arbitrary mixtures of heterogeneous pop
 |---|---|---|---|
 | `T_horizon` | `Int` | `300` | Sequence-space truncation horizon ``T`` in `SSJ` |
 | `n_reduced` | `Int` | `30` | Retained state dimension in the Ho–Kalman minimal state-space realization |
-| `eps` | `Real` | `1e-4` | Central-difference step size for block Jacobian differentiation |
+| `eps` | `Real` | `1e-4` (`SSJ`), `1e-5` (`economy_ssj_jacobian`) | Central-difference step size for block Jacobian differentiation |
 | `unknowns` | `AbstractVector{Symbol}` | `Symbol[]` | Explicit general-equilibrium unknown port symbols (defaults to `:ge_unknowns` metadata) |
 | `targets` | `AbstractVector{Symbol}` | `Symbol[]` | Explicit market-clearing target symbols (defaults to `:ge_targets` metadata) |
 | `shocks` | `AbstractVector{Symbol}` | `Symbol[]` | Explicit exogenous shock symbols (defaults to `:ge_shocks` metadata) |
+| `endogenous_gain` | `Bool` | `true` | Iterate the endogenous-gain fixed point when a block carries `Shannon` |
+| `ri_tol` / `ri_max_iter` | `Real` / `Int` | `1e-6` / `25` | Tolerance and iteration cap for the endogenous-gain outer loop |
 | `ss` | `Union{Nothing,MultiBlockSteadyState}` | `nothing` | Precomputed stationary equilibrium reused by `solve` and `transition` |
 | `ss_tol` | `Real` | `1e-6` | Steady-state market-clearing tolerance in `combine_blocks` |
 | `tol` | `Real` | `1e-5` | Residual convergence tolerance in nonlinear `transition` |
 | `max_iter` | `Int` | `15` | Maximum quasi-Newton iterations in nonlinear `transition` |
+| `damping` | `Real` | `0.7` | Damping factor for quasi-Newton updates in `transition` |
 
 ## Stored Results
 
@@ -134,7 +278,7 @@ To integrate seamlessly with `irf`, `fevd`, `simulate`, and Kalman likelihood es
 
 ### Error Diagnostics
 
-- **`SpecificationError`**: raised when calling `solve(econ, SSJ())` on a block lacking `HasFakeNewsSSJ`, `HasMitSSJ`, and `HasFlatResiduals` (such as discrete-choice `Presets.dcegm_retirement`), when the block DAG contains a cycle or duplicate output producer, or when `:ge_unknowns` / `:ge_targets` / `:ge_shocks` metadata are missing.
+- **`SpecificationError`**: raised when calling `solve(econ, SSJ())` on a block lacking `HasFakeNewsSSJ`, `HasMitSSJ`, and `HasFlatResiduals`, when the block DAG contains a cycle or duplicate output producer, or when `unknowns` / `targets` / `ge_shocks` (or legacy `:ge_*` metadata) are missing.
 - **`SingularSystemError`**: raised if the market-clearing Jacobian ``H_U`` is singular (for example, an indeterminate fiscal or monetary closure).
 - **`ArgumentError`**: raised for non-positive `T_horizon`, `n_reduced`, or `horizon`, or mismatched element types across `combine_blocks`.
 

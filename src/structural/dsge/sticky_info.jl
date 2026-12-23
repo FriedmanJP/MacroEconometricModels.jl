@@ -126,7 +126,7 @@ nvars(sol::StickyInfoSolution) = length(sol.orig_indices)
 nshocks(sol::StickyInfoSolution) = length(sol.shock_names)
 
 function Base.show(io::IO, sol::StickyInfoSolution{T}) where {T}
-    lams = join(["$(k)=$(round(v; digits=3))" for (k, v) in sort(collect(sol.lambdas); by=first)], ", ")
+    lams = join(["$(k)=$(_fmt(v; digits=4))" for (k, v) in sort(collect(sol.lambdas); by=first)], ", ")
     print(io, "StickyInfoSolution{$T}(n_vars=", nvars(sol),
           ", n_shocks=", nshocks(sol),
           ", cohorts=[", lams, "]",

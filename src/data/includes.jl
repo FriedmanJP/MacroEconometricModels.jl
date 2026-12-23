@@ -5,8 +5,14 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 include("types.jl")
+include("v22_types.jl")
+include("ergonomics.jl")
+include("cross_section.jl")
 include("validation.jl")
 include("transform.jl")
+include("growth_rolling.jl")
+include("frequency.jl")
+include("outliers.jl")
 include("panel.jl")
 include("summary_stats.jl")
 include("examples.jl")

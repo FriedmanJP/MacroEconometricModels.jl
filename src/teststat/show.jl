@@ -103,6 +103,11 @@ end
 _stat_with_stars(val::Real, stars::AbstractString; digits::Int=4) =
     isempty(stars) ? _fmt(val; digits=digits) : string(_fmt(val; digits=digits), " ", stars)
 
+"""Format a 1-based break observation index with optional calendar date string."""
+@inline function _fmt_break_obs(dates::Union{Nothing,Vector{String}}, idx::Int)
+    (dates !== nothing && 1 <= idx <= length(dates)) ? string(dates[idx], " (obs ", idx, ")") : string("obs ", idx)
+end
+
 function _johansen_det_name(d::Symbol)
     d === :none ? "No deterministic terms" :
     d === :constant ? "Constant in cointegrating equation" :
@@ -178,6 +183,9 @@ function Base.show(io::IO, r::ZAResult)
                  r.regression == :trend ? "trend" : "intercept and trend"
     pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
                                           reject_direction=:less)
+    has_cal = r.dates !== nothing && 1 <= r.break_index <= length(r.dates)
+    brk_pair = has_cal ? ("Break date" => string(r.dates[r.break_index], " (obs ", r.break_index, ")")) :
+                         ("Break index" => r.break_index)
     _hypothesis_test_table(io, "Zivot-Andrews Unit Root Test with Structural Break";
         h0 = "Series has a unit root without structural break",
         h1 = string("Series is stationary with break in ", break_type),
@@ -185,7 +193,7 @@ function Base.show(io::IO, r::ZAResult)
             "Break type" => _regression_name(r.regression),
             "Lag length" => r.lags,
             "Observations" => r.nobs,
-            "Break index" => r.break_index,
+            brk_pair,
             "Break location" => string(_fmt_pct(r.break_fraction; digits=1), " of sample"),
         ],
         statistic = r.statistic,
@@ -489,7 +497,8 @@ function Base.show(io::IO, r::LMUnitRootResult)
         "Observations" => r.nobs,
     ]
     for i in 1:r.breaks
-        push!(spec_rows, "Break $i" => string("obs ", r.break_dates[i], " (", _fmt_pct(r.break_fractions[i]; digits=1), ")"))
+        push!(spec_rows, "Break $i" => string(_fmt_break_obs(r.dates, r.break_dates[i]),
+                                              " (", _fmt_pct(r.break_fractions[i]; digits=1), ")"))
     end
     _hypothesis_test_table(io, "LM Unit Root Test (Lee & Strazicich)";
         h0 = "Series has a unit root (breaks under H₀)",
@@ -516,8 +525,8 @@ function Base.show(io::IO, r::ADF2BreakResult)
             "Model" => (r.model == :level ? "A (level shifts)" : "C (level + trend shifts)"),
             "Lag length" => r.lags,
             "Observations" => r.nobs,
-            "Break 1" => string("obs ", r.break1, " (", _fmt_pct(r.break1_fraction; digits=1), ")"),
-            "Break 2" => string("obs ", r.break2, " (", _fmt_pct(r.break2_fraction; digits=1), ")"),
+            "Break 1" => string(_fmt_break_obs(r.dates, r.break1), " (", _fmt_pct(r.break1_fraction; digits=1), ")"),
+            "Break 2" => string(_fmt_break_obs(r.dates, r.break2), " (", _fmt_pct(r.break2_fraction; digits=1), ")"),
         ],
         statistic = r.statistic,
         stat_label = "Minimum t-statistic",
@@ -544,10 +553,12 @@ function Base.show(io::IO, r::GregoryHansenResult)
     adf_pval, adf_stars = _cv_bounded_display(r.adf_statistic, r.adf_pvalue, r.adf_critical_values; reject_direction=:less)
     zt_pval, zt_stars = _cv_bounded_display(r.zt_statistic, r.zt_pvalue, r.adf_critical_values; reject_direction=:less)
     za_pval, za_stars = _cv_bounded_display(r.za_statistic, r.za_pvalue, r.za_critical_values; reject_direction=:less)
+    _gh_brk(b::Int) = (r.dates !== nothing && 1 <= b <= length(r.dates)) ?
+                      string(r.dates[b], " (obs ", b, ")") : b
     stats_data = Any[
-        "ADF*" _stat_with_stars(r.adf_statistic, adf_stars) r.adf_break adf_pval;
-        "Zt*"  _stat_with_stars(r.zt_statistic, zt_stars)   r.zt_break  zt_pval;
-        "Za*"  _stat_with_stars(r.za_statistic, za_stars)   r.za_break  za_pval
+        "ADF*" _stat_with_stars(r.adf_statistic, adf_stars) _gh_brk(r.adf_break) adf_pval;
+        "Zt*"  _stat_with_stars(r.zt_statistic, zt_stars)   _gh_brk(r.zt_break)  zt_pval;
+        "Za*"  _stat_with_stars(r.za_statistic, za_stars)   _gh_brk(r.za_break)  za_pval
     ]
     _pretty_table(io, stats_data;
         title = "Test Statistics",
@@ -1276,15 +1287,20 @@ function Base.show(io::IO, r::BubbleResult)
         _pretty_table(io, ep_data; title="Date-Stamped Bubble Episodes",
             column_labels=["", ""], alignment=[:l, :r])
     else
+        has_ep_dates = r.dates !== nothing && !isempty(r.dates)
         ep_rows = Matrix{Any}(undef, length(r.episodes), 3)
         for (i, (s, e)) in enumerate(r.episodes)
             ep_rows[i, 1] = i
-            ep_rows[i, 2] = string(s, " – ", e)
+            if has_ep_dates && 1 <= s <= length(r.dates) && 1 <= e <= length(r.dates)
+                ep_rows[i, 2] = string(r.dates[s], " (obs ", s, ") – ", r.dates[e], " (obs ", e, ")")
+            else
+                ep_rows[i, 2] = string(s, " – ", e)
+            end
             ep_rows[i, 3] = e - s + 1
         end
         _pretty_table(io, ep_rows;
             title = string("Date-Stamped Bubble Episodes (", length(r.episodes), ")"),
-            column_labels = ["#", "Index range", "Duration"],
+            column_labels = ["#", has_ep_dates ? "Episode range" : "Index range", "Duration"],
             alignment = [:r, :c, :r],
         )
     end

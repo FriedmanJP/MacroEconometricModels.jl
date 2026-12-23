@@ -202,6 +202,7 @@ GARCH(1,1) `g` on the τ-standardized return and a long-run MIDAS component
 - `rv::Symbol=:macro`: `:macro` (exogenous `x_lf`) or `:realized` (realized variance from `r`).
 - `span::Symbol=:fixed`: `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ, `rv` ignored).
 - `max_iter::Int=1000`: maximum optimizer iterations.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -213,8 +214,10 @@ m.variance_ratio            # long-run share of total variance variation
 function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
                               K::Int=12, m::Int,
                               rv::Symbol=:macro, span::Symbol=:fixed,
-                              max_iter::Int=1000)
+                              max_iter::Int=1000,
+                              dates::Union{Nothing,AbstractVector}=nothing)
     _validate_data(r, "r")
+    dts = _coerce_model_dates(dates; len=length(r))
     K >= 2 || throw(ArgumentError("K must be ≥ 2 (Beta MIDAS weights), got K=$K"))
     m >= 1 || throw(ArgumentError("m must be ≥ 1, got $m"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
@@ -298,7 +301,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     GARCHMIDASModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
                              phi, tau, g, sigma2, ret_idx, resid, std_resid, vr,
                              K, m, n_blocks, rv, span, loglik, aic_val, bic_val,
-                             :qmle, converged, iters, param_vcov)
+                             :qmle, converged, iters, param_vcov, dts)
 end
 
 # convenience: realized-variance driver (no exogenous x_lf needed)
@@ -310,8 +313,9 @@ computed from `r` itself (no exogenous low-frequency series).
 """
 function estimate_garch_midas(r::AbstractVector; K::Int=12, m::Int,
                               rv::Symbol=:realized, span::Symbol=:fixed,
-                              max_iter::Int=1000)
-    estimate_garch_midas(r, Float64[]; K=K, m=m, rv=rv, span=span, max_iter=max_iter)
+                              max_iter::Int=1000,
+                              dates::Union{Nothing,AbstractVector}=nothing)
+    estimate_garch_midas(r, Float64[]; K=K, m=m, rv=rv, span=span, max_iter=max_iter, dates=dates)
 end
 
 # =============================================================================
@@ -441,7 +445,7 @@ function forecast(m::GARCHMIDASModel{T}, h::Int) where {T}
         total[k] = tau_next * gk
         g_prev = gk
     end
-    return GARCHMIDASForecast{T}(total, long_run, short_run, h)
+    return GARCHMIDASForecast{T}(total, long_run, short_run, h, m.dates)
 end
 
 StatsAPI.predict(m::GARCHMIDASModel, h::Int) = forecast(m, h).forecast

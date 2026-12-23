@@ -90,7 +90,7 @@ function Base.show(io::IO, r::SVSVARResult{T}) where {T}
         "Hetero shocks"  join(findall(r.hetero), ",");
         "Log-lik (last)" _fmt(r.loglik[end]);
         "EM iters"       r.iters;
-        "Converged"      string(r.converged)
+        "Converged"      _yesno(r.converged)
     ]
     _pretty_table(io, spec;
         title = "BB SV-SVAR Result",
@@ -103,9 +103,9 @@ function Base.show(io::IO, r::SVSVARResult{T}) where {T}
         svmat = Matrix{Any}(undef, length(svrows), 4)
         for (k, row) in enumerate(svrows)
             svmat[k, 1] = row[1]
-            svmat[k, 2] = row[2]
-            svmat[k, 3] = row[3]
-            svmat[k, 4] = row[4]
+            svmat[k, 2] = _fmt(row[2])
+            svmat[k, 3] = _fmt(row[3])
+            svmat[k, 4] = _fmt(row[4])
         end
         _pretty_table(io, svmat;
             title = "SV parameters",
@@ -504,8 +504,8 @@ function estimate_sv_svar(
         "converged in $iters iterations"
     elseif length(loglik) >= 2
         "reached max_iter=$max_iter (last ΔQ rel. " *
-        string(round(abs(loglik[end] - loglik[end - 1]) /
-                     max(one(T), abs(loglik[end - 1])); sigdigits=3)) * ")"
+        _fmt_diag(abs(loglik[end] - loglik[end - 1]) /
+                  max(one(T), abs(loglik[end - 1]))) * ")"
     else
         "reached max_iter=$max_iter"
     end

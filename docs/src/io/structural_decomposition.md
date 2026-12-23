@@ -1,37 +1,6 @@
 # [Structural Decomposition Analysis](@id structural_decomposition)
 
-Structural decomposition analysis (SDA) attributes observed changes in sectoral gross output or embodied environmental stressors between two input-output tables to underlying shifts in production technology, final-demand volume, product mix, category composition, and direct emission intensity [dietzenbacher_los1998](@cite). This page documents the Dietzenbacher–Los two-polar additive and multiplicative decomposition engine (`sda`, `SDAResult`).
-
-```@setup io_sda
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202605)
-
-# Period-0 two-sector economy with two final-demand categories (Consumption and Investment)
-Z0 = [150.0 500.0;
-      200.0 100.0]
-Y0 = [250.0 100.0;
-     1100.0 600.0]
-x0 = vec(sum(Z0; dims=2)) .+ vec(sum(Y0; dims=2))
-va0 = reshape(x0 .- vec(sum(Z0; dims=1)), 1, 2)
-io0 = IOData(Z0, Y0, va0;
-             sectors=["Agriculture", "Manufacturing"],
-             fd_cats=["Consumption", "Investment"],
-             va_cats=["ValueAdded"], unit="Billion USD", year=2015)
-add_extension!(io0, "CO2", [40.0 160.0]; stressors=["CO2"], unit=["Mt"])
-
-# Period-1 table: efficiency gains in intermediate use, lower carbon intensity, higher investment share
-Z1 = Z0 .* [0.94 0.98;
-            1.02 0.95]
-Y1 = [275.0 135.0;
-     1180.0 740.0]
-x1 = vec(sum(Z1; dims=2)) .+ vec(sum(Y1; dims=2))
-va1 = reshape(x1 .- vec(sum(Z1; dims=1)), 1, 2)
-io1 = IOData(Z1, Y1, va1;
-             sectors=["Agriculture", "Manufacturing"],
-             fd_cats=["Consumption", "Investment"],
-             va_cats=["ValueAdded"], unit="Billion USD", year=2024)
-add_extension!(io1, "CO2", [36.0 148.0]; stressors=["CO2"], unit=["Mt"])
-```
+Structural decomposition analysis (SDA) attributes observed changes in sectoral gross output or embodied environmental stressors between two input-output tables to underlying shifts in production technology, final-demand volume, product mix, category composition, and direct emission intensity [dietzenbacher_los1998](@cite). This page documents the Dietzenbacher–Los two-polar additive and multiplicative decomposition engine (`sda`, `SDAResult`) applied to real 2017 → 2022 US post-pandemic structural change using the bundled US BEA 15-sector accounts (`:bea_io_2017` and `:bea_io_2022`) [bea_io2024](@cite).
 
 ## Syntax
 
@@ -40,29 +9,34 @@ add_extension!(io1, "CO2", [36.0 148.0]; stressors=["CO2"], unit=["Mt"])
 sr = sda(io0, io1; method=:additive, factors=nothing, on=:output)
 
 # Multiplicative two-factor Fisher output SDA
-sr = sda(io0, io1; method=:multiplicative, factors=[:technology, :final_demand], on=:output)
+sr = sda(io0, io1; method=:multiplicative, factors=[:technology, :final_demand],
+         on=:output)
 ```
 
 ## Quick Start
 
-Run the default two-factor additive gross-output decomposition (`[:technology, :final_demand]`):
+Decompose nominal US gross-output growth between 2017 and 2022 into technology and final-demand effects:
 
 ```@example io_sda
-sr_base = sda(io0, io1)
+using MacroEconometricModels
+
+io17 = load_example(:bea_io_2017)
+io22 = load_example(:bea_io_2022)
+sr_base = sda(io17, io22)
 report(sr_base)
 ```
 
-Decompose the change in total `CO2` emissions into intensity, technology, and final-demand effects:
+Decompose the 2017 → 2022 change in US industrial ``\text{CO}_2`` emissions into intensity, technology, and final-demand effects:
 
 ```@example io_sda
-sr_co2 = sda(io0, io1; on="CO2", factors=[:intensity, :technology, :final_demand])
+sr_co2 = sda(io17, io22; on="CO2", factors=[:intensity, :technology, :final_demand])
 report(sr_co2)
 ```
 
 Decompose gross-output growth using the multiplicative two-polar Fisher ratio form:
 
 ```@example io_sda
-sr_mult = sda(io0, io1; method=:multiplicative)
+sr_mult = sda(io17, io22; method=:multiplicative)
 report(sr_mult)
 ```
 
@@ -80,7 +54,7 @@ where:
 - ``g \in \mathbb{R}`` (`:fd_level`) is aggregate scalar final-demand volume,
 - ``m \in \mathbb{R}^n`` (`:fd_mix` without `:fd_destination`) is the sectoral product-mix share vector summing to one,
 - ``B \in \mathbb{R}^{n \times n_{\text{fd}}}`` (`:fd_mix` with `:fd_destination`) stores within-category product composition columns,
-- ``d \in \mathbb{R}^{n_{\text{fd}}}`` (`:fd_destination`) holds category shares of total final demand (such as consumption versus investment).
+- ``d \in \mathbb{R}^{n_{\text{fd}}}`` (`:fd_destination`) holds category shares of total final demand across BEA categories (PCE, Fixed Investment, Change in Private Inventories, Exports, Imports, Government).
 
 For any ordered ``K``-tuple of determinants ``(s_1, \ldots, s_K)``, the Dietzenbacher–Los **two-polar additive average** averages the forward (``1 \to K``) and reverse (``K \to 1``) sequential switching paths so the decomposition is exact with zero residual [dietzenbacher_los1998](@cite):
 
@@ -105,36 +79,30 @@ where:
 
 ## Empirical Usage
 
-### Four-Factor Output Decomposition with Final-Demand Categories
+### Four-Factor US Output Decomposition (2017 to 2022)
 
-Splitting final demand into aggregate volume (`:fd_level`), within-category product mix (`:fd_mix`), and category composition (`:fd_destination`) separates macro expansion from structural shifts between consumption and investment:
+Total nominal US gross output expanded from ``34.47`` trillion USD in 2017 to ``46.63`` trillion USD in 2022 (``+12.17`` trillion USD; geometric-mean sectoral ratio ``1.4025`` in `sr_mult`, factoring cleanly into ``r_L \approx 1.0481`` and ``r_y \approx 1.3381``). Splitting final demand into aggregate level (`:fd_level`), within-category product mix (`:fd_mix`), and BEA category shares (`:fd_destination`) isolates macro demand expansion from supply-chain deepening and post-pandemic composition shifts:
 
 ```@example io_sda
-sr_4f = sda(io0, io1; factors=[:technology, :fd_level, :fd_mix, :fd_destination])
+sr_4f = sda(io17, io22; factors=[:technology, :fd_level, :fd_mix, :fd_destination])
+@assert isapprox(sum(sr_4f.residual), 0.0; atol=1e-6)
 report(sr_4f)
 ```
 
-Aggregate final-demand growth (`:fd_level`) accounts for the bulk of output expansion in both sectors, while investment-heavy category reallocation (`:fd_destination`) shifts demand toward Manufacturing and efficiency gains in intermediate input coefficients (`:technology`) modestly reduce gross output requirements per unit of final demand.
+Aggregate final-demand growth (`:fd_level`, roughly ``+11.35`` trillion USD) explains the lion's share of nominal gross-output expansion, reinforced by intermediate input deepening (`:technology`, roughly ``+0.97`` trillion USD), while product-mix shifts (`:fd_mix`, ``-146.5`` billion USD) and category composition shifts (`:fd_destination`, ``-4.9`` billion USD) exert modest offsetting effects with zero residual.
 
-### Environmentally Extended Emission Decomposition
+### US Industrial Carbon Decomposition (2017 to 2022)
 
-Combining the `CO2` satellite account with disaggregated final-demand determinants decomposes total carbon changes into cleaner production technology (`:intensity`), inter-industry supply-chain structure (`:technology`), aggregate final-demand volume (`:fd_level`), and product composition (`:fd_mix`):
+Although nominal US gross output rose sharply between 2017 and 2022, total industrial ``\text{CO}_2`` emissions declined by ``115.5\text{ MMT}`` (from ``3{,}827.6`` to ``3{,}712.1\text{ MMT CO}_2``). Decomposing emissions into intensity, technology, final-demand level, and product mix clarifies the countervailing forces:
 
 ```@example io_sda
-sr_co2_4f = sda(io0, io1; on="CO2",
+sr_co2_4f = sda(io17, io22; on="CO2",
                 factors=[:intensity, :technology, :fd_level, :fd_mix])
+@assert isapprox(sr_co2_4f.residual[1], 0.0; atol=1e-6)
 report(sr_co2_4f)
 ```
 
-Lower direct emission intensities (`:intensity`) and tighter intermediate coefficients (`:technology`) more than offset the carbon upward pressure from rising aggregate final demand (`:fd_level`), yielding a net decline in economy-wide CO2 emissions with zero residual.
-
-### Programmatic Table Extraction
-
-`SDAResult` implements the `Tables.jl` interface directly so per-factor, per-sector contributions can be exported to a `DataFrame` or CSV for downstream tables:
-
-```@example io_sda
-DataFrame(sr_4f)
-```
+Lower direct emission intensities (`:intensity`, ``-1{,}404.5\text{ MMT}``) and a slight shift toward less carbon-intensive final goods (`:fd_mix`, ``-14.2\text{ MMT}``) more than offset higher final-demand volume (`:fd_level`, ``+1{,}080.8\text{ MMT}``) and intermediate input shifts (`:technology`, ``+222.5\text{ MMT}``). Because the BEA tables are valued in nominal dollars, the `:intensity` term reflects both physical decarbonization (such as gas-and-renewables substitution in Utilities) and 2017–2022 output price inflation.
 
 ## Options
 
@@ -156,9 +124,9 @@ Valid determinant symbols in `factors`: `:technology`, `:final_demand` (alias `:
 
 ### Equivalence to Exact All-Permutation Averages
 
-For a ``K``-factor multiplicative identity, there exist ``K!`` exact sequential switching decompositions. [dietzenbacher_los1998](@citet) demonstrated that the average of just two diametrically opposite polar paths (``1 \to K`` and ``K \to 1``) closely tracks the full ``K!``-permutation Shapley–Sun average at ``O(K)`` cost while guaranteeing exact adding-up (zero residual) for every ``K \ge 2`` [miller_blair_2009](@cite).
+For a ``K``-factor multiplicative identity, there exist ``K!`` exact sequential switching decompositions. [dietzenbacher_los1998](@citet) demonstrated that the average of just two diametrically opposite polar paths (``1 \to K`` and ``K \to 1``) closely tracks the full ``K!``-permutation average at ``O(K)`` cost while guaranteeing exact adding-up (zero residual) for every ``K \ge 2`` [miller_blair_2009](@cite).
 
-Because factor order enters the two-polar average when ``K \ge 3``, `sda` preserves the caller's exact `factors` ordering in `SDAResult.factors` and evaluates both polar paths along that sequence. Zero-denominator categories (such as an empty final-demand column) map cleanly to zero shares without introducing `NaN`s.
+Because factor order enters the two-polar average when ``K \ge 3``, `sda` preserves the caller's exact `factors` ordering in `SDAResult.factors` and evaluates both polar paths along that sequence. For tables with ``n > 8`` sectors such as the 15-sector BEA accounts, `report` displays summary rows (`Sum`, `Mean`, `Min`, `Max` for additive decompositions; `Geo. Mean` for multiplicative ratios), while `SDAResult.effects` and `Tables.jl` expose all 15 sectoral entries individually.
 
 ### Error Diagnostics
 
@@ -166,7 +134,8 @@ Because factor order enters the two-polar average when ``K \ge 3``, `sda` preser
 
 - Mismatched sector counts (`length(io0.x) != length(io1.x)`) throw `ArgumentError`.
 - Invalid `method` tokens outside `(:additive, :multiplicative)`, or requesting `method = :multiplicative` outside the two-factor output model (`on = :output`, `factors = [:technology, :final_demand]`), throw `ArgumentError`.
-- Incoherent factor combinations—omitting `:technology`, combining `:final_demand` with `:fd_level`/`:fd_mix`/`:fd_destination`, passing `:fd_destination` without both `:fd_level` and `:fd_mix`, passing `:intensity` with `on = :output`, omitting `:intensity` when `on` names an extension, or passing duplicate or unknown factor symbols—all throw descriptive `ArgumentError`s.
+- Incoherent factor combinations—omitting `:technology`, combining `:final_demand` with `:fd_level`/`:fd_mix`/`:fd_destination`, passing `:fd_destination` without both `:fd_level` and `:fd_mix`, passing `:intensity` with `on = :output`, omitting `:intensity` when `on` names an extension, or passing duplicate or unknown factor symbols—throw descriptive `ArgumentError`s.
+- Requesting `:fd_destination` when a nonzero final-demand column sums exactly to zero throws `ArgumentError`, directing callers to `:fd_mix` without `:fd_destination`.
 - Missing satellite accounts on either `io0` or `io1` throw `ArgumentError` listing available extensions.
 
 ## References

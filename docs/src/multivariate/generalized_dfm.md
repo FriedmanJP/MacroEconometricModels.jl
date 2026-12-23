@@ -34,9 +34,10 @@ tvg   = estimate_tv_gdfm(X, q; time_bandwidth=0.0, lag_bandwidth=0, n_grid=25)
 
 ## Quick Start
 
-```@setup fac_gdfm
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202629)
+Test the dynamic factor rank ``H_0: q = 1`` against ``1 < q \le 5`` using Onatski's complex Tracy–Widom spacing-ratio test ([onatski2009](@cite)) on the 15-series `FRED-MD` panel:
+
+```@example fac_gdfm
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 panel_cols = [
@@ -46,14 +47,12 @@ panel_cols = [
 ]
 md_sub = apply_tcode(md[481:720, panel_cols])
 X_md = md_sub.data[3:end, :]
-```
 
-Test the dynamic factor rank ``H_0: q = 1`` against ``1 < q \le 5`` using Onatski's complex Tracy–Widom spacing-ratio test ([onatski2009](@cite)) and fit a two-shock Generalized Dynamic Factor Model on the 15-series `FRED-MD` panel:
-
-```@example fac_gdfm
 q_test = test_onatski_q(X_md, 1, 5; seed=101)
 report(q_test)
 ```
+
+Fit a two-shock Generalized Dynamic Factor Model on the same 15-series `FRED-MD` panel:
 
 ```@example fac_gdfm
 gdfm = estimate_gdfm(X_md, 2; r=4, varnames=panel_cols)
@@ -83,6 +82,7 @@ Selecting ``q`` before estimating a GDFM prevents overfitting idiosyncratic eige
 
 ```@example fac_gdfm
 bnq = bai_ng_q(X_md, 4; p=2)
+fig_eigs = plot_result(gdfm; view=:eigenvalues)
 report(bnq)
 ```
 

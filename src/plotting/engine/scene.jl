@@ -159,7 +159,13 @@ struct _BarPanelSpec <: _AbstractPanelSpec
     xlabel::String
     ylabel::String
     frame::Symbol
+    regions::Vector{_RegionSpec}
 end
+_BarPanelSpec(id::String, categories::Vector{String}, series::Vector{_SeriesSpec},
+              values::Matrix{Float64}, mode::Symbol, orientation::Symbol,
+              logscale::Bool, xlabel::String, ylabel::String, frame::Symbol) =
+    _BarPanelSpec(id, categories, series, values, mode, orientation,
+                  logscale, xlabel, ylabel, frame, _RegionSpec[])
 
 struct _HeatmapPanelSpec <: _AbstractPanelSpec
     id::String

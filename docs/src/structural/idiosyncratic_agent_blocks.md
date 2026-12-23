@@ -1,37 +1,29 @@
 # [Idiosyncratic Agent Problems](@id idiosyncratic_agent_blocks)
 
-Heterogeneous-agent macroeconomies model populations of households, firms, or financial intermediaries facing uninsurable idiosyncratic income or productivity risk alongside borrowing or adjustment constraints, generating an endogenous cross-sectional wealth distribution [aiyagari1994, huggett1993, krusell_smith1998](@cite). **MacroEconometricModels.jl** unifies discrete-time incomplete-markets population problems inside the declarative `@agent` macro and seven calibrated `Presets` archetypes, pairing fast endogenous-grid-method (EGM) stationary solvers with Young non-stochastic histogram iteration, exact grid-adequacy truncation checks (`ha_grid_diagnostics`), and synthetic micro-panel simulation (`simulate_panel`).
-
-```@setup ha_blocks
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
+Heterogeneous-agent macroeconomies model populations of households facing uninsurable idiosyncratic income risk alongside borrowing constraints, generating an endogenous cross-sectional wealth distribution [aiyagari1994, huggett1993, krusell_smith1998](@cite). **MacroEconometricModels.jl** expresses discrete-time incomplete-markets population problems transparently through `@agent`, `@block`, and `Economy`, pairing closed-form endogenous-grid-method (EGM) stationary solvers with Young non-stochastic histogram iteration, exact grid-truncation diagnostics (`ha_grid_diagnostics`), approximate aggregation (`Reiter`, `KrusellSmith`), and micro-panel simulation (`simulate_panel`).
 
 ## Syntax
 
 ```julia
 # Declarative heterogeneous population block
-blk = @agent Name begin
+hh = @agent Name begin
     @time discrete infinite
     @inputs  r, w
     @outputs A, C
     @parameters begin
         beta  = 0.96
-        sigma = 2.0
+        sigma = 1.0
     end
     @states begin
-        @state a ∈ [0.0, 20.0] grid=DoubleExpGrid(40)
+        @state a ∈ [0.0, 200.0] grid=GeometricGrid(60)
     end
     @shocks begin
-        e ~ Rouwenhorst(0.85, 0.3, 5)
+        e ~ Rouwenhorst(0.90, 0.40, 5; sigma_is=:unconditional)
     end
     @controls c
-    @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
+    @objective discount=beta flow=log(c)
     @transition begin
         a' = (1.0 + r) * a + w * e - c
-    end
-    @constraints begin
-        a >= 0.0
     end
     @aggregate begin
         A := ∫(a)
@@ -39,37 +31,82 @@ blk = @agent Name begin
     end
 end
 
-# Canonical Presets archetypes (pass block_only=true for multi-population DAGs)
-econ = Presets.krusell_smith(; n_a=200, n_e=7, distribution=:young)
-econ = Presets.huggett(; credit_limit=-2.0, a_max=4.0, n_a=300)
-econ = Presets.one_asset_hank(; a_min=-2.0, n_a=200, n_e=7)
-econ = Presets.two_asset_hank(; n_liquid=50, n_illiquid=50, n_e=7, B_supply=2.0)
-econ = Presets.khan_thomas(; n_k=16, n_eps=3)
-econ = Presets.bewley_banks(; n_n=25, n_xi=3)
-econ = Presets.dcegm_retirement(; n_a=100, n_periods=20, taste_scale=0.0)
+# Compose with @block aggregate equations and close inside Economy
+econ = Economy(firms, hh, market; name=:aiyagari,
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0), shock_rho=0.95, shock_sigma=0.007)
 
-# Stationary equilibrium, grid diagnostics, and micro-panel simulation
+# Stationary equilibrium, grid diagnostics, panel simulation, and dynamics
 ss    = steady_state(econ; tol=1e-6, max_iter=60)
-gd    = ha_grid_diagnostics(ss.block_states[:household];
-                            ceiling_mass_tol=1e-6, residual_tol=1e-6)
-panel = simulate_panel(ss.block_states[:household];
-                       N_agents=1000, n_periods=100, rng=rng)
+gd    = ha_grid_diagnostics(ss; ceiling_mass_tol=1e-6, residual_tol=1e-6)
+panel = simulate_panel(ss; N_agents=1000, n_periods=100, rng=rng)
+sol_r = solve(econ, Reiter(; n_reduced=30, distribution=:young); ss=ss)
+sol_k = solve(econ, KrusellSmith(; T_sim=11000, T_burn=1000, max_outer=20, seed=1234); ss=ss)
 ```
+
+Pre-packaged convenience constructors are also available in `Presets` for rapid prototyping of canonical household, lumpy-plant, and leveraged-intermediary blocks returning compatible `AbstractAgentBlock` and `Economy` objects.
 
 ## Quick Start
 
-Solve a calibrated Krusell–Smith incomplete-markets production economy and report its stationary general equilibrium:
+Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) directly in `@agent` and `@block`, solve for its stationary general equilibrium, report the household state-space summary, and audit the stationary wealth grid for upper-ceiling truncation mass and clamping residuals using `ha_grid_diagnostics`:
 
 ```@example ha_blocks
-econ_ks = Presets.krusell_smith(; n_a=30, n_e=3, a_max=800.0)
-ss_ks = steady_state(econ_ks; tol=1e-4, max_iter=40)
-report(ss_ks.block_states[:household])
-```
+using MacroEconometricModels, Random
+hh_ks = @agent KSHousehold begin
+    @time discrete infinite
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta  = 0.96
+        sigma = 1.0
+    end
+    @states begin
+        @state a ∈ [0.0, 200.0] grid=GeometricGrid(60)
+    end
+    @shocks begin
+        e ~ Rouwenhorst(0.90, 0.40, 5; sigma_is=:unconditional)
+    end
+    @controls c
+    @objective discount=beta flow=log(c)
+    @transition begin
+        a' = (1.0 + r) * a + w * e - c
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
 
-Audit the stationary wealth grid for upper-ceiling truncation mass and clamping residuals using `ha_grid_diagnostics`:
+firms_ks = @block KSFirms begin
+    @inputs K, Z
+    @outputs r, w, Y
+    @parameters begin
+        alpha = 0.36
+        delta = 0.08
+    end
+    @equations begin
+        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha
+    end
+end
 
-```@example ha_blocks
-gd_ks = ha_grid_diagnostics(ss_ks.block_states[:household])
+mkt_ks = @block KSAssetMarket begin
+    @inputs A, K
+    @outputs asset_mkt
+    @equations begin
+        :asset_mkt => asset_mkt[t] = A[t] - K[t]
+    end
+end
+
+econ_ks = Economy(firms_ks, hh_ks, mkt_ks;
+    name=:krusell_smith_aiyagari,
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0),
+    shock_rho=0.95, shock_sigma=0.007)
+ss_ks = steady_state(econ_ks; tol=1e-9, max_iter=80)
+report(ss_ks.block_states[:KSHousehold])
+gd_ks = ha_grid_diagnostics(ss_ks)
 report(gd_ks)
 ```
 
@@ -82,13 +119,13 @@ V_t(a, e) = \max_{c,\, a' \ge \underline{a}} \; u(c, e) + \beta \, \mathbb{E}\!\
 ```
 
 where:
-- ``V_t(a, e)`` is the household, firm, or intermediary value function at date ``t``,
+- ``V_t(a, e)`` is the household value function at date ``t``,
 - ``\beta \in (0, 1)`` is the discount factor and ``u(\cdot)`` is the flow payoff declared in `@objective`,
-- ``g(\cdot)`` is the state transition law declared in `@transition` subject to `@constraints`,
+- ``g(\cdot)`` is the asset transition law declared in `@transition` subject to the state lower bound ``\underline{a}`` or explicit `@constraints`,
 - ``\mu_t`` is the cross-sectional distribution propagated on the discrete state grid via the Young non-stochastic linear-interpolation transition matrix ``\mu_{t+1} = \Lambda_t \mu_t``,
 - ``X_t`` is any aggregate output declared via `@aggregate Out := ∫(expr)` and wired into downstream `@block` equations.
 
-Clamping savings ``a'`` to ``[\underline{a}, \bar{a}]`` inside the Young histogram transition preserves total probability mass exactly while destroying or creating assets whenever policy rules hit the boundary. For any stationary distribution ``\mu``, `ha_grid_diagnostics` verifies the exact asset-conservation identity:
+Clamping savings ``a'`` to ``[\underline{a}, \bar{a}]`` inside the Young histogram transition preserves total probability mass exactly while destroying or creating assets whenever policy rules hit the boundary. For any stationary distribution ``\mu``, `ha_grid_diagnostics` checks the exact asset-conservation identity:
 
 ```math
 \int a'\,\mathrm{d}\mu - \int a\,\mathrm{d}\mu = \int \max(a' - \bar{a}, 0)\,\mathrm{d}\mu - \int \max(\underline{a} - a', 0)\,\mathrm{d}\mu
@@ -97,36 +134,33 @@ Clamping savings ``a'`` to ``[\underline{a}, \bar{a}]`` inside the Young histogr
 where:
 - ``\int a\,\mathrm{d}\mu`` (`assets_held`) is the clamped stock evaluated on the grid,
 - ``\int a'\,\mathrm{d}\mu`` (`assets_desired`) is the policy-implied desired aggregate saving,
-- any nonzero `clearing_residual` signals grid truncation requiring a wider `a_max` or steeper curved spacing (`DoubleExpGrid`, `GeometricGrid`).
+- any nonzero `clearing_residual` signals grid truncation requiring a wider upper bound ``\bar{a}`` or steeper curved spacing (`DoubleExpGrid`, `GeometricGrid`).
 
 ## Empirical Usage
 
-### Declarative Agent Composition
+### Pure-Exchange Huggett Bond Market
 
-Author a custom incomplete-markets household block directly in `@agent` with curved `DoubleExpGrid` asset spacing and a `Rouwenhorst` income chain [rouwenhorst1995](@cite), wire it with Cobb–Douglas firm and asset-clearing `@block`s inside `Economy`, and solve for the stationary equilibrium:
+Declare the calibrated [huggett1993](@citet) two-state endowment economy with borrowing limit ``\underline{a} = -2.0``, curved `DoubleExpGrid` bond spacing, and an explicit two-state `DiscreteMarkov` income process, then clear the zero-net-supply bond market for the equilibrium risk-free rate ``r``:
 
 ```@example ha_blocks
-hh_1d = @agent Household1D begin
+hh_hug = @agent HuggettHousehold begin
     @time discrete infinite
     @inputs r, w
     @outputs A, C
     @parameters begin
-        beta = 0.96
-        sigma = 2.0
+        beta  = 0.99322
+        sigma = 1.5
     end
     @states begin
-        @state a ∈ [0.0, 25.0] grid=DoubleExpGrid(25)
+        @state a ∈ [-2.0, 6.0] grid=DoubleExpGrid(60)
     end
     @shocks begin
-        e ~ Rouwenhorst(0.85, 0.3, 3)
+        e ~ DiscreteMarkov([1.0, 0.1], [0.925 0.075; 0.5 0.5])
     end
     @controls c
     @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
     @transition begin
         a' = (1.0 + r) * a + w * e - c
-    end
-    @constraints begin
-        a >= 0.0
     end
     @aggregate begin
         A := ∫(a)
@@ -134,108 +168,98 @@ hh_1d = @agent Household1D begin
     end
 end
 
-firms_1d = @block Firms1D begin
-    @inputs K, Z
-    @outputs r, w, Y
-    @parameters begin
-        alpha = 0.36
-        delta = 0.06
-    end
+mkt_hug = @block BondMarket begin
+    @inputs A
+    @outputs bond_mkt
     @equations begin
-        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
-        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
-        :Y => Y[t] = Z[t] * K[t - 1]^alpha
+        :bond_mkt => bond_mkt[t] = A[t]
     end
 end
 
-mkt_1d = @block AssetMkt1D begin
-    @inputs A, K
-    @outputs asset_mkt
-    @equations begin
-        :asset_mkt => asset_mkt[t] = A[t] - K[t]
-    end
-end
-
-econ_1d = Economy(firms_1d, hh_1d, mkt_1d;
-    name=:agent_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (0.5, 12.0),
-        :shock_rho    => 0.85,
-        :shock_sigma  => 0.01,
-    ])
-ss_1d = steady_state(econ_1d; tol=1e-3, max_iter=25)
-report(ss_1d)
-```
-
-### Pure-Exchange Bond Equilibrium
-
-Beyond the standard production economy, `Presets` provides ready-to-solve pure-exchange [huggett1993](@cite), one- and two-asset HANK [kaplan_moll_violante2018](@cite), lumpy-investment firms (`Presets.khan_thomas`), leverage-constrained financial intermediaries (`Presets.bewley_banks`), and discrete-continuous retirement households (`Presets.dcegm_retirement` [iskhakov_etal2017](@cite)). Solve the pure-exchange risk-free bond economy directly:
-
-```@example ha_blocks
-econ_hug = Presets.huggett(; n_a=35, a_max=6.0)
-ss_hug = steady_state(econ_hug; tol=1e-4, max_iter=40)
+econ_hug = Economy(hh_hug, mkt_hug;
+    name=:huggett_exchange,
+    unknowns=[:r], targets=[:bond_mkt], ge_shocks=[:w],
+    exogenous=(w=1.0,), shock_rho=0.90, shock_sigma=0.01)
+ss_hug = steady_state(econ_hug; tol=1e-9, max_iter=80)
 report(ss_hug)
 ```
 
-### Financial Intermediary Equilibrium
+Because idiosyncratic endowment shocks are uninsurable and agents cannot borrow below ``-2.0``, precautionary saving depresses the equilibrium risk-free rate strictly below the representative-agent rate ``1/\beta - 1 \approx 0.0068`` [huggett1993](@cite).
 
-Solve the Bewley financial intermediary economy with leverage constraints and credit-market clearing:
+### Reiter Perturbation and Micro-Panel Simulation
+
+Aggregate-risk perturbation and synthetic micro-panel simulation dispatch directly on the `@agent`-backed `Economy` and `MultiBlockSteadyState`. Solve the Krusell–Smith economy via Reiter's histogram projection [reiter2009](@cite) and summarize a simulated household wealth panel in `CrossSectionData`:
 
 ```@example ha_blocks
-econ_bk = Presets.bewley_banks(; n_n=14, n_xi=2)
-ss_bk = steady_state(econ_bk; tol=5e-3, max_iter=20)
-report(ss_bk.block_states[:banks])
+sol_reit = solve(econ_ks, Reiter(; n_reduced=12, distribution=:young); ss=ss_ks)
+report(sol_reit)
+rng = Xoshiro(2026)
+panel = simulate_panel(ss_ks; N_agents=400, n_periods=24, rng=rng)
+cs_panel = CrossSectionData(panel[:, [1, 12, 24]];
+    varnames=["assets_t1", "assets_t12", "assets_t24"],
+    desc="Simulated household wealth panel")
+report(cs_panel)
 ```
 
-Passing `block_only=true` to any preset returns the standalone `AbstractAgentBlock` so households, lumpy plants, and leveraged intermediaries can be composed simultaneously inside one multi-population `Economy` DAG.
+### Krusell-Smith Law of Motion
+
+For global aggregate-risk dynamics without local linearization around steady state, solve the log-linear perceived law of motion ``\log K_{t+1} = b_0 + b_1 \log K_t + b_2 z_t`` directly against non-stochastic cross-sectional simulation [krusell_smith1998](@cite):
+
+```@example ha_blocks
+sol_kss = solve(econ_ks, KrusellSmith(; T_sim=400, T_burn=80, max_outer=30, seed=2026);
+                ss=ss_ks, n_K=5)
+report(sol_kss)
+```
+
+Notice that the equilibrium capital stock is driven closely by lagged aggregate capital and TFP, with near-unit ``R^2`` confirming approximate aggregation in the baseline incomplete-markets production economy [krusell_smith1998](@cite).
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `n_a` | `Int` | `200` (`krusell_smith`/`one_asset_hank`), `300` (`huggett`) | Asset grid node count |
-| `n_e` | `Int` | `7` | Discrete idiosyncratic productivity states |
-| `sd_log_e` | `Real` | `0.5` | Unconditional log-productivity standard deviation |
-| `credit_limit` | `Real` | `-2.0` (`huggett`) | Exogenous borrowing limit ``\underline{a}`` |
-| `n_liquid` / `n_illiquid` | `Int` | `50` / `50` | Liquid and illiquid asset nodes in `Presets.two_asset_hank` |
-| `n_k` / `n_eps` | `Int` | `16` / `3` | Plant capital and productivity nodes in `Presets.khan_thomas` |
-| `n_n` / `n_xi` | `Int` | `25` / `3` | Intermediary net-worth and shock nodes in `Presets.bewley_banks` |
-| `taste_scale` | `Real` | `0.0` | Extreme-value taste-shock smoothing scale in `Presets.dcegm_retirement` |
-| `normalize_mean` | `Bool` | `true` | Normalize `Rouwenhorst` / `Tauchen` income levels to unit mean [rouwenhorst1995, tauchen1986](@cite) |
-| `block_only` | `Bool` | `false` | Return standalone `AbstractAgentBlock` instead of a closed `Economy` |
+| `rho` | `Real` | `0.966` (`Rouwenhorst`), `0.95` (`Tauchen`) | AR(1) persistence of idiosyncratic log productivity |
+| `sigma` | `Real` | `0.5` (`Rouwenhorst`), `0.2` (`Tauchen`) | Log-productivity standard deviation |
+| `n` | `Int` | `7` | Number of discrete idiosyncratic productivity states |
+| `m` | `Real` | `3.0` (`Tauchen`) | Grid width multiplier in standard deviations |
+| `sigma_is` | `Symbol` | `:unconditional` | Interpret `sigma` as `:unconditional` or `:innovation` standard deviation |
+| `normalize_mean` | `Bool` | `true` | Normalize discretized income levels to unit mean [rouwenhorst1995, tauchen1986](@cite) |
+| `tol` | `Real` | `1e-6` (`steady_state`) | Market-clearing residual tolerance |
+| `max_iter` | `Int` | `60` (`steady_state`) | Maximum equilibrium root-finding iterations |
 | `ceiling_mass_tol` | `Real` | `1e-6` | Upper-bound probability mass threshold in `ha_grid_diagnostics` |
 | `residual_tol` | `Real` | `1e-6` | Relative asset-clearing residual tolerance in `ha_grid_diagnostics` |
 | `N_agents` | `Int` | `1000` | Number of simulated agents in `simulate_panel` |
+| `n_periods` | `Int` | `100` | Number of simulated periods in `simulate_panel` |
+| `n_reduced` | `Int` | `30` (`Reiter`) | Retained SVD distribution modes |
+| `distribution` | `Symbol` | `:young` (`Reiter`) | Distribution backend (`:young` histogram or `:winberry` density) |
+| `T_sim` / `T_burn` | `Int` | `11000` / `1000` (`KrusellSmith`) | Total and discarded burn-in periods in PLM simulation |
+| `max_outer` | `Int` | `20` (`KrusellSmith`) | Maximum outer fixed-point iterations on PLM coefficients |
+| `seed` | `Int` | `1234` (`KrusellSmith`) | Deterministic PRNG seed for aggregate shock draws |
 
 ## Stored Results
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `MultiBlockSteadyState{T,E}` | `aggregates`, `prices`, `block_states`, `params`, `residual_norm`, `converged`, `economy` | `report`, `ss[:K]`, `ss[:r]` |
+| `MultiBlockSteadyState{T,E}` | `aggregates`, `prices`, `block_states`, `params`, `residual_norm`, `converged`, `economy` | `report`, `ss[:K]`, `ss[:r]`, `ha_grid_diagnostics`, `simulate_panel` |
 | `HASteadyState{T}` | `policies`, `distribution`, `value_fn`, `prices`, `aggregates`, `grid`, `income`, `converged`, `euler_error`, `excess_demand`, `parametric`, `euler` | `report`, `plot_result`, `ha_grid_diagnostics`, `simulate_panel` |
 | `HAGridDiagnostics{T}` | `a_min`, `a_max`, `ceiling_mass`, `floor_mass`, `n_cells_above`, `truncation_flux_up`, `assets_held`, `assets_desired`, `clearing_residual`, `relative_residual`, `adequate` | `report` |
-| `KhanThomasSteadyState{T}` / `IntermediarySteadyState{T}` | Population policy matrices, stationary distribution, aggregates, and clearing residuals | `report` |
-| `DCEGMSolution{T}` / `DCEGMEquilibrium{T}` | Age-indexed discrete-continuous value/policy arrays and stationary aggregates | `report` |
+| `HADSGESolution{T}` | `steady_state`, `linear_solution`, `method`, `reduction_basis`, `n_full_states`, `n_reduced`, `explained_variance`, `jacobians`, `C_obs`, `D_obs`, `obs_names` | `report`, `irf`, `fevd`, `simulate`, `distribution_irf`, `inequality_irf` |
+| `KrusellSmithSolution{T}` | `steady_state`, `plm_coefficients`, `r_squared`, `converged`, `iterations`, `manifest` | `report`, `test_den_haan` |
 
 ## Methodology
 
 ### Endogenous Grid Method
 
-For smooth one-asset continuous-choice blocks, stationary policies are solved via the endogenous grid method (EGM): rather than inverting the Euler equation numerically at every exogenous grid point, EGM maps tomorrow's asset grid backward through the closed-form inverse marginal utility ``c_t = (u')^{-1}(\beta (1 + r) \mathbb{E}[u'(c_{t+1})])`` and interpolates back onto the exogenous curved grid (`DoubleExpGrid` or `GeometricGrid`), concentrating grid nodes near the borrowing constraint where the marginal propensity to consume is steepest. For discrete-continuous problems with non-convex kinks (`Presets.dcegm_retirement`), upper-envelope DCEGM [iskhakov_etal2017](@cite) eliminates dominated suboptimal branches at each age.
+When a discrete infinite-horizon one-asset `@agent` block specifies CRRA or logarithmic flow utility in a single consumption control and an affine asset transition ``a' = (1 + r) a + w e - c``, the compiler lowers the block automatically to the closed-form endogenous grid method (EGM). Rather than inverting the Euler equation numerically at every exogenous grid point, EGM maps tomorrow's asset grid backward through inverse marginal utility ``c_t = (u')^{-1}(\beta (1 + r) \mathbb{E}[u'(c_{t+1})])`` and interpolates onto the curved grid (`DoubleExpGrid` or `GeometricGrid`), concentrating nodes near the borrowing constraint where curvature is steepest. The resulting `HASteadyState` is stored inside `ss.block_states[block_name]` so `ha_grid_diagnostics`, `simulate_panel`, `estimate_winberry`, `Reiter()`, and `KrusellSmith()` operate identically on `@agent` declarations. For discrete-continuous choices with non-convex kinks, upper-envelope DCEGM [iskhakov_etal2017](@cite) eliminates dominated branches.
 
 ### Non-Stochastic Histogram Iteration
 
-Given the savings policy ``a'(a, e)``, the stationary distribution ``\mu`` solves ``\Lambda \mu = \mu`` via sparse non-stochastic Young lottery iteration—zero Monte Carlo simulation noise.
+Given the savings policy ``a'(a, e)``, the stationary distribution ``\mu`` solves ``\Lambda \mu = \mu`` via sparse non-stochastic Young lottery iteration with linear interpolation weights—eliminating Monte Carlo sampling noise in both steady state and sequence-space Jacobians.
 
 ### Error Diagnostics
 
-- **`SpecificationError`**: raised for malformed `@agent` directives, undeclared state or parameter symbols, or invoking linear `SSJ` solvers on non-differentiable MIT-only discrete-choice blocks (`Presets.dcegm_retirement`).
-- **`ConvergenceError`**: raised when interest-rate bisection fails to bracket a market-clearing rate inside ``r < 1/\beta - 1`` within `max_iter`.
-- **`ArgumentError`**: raised for invalid discretization parameters (``|\rho| \ge 1``, ``n < 2``, non-increasing bounds) or non-positive productivity states.
+- **`SpecificationError`**: raised for malformed `@agent` directives, undeclared state or parameter symbols, invoking `Reiter()` or `KrusellSmith()` on multi-population or non-CRRA economies, or calling linear `SSJ()` on MIT-only discrete-choice blocks.
+- **`ConvergenceError`**: raised when equilibrium root finding fails to clear excess demand within `max_iter`.
+- **`ArgumentError`**: raised for invalid discretization parameters (``|\rho| \ge 1``, ``n < 2``, non-increasing bounds), `T_sim <= T_burn`, or unsupported two-asset calls to `ha_grid_diagnostics` and `simulate_panel`.
 
 ## References
 

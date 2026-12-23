@@ -31,6 +31,7 @@ Tests H₀: unit root (with breaks under H₀) against H₁: stationary.
 - `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
 - `trim::Real=0.15`: Trimming fraction for candidate break dates
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Critical values
 
@@ -59,7 +60,8 @@ function test_lm_unitroot(y::AbstractVector{T};
                           trend::Symbol=:level,
                           lags::Union{Int,Symbol}=:aic,
                           max_lags::Union{Int,Nothing}=nothing,
-                          trim::Real=0.15) where {T<:AbstractFloat}
+                          trim::Real=0.15,
+                          dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     0 <= breaks <= 2 || throw(ArgumentError("breaks must be 0, 1, or 2"))
     trend ∈ (:level, :both) || throw(ArgumentError("trend must be :level or :both; got :$trend"))
     (0 < trim < 0.5) || throw(ArgumentError("trim must lie in (0, 0.5); got $trim"))
@@ -83,14 +85,16 @@ function test_lm_unitroot(y::AbstractVector{T};
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
     max_p = min(max_p, max(0, n - 15))
+    dts = _coerce_model_dates(dates; len=n)
 
-    if breaks == 0
-        return _lm_unitroot_nobreak(y, n, max_p, lags, regression, T)
+    res = if breaks == 0
+        _lm_unitroot_nobreak(y, n, max_p, lags, regression, T)
     elseif breaks == 1
-        return _lm_unitroot_1break(y, n, max_p, lags, regression, trim, T)
+        _lm_unitroot_1break(y, n, max_p, lags, regression, trim, T)
     else
-        return _lm_unitroot_2break(y, n, max_p, lags, regression, trim, T)
+        _lm_unitroot_2break(y, n, max_p, lags, regression, trim, T)
     end
+    return dts === nothing ? res : _attach_dates(res, dts)
 end
 
 # -----------------------------------------------------------------------------

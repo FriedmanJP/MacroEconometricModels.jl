@@ -31,17 +31,15 @@ rb     = identify_robust_bayes(post, rest, horizon; shock_names=nothing,
 
 ## Quick Start
 
-```@setup svar_narr_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Combine impact sign restrictions on the quarterly US monetary VAR (1969Q1–2015Q3) from [mckay_wolf2023](@citet) with the [antolin_diaz_rubio_ramirez2018](@citet) narrative restriction that the Volcker disinflation quarter (1979Q4, effective observation `t = 42` after two lags) experienced a positive contractionary monetary shock:
+
+```@example svar_narr_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260412)
 mp = load_example(:mp_shocks)
 us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 var_fit = estimate_var(us_mp, 2)
-```
-
-Combine impact sign restrictions on the quarterly US monetary VAR (1969Q1–2015Q3) from [mckay_wolf2023](@citet) with the [antolin_diaz_rubio_ramirez2018](@citet) narrative restriction that the Volcker disinflation quarter (1979Q4, effective observation `t = 42` after two lags) experienced a positive contractionary monetary shock:
-
-```@example svar_narr_page
 rest_narr = SVARRestrictions(3;
     signs=[
         sign_restriction(3, 1, :positive; horizons=0:1),
@@ -120,6 +118,8 @@ rb_res = identify_robust_bayes(post_2, rest_2, 8;
                                shock_names=["Monetary", "NonMonetary"],
                                conf_level=0.68, solver=:optimize,
                                n_rotations=60, rng=rng)
+fig = plot_result(rb_res; var_labels=["infl", "ffr"],
+                  shock_labels=["Monetary", "NonMonetary"])
 report(rb_res)
 ```
 

@@ -289,4 +289,155 @@ end
         @test hug_new.ir.blocks[1].parameters[1].value == 0.25
         @test hug.blocks[2].ir.parameters[1].value == hug_orig_b  # original not mutated
     end
+
+    @testset "Economy first-class GE kwargs, NamedTuple metadata/steady_state, and SteadyStateKalman report" begin
+        blk_ge = @block TinyGeMkt begin
+            @inputs K, Z
+            @outputs asset_mkt
+            @equations begin
+                :asset_mkt => asset_mkt[t] = K[t] - Z[t]
+            end
+        end
+
+        econ_legacy = Economy(blk_ge;
+            name=:ge_ergonomics,
+            metadata=Pair{Symbol,Any}[
+                :ge_unknowns => [:K],
+                :ge_targets => [:asset_mkt],
+                :ge_shocks => [:Z],
+                :ge_exogenous => Dict{Symbol,Float64}(:Z => 1.0),
+                :ge_bounds => (5.0, 80.0),
+                :ge_guess => [10.0],
+                :shock_rho => 0.95,
+                :shock_sigma => 0.01,
+            ],
+        )
+        econ_new = Economy(blk_ge;
+            name=:ge_ergonomics,
+            unknowns=[:K],
+            targets=[:asset_mkt],
+            ge_shocks=[:Z],
+            exogenous=(Z=1.0,),
+            bounds=(5.0, 80.0),
+            initial_guess=[10.0],
+            shock_rho=0.95,
+            shock_sigma=0.01,
+        )
+        @test econ_new.ir.metadata == econ_legacy.ir.metadata
+        d_legacy = M._econ_ge_defaults(econ_legacy)
+        d_new = M._econ_ge_defaults(econ_new)
+        @test d_new.unknowns == d_legacy.unknowns == [:K]
+        @test d_new.targets == d_legacy.targets == [:asset_mkt]
+        @test d_new.shocks == d_legacy.shocks == [:Z]
+        @test d_new.exogenous == d_legacy.exogenous == Dict{Symbol,Float64}(:Z => 1.0)
+        @test d_new.guess == d_legacy.guess == [10.0]
+        @test d_new.bounds == d_legacy.bounds == (5.0, 80.0)
+        @test d_new.meta == d_legacy.meta
+
+        # Explicit kwargs override metadata cleanly without duplicate keys; Int/Float32 normalize to Float64
+        econ_override = Economy(blk_ge;
+            name=:ge_override,
+            metadata=(ge_unknowns=[:Old], ge_exogenous=[:Z => 2], custom_tag=:ok),
+            unknowns=[:K],
+            exogenous=Dict(:Z => 1),
+            shock_rho=1,
+            shock_sigma=0.02f0,
+        )
+        keys_ov = first.(econ_override.ir.metadata)
+        @test length(keys_ov) == length(unique(keys_ov))
+        d_ov = M._econ_ge_defaults(econ_override)
+        @test d_ov.unknowns == [:K]
+        @test d_ov.exogenous == Dict{Symbol,Float64}(:Z => 1.0)
+        @test d_ov.meta[:custom_tag] === :ok
+        @test d_ov.meta[:shock_rho] === 1.0
+        @test d_ov.meta[:shock_sigma] === Float64(0.02f0)
+
+        # NamedTuple, Pair-vector, Dict metadata & nothing + invalid-type guards
+        econ_meta_nt = Economy(blk_ge; name=:nt_meta, metadata=(ge_exogenous=(r_f=0.017,),))
+        econ_meta_vec = Economy(blk_ge; name=:nt_meta, metadata=[:ge_exogenous => [:r_f => 0.017]])
+        econ_meta_dict = Economy(blk_ge; name=:nt_meta, metadata=Dict(:ge_exogenous => (r_f=0.017,)))
+        @test econ_meta_nt.ir.metadata == Pair{Symbol,Any}[:ge_exogenous => Dict{Symbol,Float64}(:r_f => 0.017)]
+        @test econ_meta_vec.ir.metadata == econ_meta_nt.ir.metadata
+        @test econ_meta_dict.ir.metadata == econ_meta_nt.ir.metadata
+        @test isempty(Economy(blk_ge; name=:nil_meta, metadata=nothing).ir.metadata)
+        @test_throws SpecificationError Economy(blk_ge; name=:bad_meta, metadata=42)
+        @test_throws SpecificationError Economy(blk_ge; name=:bad_exog, exogenous=42)
+
+        # NamedTuple and Dict steady_state match Pair-vector form
+        econ_ss_nt = Economy(blk_ge; name=:ss_nt, steady_state=(z=1.0, y=1.0))
+        econ_ss_dict = Economy(blk_ge; name=:ss_nt, steady_state=Dict(:z => 1.0, :y => 1.0))
+        econ_ss_pair = Economy(blk_ge; name=:ss_nt, steady_state=[:z => 1.0, :y => 1.0])
+        @test econ_ss_nt.ir.steady_state_exprs == econ_ss_pair.ir.steady_state_exprs
+        @test Dict(econ_ss_dict.ir.steady_state_exprs) == Dict(econ_ss_pair.ir.steady_state_exprs)
+        @test_throws SpecificationError Economy(blk_ge; name=:bad_ss, steady_state=[1 => 2.0])
+
+        # SteadyStateKalman report(): 1-obs, multi-obs, and 0-obs unstable boundary
+        ssk1 = steady_state_kalman([1.0;;], [0.5;;], [0.9;;], [0.2;;])
+        txt1 = sprint(report, ssk1)
+        @test occursin("Steady-State Kalman Filter (DARE)", txt1)
+        @test occursin("Stable", txt1) && occursin("Yes", txt1)
+        @test occursin("Gain K[i,1]", txt1)
+        @test occursin(M._fmt(maximum(abs, ssk1.closed_loop_eigs); digits=4), txt1)
+        @test occursin(M._fmt(ssk1.P_pred[1, 1]; digits=4), txt1)
+        @test occursin(M._fmt(ssk1.P_filt[1, 1]; digits=4), txt1)
+        @test occursin(M._fmt(ssk1.K_gain[1, 1]; digits=4), txt1)
+        @test occursin(M._fmt(ssk1.F_innov[1, 1]; digits=4), txt1)
+        @test count(==('\n'), txt1) >= 8
+        @test sprint(show, MIME"text/plain"(), ssk1) == txt1
+        compact1 = sprint(io -> show(IOContext(io, :compact => true), MIME"text/plain"(), ssk1))
+        @test compact1 == sprint(show, ssk1)
+        @test count(==('\n'), compact1) == 0
+
+        ssk2 = steady_state_kalman([1.0 0.0; 0.0 1.0], [0.4 0.0; 0.0 0.6],
+                                   [0.8 0.1; 0.0 0.7], [0.2 0.0; 0.0 0.3])
+        txt2 = sprint(report, ssk2)
+        @test occursin("Gain ||K[i,:]||_2", txt2)
+        @test occursin("State 2", txt2) && occursin("Obs 2", txt2)
+        @test occursin(M._fmt(norm(ssk2.K_gain[1, :]); digits=4), txt2)
+        @test occursin(M._fmt(norm(ssk2.K_gain[2, :]); digits=4), txt2)
+        @test occursin(M._fmt(ssk2.F_innov[2, 2]; digits=4), txt2)
+        @test !occursin(r"\.\d{3,}[eE][-+]?\d", txt2)
+        @test !occursin(r"\b(?:true|false)\b", txt2)
+
+        ssk0 = M.SteadyStateKalman{Float64}(fill(1.0, 1, 1), fill(1.0, 1, 1),
+                                            zeros(1, 0), zeros(0, 0), ComplexF64[1.05 + 0.0im])
+        txt0 = sprint(report, ssk0)
+        @test occursin("No", txt0)
+        @test occursin("—", txt0)
+        @test !occursin("Innovation Variance", txt0)
+
+        # unit_root_summary NamedTuple report() (ADF/KPSS/PP + Ng-Perron/DF-GLS + empty boundary)
+        rng = Xoshiro(2026)
+        y_ur = cumsum(randn(rng, 120))
+        urs = unit_root_summary(y_ur; tests=[:pp, :kpss, :adf], trend=:constant)
+        txt_ur = sprint(report, urs)
+        @test occursin("Unit Root Test Battery Summary", txt_ur)
+        @test !occursin("Dict{Symbol", txt_ur)
+        @test !occursin(r"\.\d{3,}[eE][-+]?\d", txt_ur)
+        @test !occursin(r"\b(?:true|false)\b", txt_ur)
+        pos_adf = findfirst("ADF", txt_ur)
+        pos_kpss = findfirst("KPSS", txt_ur)
+        pos_pp = findfirst("PP", txt_ur)
+        @test pos_adf !== nothing && pos_kpss !== nothing && pos_pp !== nothing
+        @test first(pos_adf) < first(pos_kpss) < first(pos_pp)
+        @test occursin(M._fmt(urs.results[:adf].statistic), txt_ur)
+        @test occursin(M._format_pvalue(urs.results[:adf].pvalue), txt_ur)
+        @test occursin(M._fmt(urs.results[:kpss].statistic), txt_ur)
+        @test occursin(M._fmt(urs.results[:pp].statistic), txt_ur)
+        @test occursin("Constant", txt_ur)
+        @test occursin("Conclusion: $(urs.conclusion)", txt_ur)
+
+        urs_ng = unit_root_summary(y_ur; tests=[:ng_perron, :dfgls], trend=:trend)
+        txt_ng = sprint(report, urs_ng)
+        @test occursin("Ng-Perron (MZt)", txt_ng)
+        @test occursin("DF-GLS", txt_ng)
+        @test occursin(M._fmt(urs_ng.results[:ng_perron].MZt), txt_ng)
+        @test occursin("—", txt_ng)
+        @test occursin("Trend", txt_ng)
+
+        urs_empty = (results=Dict{Symbol,AbstractUnitRootTest}(), conclusion="None run")
+        txt_empty = sprint(report, urs_empty)
+        @test !occursin("Unit Root Test Battery Summary", txt_empty)
+        @test occursin("Conclusion: None run", txt_empty)
+    end
 end

@@ -6,44 +6,37 @@ Estimates normal linear regression models when both outcomes and covariates are 
 
 ```julia
 # Normal truncated regression (matrix or CrossSectionData)
-m_tr = estimate_truncreg(y, X; lower=0.0, upper=Inf, varnames=nothing,
-                         max_iter=1000, tol=1e-8, depvar="y")
+m_tr = estimate_truncreg(y, X; lower=0.0, upper=Inf, cov_type=:mle,
+                         clusters=nothing, varnames=nothing,
+                         max_iter=1000, tol=default_abstol(T), depvar="y")
 m_tr = estimate_truncreg(cs, depvar, indepvars; intercept=true,
-                         lower=0.0, upper=Inf, max_iter=1000, tol=1e-8)
+                         lower=0.0, upper=Inf, cov_type=:mle,
+                         clusters=nothing, max_iter=1000, tol=default_abstol(T))
 ```
 
 ## Quick Start
 
-```@setup trunc_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260511)
+Estimate a left-truncated normal regression (`lower = 0.0`) on annual labor supply in thousands of hours (`hours_k = hours / 1000 > 0`) for the 428 working women in the Mroz [mroz1987](@cite) dataset (using centered decade/ten-thousand-dollar covariate scales for well-conditioned observed information), and compare against naive OLS on the same positive-hours subsample:
+
+```@example trunc_ex
+using MacroEconometricModels, Statistics
 mroz = load_example(:mroz)
-mroz_pos = keeprows(mroz, mroz[:, "hours"] .> 0.0)
-mroz_tr = CrossSectionData(
+mroz_full = CrossSectionData(
     hcat(
-        mroz_pos[:, "hours"] ./ 1000.0,
-        (mroz_pos[:, "nwifeinc"] .- mean(mroz_pos[:, "nwifeinc"])) ./ 10.0,
-        mroz_pos[:, "educ"] .- 12.0,
-        (mroz_pos[:, "exper"] .- mean(mroz_pos[:, "exper"])) ./ 10.0,
-        (mroz_pos[:, "age"] .- mean(mroz_pos[:, "age"])) ./ 10.0,
-        mroz_pos[:, "kidslt6"],
+        mroz[:, "hours"] ./ 1000.0,
+        (mroz[:, "nwifeinc"] .- mean(mroz[:, "nwifeinc"])) ./ 10.0,
+        mroz[:, "educ"] .- 12.0,
+        (mroz[:, "exper"] .- mean(mroz[:, "exper"])) ./ 10.0,
+        (mroz[:, "age"] .- mean(mroz[:, "age"])) ./ 10.0,
+        mroz[:, "kidslt6"],
     );
     varnames=["hours_k", "nwifeinc_10k", "educ_c", "exper_dec", "age_dec", "kidslt6"],
 )
+mroz_tr = keeprows(mroz_full, mroz_full[:, "hours_k"] .> 0.0)
 covs = [:nwifeinc_10k, :educ_c, :exper_dec, :age_dec, :kidslt6]
-```
-
-Estimate a left-truncated normal regression (`lower = 0.0`) on annual labor supply in thousands of hours (`hours_k = hours / 1000 > 0`) for the 428 working women in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate scales for well-conditioned observed information:
-
-```@example trunc_ex
 m_tr = estimate_truncreg(mroz_tr, :hours_k, covs; lower=0.0)
-report(m_tr)
-```
-
-Compare against naive OLS on the same positive-hours subsample to inspect truncation attenuation:
-
-```@example trunc_ex
 m_ols = estimate_reg(mroz_tr, :hours_k, covs; cov_type=:hc1)
+report(m_tr)
 report(m_ols)
 ```
 
@@ -69,39 +62,32 @@ where:
 
 When the econometrician observes only employed workers (`hours > 0`) in [mroz1987](@cite) and does not observe non-participants, [`estimate_truncreg`](@ref) accounts explicitly for the missing left tail of the latent labor-supply distribution. Relative to naive OLS on the same 428 working women, truncated normal MLE produces larger-magnitude structural slopes and a larger estimated latent dispersion ``\hat{\sigma}`` because truncation compresses both the conditional slope and the conditional variance of ``y_i \mid y_i > 0`` [greene2018](@cite).
 
-### Quantifying OLS Truncation Attenuation
+### Comparing Truncated MLE Against Full-Sample Tobit
 
-To isolate truncation bias directly against known structural parameters, draw ``N_{\text{pop}} = 800`` observations from ``y_i^* = 1.0 + 1.5 x_{i1} - 0.9 x_{i2} + 1.4 \varepsilon_i`` with ``\varepsilon_i \sim \mathcal{N}(0, 1)``, retain only the truncated subsample satisfying ``y_i^* > 0.0``, and contrast OLS against truncated normal MLE:
+When non-participants' covariates are available, Type-I Tobit ([Censored Regression Models](@ref censored_regression)) uses all `753` observations—combining intensive and extensive margins—whereas truncated MLE conditions purely on the `428` working women. Compare `estimate_tobit` on `mroz_full` against `m_tr` using identical centered covariate scales:
 
 ```@example trunc_ex
-n_pop = 800
-X_pop = hcat(ones(n_pop), randn(rng, n_pop, 2))
-y_pop = X_pop * [1.0, 1.5, -0.9] .+ 1.4 .* randn(rng, n_pop)
-keep_pos = y_pop .> 0.0
-y_obs = y_pop[keep_pos]
-X_obs = X_pop[keep_pos, :]
-
-m_sim_ols = estimate_reg(y_obs, X_obs; cov_type=:hc1,
-                         varnames=["const", "x1", "x2"], depvar="y_pos")
-m_sim_tr  = estimate_truncreg(y_obs, X_obs; lower=0.0,
-                              varnames=["const", "x1", "x2"], depvar="y_pos")
-report(m_sim_ols)
-report(m_sim_tr)
+m_tb_full = estimate_tobit(mroz_full, :hours_k, covs; lower=0.0)
+report(m_tb_full)
 ```
 
-Naive OLS severely attenuates ``\hat{\beta}_1`` and ``\hat{\beta}_2`` toward zero, whereas [`estimate_truncreg`](@ref) recovers the true population parameters ``\beta = (1.0, 1.5, -0.9)`` and ``\sigma = 1.4`` accurately.
+Tobit typically delivers tighter standard errors by incorporating the `325` censored zero-hour observations; agreement or divergence between `m_tr` and `m_tb_full` also provides an informal check on whether a single latent normal index governs both participation and hours worked.
 
 ### Two-Sided Window Truncation
 
-When survey sampling restricts outcomes to a bounded income or expenditure band ``L < y_i < U`` (such as income-eligible program participants in [hausman_wise1977](@cite)), supply both `lower` and `upper`:
+When sampling restricts outcomes strictly to a bounded band ``L < y_i < U``—such as working women's log hourly wages lying strictly in ``(0.0, 2.5)`` (`397` of `428` employed women in [mroz1987](@cite), excluding `21` observations at or below `1` dollar per hour and `10` high-wage earners at or above ``e^{2.5} \approx 12.18`` dollars per hour; [hausman_wise1977](@cite))—supply both `lower` and `upper` and compare against OLS on the same subsample:
 
 ```@example trunc_ex
-keep_win = (y_pop .> 0.0) .& (y_pop .< 4.0)
-m_win = estimate_truncreg(y_pop[keep_win], X_pop[keep_win, :];
-                          lower=0.0, upper=4.0,
-                          varnames=["const", "x1", "x2"], depvar="y_band")
-report(m_win)
+mroz_pos = keeprows(mroz, mroz[:, "hours"] .> 0.0)
+mroz_wband = keeprows(mroz_pos, (mroz_pos[:, "lwage"] .> 0.0) .& (mroz_pos[:, "lwage"] .< 2.5))
+w_covs = [:educ, :exper, :expersq, :city]
+m_band_ols = estimate_reg(mroz_wband, :lwage, w_covs; cov_type=:hc1)
+m_band_tr = estimate_truncreg(mroz_wband, :lwage, w_covs; lower=0.0, upper=2.5)
+report(m_band_ols)
+report(m_band_tr)
 ```
+
+Because excluding both tails compresses the observed wage distribution relative to the unimodal latent normal density, OLS attenuates the Mincer wage-equation slopes toward zero relative to the two-sided truncated normal MLE estimates (and underestimates the latent wage dispersion ``\hat{\sigma}``).
 
 ## Options
 
@@ -109,9 +95,11 @@ report(m_win)
 |---|---|---|---|
 | `lower` | `Real` | `0.0` | Strict lower truncation bound ``L`` (`-Inf` disables left truncation). |
 | `upper` | `Real` | `Inf` | Strict upper truncation bound ``U`` (`Inf` disables right truncation). |
+| `cov_type` | `Symbol` | `:mle` | Covariance estimator: `:mle`, `:ols`, `:hc0`, `:hc1`, or `:cluster`. |
+| `clusters` | `Union{Nothing,AbstractVector}` | `nothing` | Cluster membership vector required when `cov_type = :cluster`. |
 | `varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Regressor labels matching the columns of `X`. |
 | `max_iter` | `Int` | `1000` | Maximum L-BFGS optimization iterations. |
-| `tol` | `Real` | `1e-8` | Gradient convergence tolerance (`default_abstol(T)`). |
+| `tol` | `Real` | `default_abstol(T)` | Gradient convergence tolerance for L-BFGS optimization. |
 | `depvar` | `String` | `"y"` | Dependent variable label displayed in `report`. |
 | `intercept` | `Bool` | `true` | Prepend a constant column when calling the `CrossSectionData` method. |
 

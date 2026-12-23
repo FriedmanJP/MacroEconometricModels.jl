@@ -48,10 +48,16 @@ are orthogonal to IRFs".
 - Lucas caveat: the *improvement* claim requires rule coefficients not to
   feed the non-policy block (breaks under regime-switching credibility);
   the *detection* of non-optimality is robust more broadly (BM S2).
+
+# Keyword Arguments
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
 """
 function opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T}, loss::PolicyLoss{T};
              instrument_path::Union{Nothing,AbstractVector{<:Pair}}=nothing,
-             z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing) where {T<:AbstractFloat}
+             z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing,
+             ridge::Real=0.0,
+             ridge_weights=nothing) where {T<:AbstractFloat}
     H = ce.H
     fc.H == H || throw(ArgumentError(
         "forecast H = $(fc.H) does not match the IRF container H = $H; re-build the two on a common horizon"))
@@ -108,7 +114,7 @@ function opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T}, loss::PolicyLoss
     Bz0 = use_z ? [P_base[k] for k in iz_p] : Vector{T}[]
 
     Th, Wb, Bb, c = _opp_blocks(loss, Tx0, Bx0, Tz0, Bz0, wz)
-    res = _optimal_projection(Th, Wb, Bb, c)
+    res = _optimal_projection(Th, Wb, Bb, c; ridge=ridge, ridge_weights=ridge_weights)
     delta = res.nu
 
     # FOC statistic at the ANNOUNCED policy: R'W·base (+ linear term)
@@ -221,6 +227,8 @@ invented here.
 - `n_sim::Int=2000`: number of simulation draws used when `independent=true`.
 - `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for resampling.
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
 """
 function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                       loss::PolicyLoss{T};
@@ -229,6 +237,8 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                       independent::Bool=true,
                       levels::Union{Tuple,AbstractVector}=(0.60, 0.75, 0.90),
                       n_sim::Int=2000,
+                      ridge::Real=0.0,
+                      ridge_weights=nothing,
                       seed::Union{Integer,Nothing}=nothing,
                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -238,7 +248,8 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
 
     # plug-in point (also runs all CF-13 validation)
     r0 = _suppress_warnings() do
-        opp(fc, ce, loss; instrument_path=instrument_path, z_wedge=z_wedge)
+        opp(fc, ce, loss; instrument_path=instrument_path, z_wedge=z_wedge,
+            ridge=ridge, ridge_weights=ridge_weights)
     end
     is_square(ce) && @warn "estimate_opp: the container is square (n_s = H); BM design the OPP around thin shock subsets"
 
@@ -294,7 +305,8 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
         A_r = reduce(vcat, (Cs[j] * Th_r[j] for j in eachindex(Th_r)))
         prep_r = _suppress_warnings() do
             try
-                _prepare_projection(Matrix{T}(A_r); method=:ls, has_c=(c_r !== nothing))
+                _prepare_projection(Matrix{T}(A_r); method=:ls, has_c=(c_r !== nothing),
+                                    ridge=ridge, ridge_weights=ridge_weights)
             catch
                 nothing
             end
@@ -384,9 +396,73 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     result = _opp_package(fc, ce, loss, delta_med, r0.delta_plugin, r0.gradient,
                  P_base, p_syms, wz, ix_ce, ix_fc, iz_p,
                  delta_draws, bands, reject, n_failed)
+    set_d = Dict{String,Any}(
+        "n_sim" => n_sim,
+        "independent" => independent,
+        "levels" => collect(Float64, levels),
+        "ridge" => Float64(ridge),
+    )
+    if wz !== nothing && length(wz) <= 16 && sum(length, wz; init=0) <= 64
+        set_d["z_wedge_flat"] = reduce(vcat, (Float64.(w) for w in wz); init=Float64[])
+        set_d["z_wedge_n"] = length(wz)
+    end
+    if ridge_weights isa Real
+        set_d["ridge_weights_scalar"] = Float64(ridge_weights)
+    elseif ridge_weights isa AbstractVector && length(ridge_weights) <= 64
+        set_d["ridge_weights_vec"] = Float64.(collect(ridge_weights))
+    elseif ridge_weights isa AbstractMatrix && length(ridge_weights) <= 64
+        set_d["ridge_weights_flat"] = Float64.(vec(ridge_weights))
+        set_d["ridge_weights_dim"] = size(ridge_weights, 1)
+    end
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng,
-        data=(fc, ce, loss),
-        settings=Dict{String,Any}(
-            "n_sim" => n_sim, "independent" => independent,
-            "levels" => collect(Float64, levels))))
+        data=(fc, ce, loss), settings=set_d))
 end
+
+# Symmetrically equilibrated Moore-Penrose pseudoinverse joint Wald optimality test
+# W_OPP = δ̂' Σ̂_δ^+ δ̂ ~ χ²_rank for H0: δ* = 0.
+function _opp_wald(r::OPPResult{T}) where {T<:AbstractFloat}
+    if r.delta_draws === nothing || size(r.delta_draws, 2) < 2
+        return (stat=T(NaN), df=0, pval=T(NaN), Sigma=nothing)
+    end
+    Sigma = Matrix{T}(cov(r.delta_draws; dims=2))
+    Sigma = (Sigma + Sigma') ./ T(2)
+    d_raw = diag(Sigma)
+    vmax = maximum(abs, d_raw; init=zero(T))
+    if !isfinite(vmax) || vmax <= zero(T)
+        return (stat=zero(T), df=0, pval=one(T), Sigma=Sigma)
+    end
+    idx = findall(v -> isfinite(v) && v > T(100) * eps(T) * vmax, d_raw)
+    if isempty(idx)
+        return (stat=zero(T), df=0, pval=one(T), Sigma=Sigma)
+    end
+    s_inv = one(T) ./ sqrt.(d_raw[idx])
+    S_sub = Sigma[idx, idx]
+    C_corr = Symmetric(Diagonal(s_inv) * ((S_sub + S_sub') ./ T(2)) * Diagonal(s_inv))
+    E = eigen(C_corr)
+    lmax = maximum(E.values; init=zero(T))
+    tol = eps(T)^(T(3) / T(4)) * max(lmax, one(T))
+    keep = findall(>(tol), E.values)
+    df = length(keep)
+    if df == 0
+        return (stat=zero(T), df=0, pval=one(T), Sigma=Sigma)
+    end
+    Uk = E.vectors[:, keep]
+    C_pinv = Uk * Diagonal(one(T) ./ E.values[keep]) * Uk'
+    S_pinv = Diagonal(s_inv) * C_pinv * Diagonal(s_inv)
+    d_sub = r.delta[idx]
+    w_raw = dot(d_sub, S_pinv * d_sub)
+    stat = max(zero(T), T(w_raw))
+    pval = T(ccdf(Chisq(df), Float64(stat)))
+    return (stat=stat, df=df, pval=pval, Sigma=Sigma)
+end
+
+using StatsAPI: pvalue
+
+"""
+    pvalue(r::OPPResult) -> Real
+
+Joint Wald optimality test p-value for ``H_0: \\delta^* = 0`` from [`estimate_opp`](@ref)
+(`NaN` on point-only [`opp`](@ref) results without simulation draws).
+"""
+StatsAPI.pvalue(r::OPPResult) = r.pvalue
+StatsAPI.pvalue(cr::ConstrainedOPPResult) = cr.result.pvalue

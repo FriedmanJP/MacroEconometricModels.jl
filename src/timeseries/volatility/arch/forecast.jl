@@ -65,7 +65,7 @@ function forecast(m::ARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_
     ci_hi = vec(mapslices(x -> quantile(x, one(T) - (one(T) - conf_level) / 2), paths, dims=1))
     se = vec(std(paths, dims=1))
 
-    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :arch)
+    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :arch, m.dates)
 end
 
 StatsAPI.predict(m::ARCHModel, h::Int; kwargs...) = forecast(m, h; kwargs...).forecast

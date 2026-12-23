@@ -28,26 +28,20 @@ lp_c = estimate_lp_cholesky(Y, horizon; lags=4, cov_type=:newey_west)
 
 ## Quick Start
 
-```@setup lp_std
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202621)
+Estimate linear local projections of the quarterly US output gap, inflation, federal funds rate, and commodity prices onto a federal funds rate innovation (`shock_var = 3`) over 12 quarters using horizon-aware Newey–West HAC standard errors, and extract the impulse response table with 68% analytical confidence bands:
+
+```@example lp_std
+using MacroEconometricModels
 
 mp = load_example(:mp_shocks)
 Y_us = mp.data[37:192, 1:4]
 var_names = ["ygap", "infl", "ffr", "lpcom"]
-```
 
-Estimate linear local projections of the quarterly US output gap, inflation, federal funds rate, and commodity prices onto a federal funds rate innovation (`shock_var = 3`) over 12 quarters using horizon-aware Newey–West HAC standard errors:
-
-```@example lp_std
 lp_nw = estimate_lp(Y_us, 3, 12; lags=4, cov_type=:newey_west, varnames=var_names)
 report(lp_nw)
-```
 
-Extract the formatted impulse response table with 68% analytical confidence bands:
-
-```@example lp_std
 ir_nw = irf(lp_nw)
+fig_irf_lp = plot_result(ir_nw)
 report(ir_nw)
 ```
 
@@ -114,6 +108,7 @@ Calling [`forecast`](@ref) on a fitted `LPModel` projects response paths conditi
 
 ```@example lp_std
 fc_lp = forecast(lp_nw, [1.0; zeros(11)]; ci_method=:analytical, conf_level=0.68)
+fig_fc_lp = plot_result(fc_lp)
 report(fc_lp)
 ```
 

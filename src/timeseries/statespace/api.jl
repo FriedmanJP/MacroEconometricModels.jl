@@ -122,7 +122,7 @@ function forecast(ss::StateSpaceModel{T}, h::Integer;
     z = T(_conf_z(lv))
     ci_lower = mean .- z .* se
     ci_upper = mean .+ z .* se
-    return StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov, Int(h), T(lv))
+    return StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov, Int(h), T(lv), ss.dates)
 end
 
 """

@@ -2,26 +2,6 @@
 
 Pooling time-series observations across countries, regions, or firms substantially raises power over univariate unit-root tests, but cross-sectional dependence induced by common macroeconomic shocks can severely distort first-generation procedures. This page documents first-generation panel unit-root and stationarity tests (`test_llc`, `test_ips`, `test_breitung`, `test_fisher_panel`, `test_hadri`), second-generation cross-sectionally robust tests (`test_pesaran_cips`, `test_panic`, `test_moon_perron`), and the unified eight-test battery (`panel_unit_root_summary`).
 
-```@setup panel_unit_root
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202641)
-
-# Penn World Table 10.01 balanced OECD panel: 12 countries over 1960..2019 (T = 60, N = 12)
-pwt = load_example(:pwt)
-oecd_codes = ["AUS", "AUT", "BEL", "CAN", "CHE", "DEU",
-              "DNK", "ESP", "FIN", "FRA", "GBR", "JPN"]
-T_p, N_p = 60, length(oecd_codes)
-X_gdp_lvl = Matrix{Float64}(undef, T_p, N_p)
-for (j, code) in enumerate(oecd_codes)
-    g = group_data(pwt, code)
-    rgdp = to_vector(g, "rgdpna")[11:70]
-    pop  = to_vector(g, "pop")[11:70]
-    l_pc = log.(rgdp ./ pop)
-    X_gdp_lvl[:, j] = 100.0 .* (l_pc .- mean(l_pc))
-end
-X_gdp_gr = diff(X_gdp_lvl; dims=1)
-```
-
 ## Syntax
 
 ```julia
@@ -41,23 +21,29 @@ s_pur  = panel_unit_root_summary(X; r=:auto, lags=:auto)
 
 ## Quick Start
 
-Test OECD log real GDP per capita (`X_gdp_lvl` from Penn World Table 10.01 [feenstra_etal2015](@cite)) using Pesaran's cross-sectionally augmented CIPS test:
+Test OECD log real GDP per capita (`X_gdp_lvl` from Penn World Table 10.01 [feenstra_etal2015](@cite)) using Pesaran's cross-sectionally augmented CIPS test, verify that annual growth rates (`X_gdp_gr`) reject the unit-root null, and run the unified eight-test battery with `panel_unit_root_summary`:
 
 ```@example panel_unit_root
+using MacroEconometricModels, Statistics
+
+# Penn World Table 10.01 balanced OECD panel: 12 countries over 1960..2019 (T = 60, N = 12)
+pwt = load_example(:pwt)
+oecd_codes = ["AUS", "AUT", "BEL", "CAN", "CHE", "DEU",
+              "DNK", "ESP", "FIN", "FRA", "GBR", "JPN"]
+X_gdp_lvl = Matrix{Float64}(undef, 60, length(oecd_codes))
+for (j, code) in enumerate(oecd_codes)
+    g = group_data(pwt, code)
+    l_pc = log.(to_vector(g, "rgdpna")[11:70] ./ to_vector(g, "pop")[11:70])
+    X_gdp_lvl[:, j] = 100.0 .* (l_pc .- mean(l_pc))
+end
+X_gdp_gr = diff(X_gdp_lvl; dims=1)
+
 r_cips_lvl = test_pesaran_cips(X_gdp_lvl; lags=1, trend=:trend)
 report(r_cips_lvl)
-```
 
-Verify that annual real GDP per capita growth rates (`X_gdp_gr`) reject the unit-root null under the same second-generation CIPS test:
-
-```@example panel_unit_root
 r_cips_gr = test_pesaran_cips(X_gdp_gr; lags=1, trend=:constant)
 report(r_cips_gr)
-```
 
-Run the unified eight-test battery on growth rates with `panel_unit_root_summary`:
-
-```@example panel_unit_root
 s_pur = panel_unit_root_summary(X_gdp_gr; r=1, lags=1)
 report(s_pur)
 ```
@@ -93,28 +79,11 @@ where:
 For stationary OECD per-capita growth rates `X_gdp_gr`, homogeneous (`test_llc`, `test_breitung`) and heterogeneous (`test_ips`, `test_fisher_panel`) unit-root tests reject the panel unit root cleanly, whereas the reverse-null `test_hadri` test evaluates whether every unit is stationary:
 
 ```@example panel_unit_root
-r_llc = test_llc(X_gdp_gr; trend=:constant, lags=1)
-report(r_llc)
-```
-
-```@example panel_unit_root
-r_ips = test_ips(X_gdp_gr; trend=:constant, lags=1)
-report(r_ips)
-```
-
-```@example panel_unit_root
-r_fish = test_fisher_panel(X_gdp_gr; base=:adf, combine=:mw, lags=1, trend=:constant)
-report(r_fish)
-```
-
-```@example panel_unit_root
-r_br = test_breitung(X_gdp_gr; trend=:constant, lags=0)
-report(r_br)
-```
-
-```@example panel_unit_root
-r_had = test_hadri(X_gdp_gr; trend=:constant, hetero=true)
-report(r_had)
+report(test_llc(X_gdp_gr; trend=:constant, lags=1))
+report(test_ips(X_gdp_gr; trend=:constant, lags=1))
+report(test_fisher_panel(X_gdp_gr; base=:adf, combine=:mw, lags=1, trend=:constant))
+report(test_breitung(X_gdp_gr; trend=:constant, lags=0))
+report(test_hadri(X_gdp_gr; trend=:constant, hetero=true))
 ```
 
 ### PANIC Factor Decomposition

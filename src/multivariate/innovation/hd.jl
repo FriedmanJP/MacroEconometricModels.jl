@@ -816,10 +816,14 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     end
     # MC honesty (#244): non-stationary / unidentified posterior draws are
     # skipped (valid_count usable).
+    hd_dates = (post.dates !== nothing && length(post.dates) >= size(use_data, 1)) ?
+        copy(post.dates[(p + slice_idx[1]):(p + slice_idx[end])]) :
+        ((post.dates !== nothing && length(post.dates) == T_eff) ? copy(post.dates[slice_idx]) : nothing)
     result = BayesianHistoricalDecomposition{ET}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         post.varnames, snames, q_vec, method,
-        samples, valid_count, samples - valid_count
+        samples, valid_count, samples - valid_count;
+        dates=hd_dates
     )
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => String(method), "max_draws" => max_draws)))
@@ -1138,10 +1142,14 @@ function historical_decomposition(
         copy(r.varnames)
     end
     n_req = n_acc + r.n_unidentified
+    hd_dates = (use_post.dates !== nothing && length(use_post.dates) >= size(use_data, 1)) ?
+        copy(use_post.dates[(p + slice_idx[1]):(p + slice_idx[end])]) :
+        ((use_post.dates !== nothing && length(use_post.dates) == T_eff) ? copy(use_post.dates[slice_idx]) : nothing)
     return BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         copy(r.varnames), snames, q_vec, :arias,
-        n_req, n_acc, r.n_unidentified
+        n_req, n_acc, r.n_unidentified;
+        dates=hd_dates
     )
 end
 
@@ -1361,9 +1369,9 @@ function Base.show(io::IO, hd::HistoricalDecomposition{T}) where {T}
     for i in 1:n_vars
         summary_data[i, 1] = hd.variables[i]
         for j in 1:n_shocks
-            summary_data[i, j + 1] = round(mean(abs.(hd.contributions[:, i, j])), digits=4)
+            summary_data[i, j + 1] = _fmt(mean(abs.(hd.contributions[:, i, j])); digits=4)
         end
-        summary_data[i, end] = round(mean(abs.(hd.initial_conditions[:, i])), digits=4)
+        summary_data[i, end] = _fmt(mean(abs.(hd.initial_conditions[:, i])); digits=4)
     end
 
     col_labels = vcat(["Variable"], ["shock: " * s for s in hd.shock_names], ["Initial"])
@@ -1392,7 +1400,7 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
     nq = length(hd.quantile_levels)
 
     # Specification table
-    q_str = join([string(round(q * 100, digits=0), "%") for q in hd.quantile_levels], ", ")
+    q_str = join([_quantile_pct_label(q) for q in hd.quantile_levels], ", ")
     sample_span = (hd.dates !== nothing && length(hd.dates) >= hd.T_eff && hd.T_eff > 0) ?
         "$(hd.dates[1]) – $(hd.dates[hd.T_eff])" : "1 – $(hd.T_eff)"
     spec_data = Any[
@@ -1418,9 +1426,9 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
     for i in 1:n_vars
         summary_data[i, 1] = hd.variables[i]
         for j in 1:n_shocks
-            summary_data[i, j + 1] = round(mean(abs.(hd.point_estimate[:, i, j])), digits=4)
+            summary_data[i, j + 1] = _fmt(mean(abs.(hd.point_estimate[:, i, j])); digits=4)
         end
-        summary_data[i, end] = round(mean(abs.(hd.initial_point_estimate[:, i])), digits=4)
+        summary_data[i, end] = _fmt(mean(abs.(hd.initial_point_estimate[:, i])); digits=4)
     end
 
     col_labels = vcat(["Variable"], ["shock: " * s for s in hd.shock_names], ["Initial"])

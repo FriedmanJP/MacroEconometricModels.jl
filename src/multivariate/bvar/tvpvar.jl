@@ -64,6 +64,10 @@ Posterior draws from a time-varying-parameter VAR with stochastic volatility.
 - `tvp::Bool` / `sv::Bool` — whether coefficients drift / volatilities drift
 - `varnames::Vector{String}` — variable names
 - `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct TVPVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -80,13 +84,21 @@ struct TVPVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     tvp::Bool
     sv::Bool
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 TVPVARPosterior{T}(B_draws, A_draws, H_draws, Q_draws, S_draws, W_draws, Y, p, n,
-                   T_eff, n_train, tvp, sv, varnames; manifest=nothing) where {T<:AbstractFloat} =
+                   T_eff, n_train, tvp, sv, varnames;
+                   dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     TVPVARPosterior{T}(B_draws, A_draws, H_draws, Q_draws, S_draws, W_draws, Y, p, n,
-                       T_eff, n_train, tvp, sv, varnames, manifest)
+                       T_eff, n_train, tvp, sv, varnames, dates, manifest)
+
+TVPVARPosterior{T}(B_draws, A_draws, H_draws, Q_draws, S_draws, W_draws, Y, p, n,
+                   T_eff, n_train, tvp, sv, varnames,
+                   manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    TVPVARPosterior{T}(B_draws, A_draws, H_draws, Q_draws, S_draws, W_draws, Y, p, n,
+                       T_eff, n_train, tvp, sv, varnames, nothing, manifest)
 
 n_draws(post::TVPVARPosterior) = size(post.B_draws, 1)
 
@@ -698,6 +710,7 @@ Each sweep draws, in the Del Negro & Primiceri (2015) **corrected** order:
 - `varnames::Vector{String}=String[]`: Variable names.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`TVPVARPosterior`](@ref).
@@ -708,6 +721,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                          n_train::Int=0,
                          k_Q::Real=0.01, k_S::Real=0.1, k_W::Real=0.01,
                          varnames::Vector{String}=String[],
+                         dates::Union{Nothing,AbstractVector}=nothing,
                          seed::Union{Integer,Nothing}=nothing,
                          rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -922,8 +936,9 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                        "estimate_tvpvar")
     _tvpvar_check_boundary_roots("estimate_tvpvar", B_out, n, p)
 
+    dts = _coerce_model_dates(dates; len=size(Ym, 1))
     result = TVPVARPosterior{T}(B_out, A_out, H_out, Q_out, S_out, W_out,
-                               Ym, p, n, T_eff, ntr, tvp, sv, vn)
+                               Ym, p, n, T_eff, ntr, tvp, sv, vn; dates=dts)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin, "thin" => thin,
                                   "n_train" => ntr, "tvp" => tvp, "sv" => sv,

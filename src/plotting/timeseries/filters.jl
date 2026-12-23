@@ -33,6 +33,7 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
                              original::Union{AbstractVector,Nothing}=nothing,
                              offset::Int=0, T_obs::Int=0,
                              dates::Union{AbstractVector,Nothing}=nothing,
+                             stored_dates::Union{AbstractVector,Nothing}=nothing,
                              shade::Union{AbstractVector,Nothing}=nothing)
     n = length(tr)
     reconstructed = false
@@ -56,13 +57,29 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     xvals = collect((1:n) .+ offset)
     dlabels = nothing
     if dates !== nothing
-        if length(dates) < offset + n
-            throw(ArgumentError("dates has length $(length(dates)); expected at least " *
-                "$(offset + n) to cover the filter's calendar range (offset=$offset, n=$n)"))
+        dvec = _coerce_date_labels(dates)
+        if dvec !== nothing
+            if length(dvec) < offset + n
+                throw(ArgumentError("dates has length $(length(dvec)); expected at least " *
+                    "$(offset + n) to cover the filter's calendar range (offset=$offset, n=$n)"))
+            end
+            dlabels = dvec[(1:n) .+ offset]
+            x_ticks_json = _x_ticks_json(xvals, dlabels)
+            xlabel = "Date"
         end
-        dlabels = String[String(d) for d in dates[(1:n) .+ offset]]
-        x_ticks_json = _x_ticks_json(xvals, dlabels)
-        xlabel = "Date"
+    elseif stored_dates !== nothing
+        dvec = _coerce_date_labels(stored_dates)
+        if dvec !== nothing
+            if length(dvec) == n
+                dlabels = dvec
+            elseif length(dvec) >= offset + n
+                dlabels = dvec[(1:n) .+ offset]
+            end
+            if dlabels !== nothing
+                x_ticks_json = _x_ticks_json(xvals, dlabels)
+                xlabel = "Date"
+            end
+        end
     end
     regions_json = _resolve_shade_regions(shade, xvals, dlabels)
 
@@ -77,7 +94,7 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     end
     js1 = _render_line_js(id1, data_json, s1; xlabel=xlabel, ylabel="Value",
                           regions_json=regions_json, x_ticks_json=x_ticks_json,
-                          integer_x=(dates === nothing))
+                          integer_x=(dlabels === nothing))
     subtitle1 = if !has_original
         "Trend-Cycle Decomposition (original not supplied; pass original= to overlay it)"
     elseif reconstructed
@@ -93,7 +110,7 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js2 = _render_line_js(id2, data_json, s2;
                           ref_lines_json=refs, regions_json=regions_json,
-                          x_ticks_json=x_ticks_json, integer_x=(dates === nothing),
+                          x_ticks_json=x_ticks_json, integer_x=(dlabels === nothing),
                           xlabel=xlabel, ylabel="Cycle")
     p2 = _PanelSpec(id2, "Cyclical Component", js2)
 
@@ -110,11 +127,12 @@ end
 Plot HP filter: original+trend and cycle.
 """
 function plot_result(r::HPFilterResult{T};
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "HP Filter";
-                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
+                                 original=r.trend .+ r.cycle, dates=dates,
+                                 stored_dates=r.dates, shade=shade)
     if isempty(title)
         title = "Hodrick-Prescott Filter (λ=$(round(r.lambda, sigdigits=4)))"
     end
@@ -137,13 +155,13 @@ doesn't store it.
 """
 function plot_result(r::HamiltonFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "Hamilton Filter";
                                  original=original, offset=offset,
-                                 T_obs=r.T_obs, dates=dates, shade=shade)
+                                 T_obs=r.T_obs, dates=dates, stored_dates=r.dates, shade=shade)
     if isempty(title)
         title = "Hamilton (2018) Filter (h=$(r.h), p=$(r.p))"
     end
@@ -162,11 +180,12 @@ end
 Plot BN decomposition: trend+original and cycle.
 """
 function plot_result(r::BeveridgeNelsonFilterResult{T};
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "BN Decomposition";
-                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
+                                 original=r.trend .+ r.cycle, dates=dates,
+                                 stored_dates=r.dates, shade=shade)
     if isempty(title)
         p, d, q = r.arima_order
         title = "Beveridge-Nelson Decomposition (ARIMA($p,$d,$q))"
@@ -187,13 +206,13 @@ Plot BK band-pass filter.
 """
 function plot_result(r::BaxterKingFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "BK Filter";
                                  original=original, offset=offset,
-                                 T_obs=r.T_obs, dates=dates, shade=shade)
+                                 T_obs=r.T_obs, dates=dates, stored_dates=r.dates, shade=shade)
     if isempty(title)
         title = "Baxter-King Band-Pass Filter ([$(r.pl), $(r.pu)], K=$(r.K))"
     end
@@ -212,11 +231,12 @@ end
 Plot boosted HP filter.
 """
 function plot_result(r::BoostedHPFilterResult{T};
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "Boosted HP";
-                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
+                                 original=r.trend .+ r.cycle, dates=dates,
+                                 stored_dates=r.dates, shade=shade)
     if isempty(title)
         title = "Boosted HP Filter ($(r.stopping), $(r.iterations) iter)"
     end
@@ -235,11 +255,12 @@ end
 Plot frequency-domain ideal band-pass filter decomposition.
 """
 function plot_result(r::BandpassFilterResult{T};
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "Ideal Band-Pass";
-                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
+                                 original=r.trend .+ r.cycle, dates=dates,
+                                 stored_dates=r.dates, shade=shade)
     if isempty(title)
         title = "Ideal Band-Pass Filter ([$(round(r.f_low; digits=3)), $(round(r.f_high; digits=3))])"
     end
@@ -262,15 +283,7 @@ function plot_result(r::X13FilterResult{T};
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     n = r.T_obs
-    eff_dates = if dates !== nothing
-        length(dates) >= n || throw(ArgumentError(
-            "dates length ($(length(dates))) must be >= T_obs ($n)"))
-        String[String(d) for d in dates[1:n]]
-    elseif r.dates !== nothing && length(r.dates) >= n
-        String[String(d) for d in r.dates[1:n]]
-    else
-        nothing
-    end
+    eff_dates = _slice_plot_dates(dates, n; stored_dates=r.dates, tail=false)
     xs = collect(1:n)
     x_ticks_json = eff_dates === nothing ? "null" : _x_ticks_json(xs, eff_dates)
     regions_json = _resolve_shade_regions(shade, xs, eff_dates)

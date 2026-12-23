@@ -326,54 +326,115 @@ function apply_information(J::AbstractMatrix{<:Real}, info; kwargs...)
     return apply_information(Matrix{Float64}(J), info; kwargs...)
 end
 
+function _cf_decoupled_behavioral_matrix(Mx::AbstractMatrix{T},
+                                         Tz_list::Vector{Matrix{T}},
+                                         H::Int, f) where {T<:AbstractFloat}
+    n_z = length(Tz_list)
+    n_s = size(Mx, 2)
+    if n_z == 0
+        return f(Mx)
+    elseif n_z == 1 && n_s == H
+        Tz = Tz_list[1]
+        Tz == I && return f(Mx)
+        kappa = try
+            cond(Tz, 1)
+        catch
+            T(Inf)
+        end
+        if isfinite(kappa) && kappa <= one(T) / sqrt(eps(T))
+            F_lu = lu(Tz; check=false)
+            if issuccess(F_lu)
+                J_open = Matrix{T}((F_lu' \ Matrix{T}(Mx'))')
+                return Matrix{T}(f(J_open) * Tz)
+            end
+        end
+        return f(Mx)
+    elseif n_z > 1 && n_s == n_z * H
+        Tz_stack = reduce(vcat, Tz_list)
+        kappa = try
+            cond(Tz_stack, 1)
+        catch
+            T(Inf)
+        end
+        if isfinite(kappa) && kappa <= one(T) / sqrt(eps(T))
+            F_lu = lu(Tz_stack; check=false)
+            if issuccess(F_lu)
+                J_open = Matrix{T}((F_lu' \ Matrix{T}(Mx'))')
+                J_beh = reduce(hcat, (f(@view(J_open[:, ((k - 1) * H + 1):(k * H)])) for k in 1:n_z))
+                return Matrix{T}(J_beh * Tz_stack)
+            end
+        end
+        return reduce(hcat, (f(@view(Mx[:, ((k - 1) * H + 1):(k * H)])) for k in 1:n_z))
+    else
+        return f(Mx)
+    end
+end
+
 function _apply_behavioral_op(
     ce::PolicyCausalEffects{T},
     f,
-    tag::String,
+    tag::String;
+    decouple::Bool=true,
 ) where {T<:AbstractFloat}
     is_square(ce) || throw(ArgumentError(
         "behavioral operators apply to model-implied (square) menus; this container is thin (n_s = $(n_shocks(ce)) < H = $(ce.H)) — empirically identified causal effects are already data and must not be behavioralized"))
-    fx = [f(M) for M in ce.Theta_x]
-    fz = [f(M) for M in ce.Theta_z]
-    fdx = ce.Theta_x_draws === nothing ? nothing :
-          [begin
-               D2 = similar(D)
-               for d in 1:size(D, 3)
-                   D2[:, :, d] = f(D[:, :, d])
-               end
-               D2
-           end for D in ce.Theta_x_draws]
-    fdz = ce.Theta_z_draws === nothing ? nothing :
-          [begin
-               D2 = similar(D)
-               for d in 1:size(D, 3)
-                   D2[:, :, d] = f(D[:, :, d])
-               end
-               D2
-           end for D in ce.Theta_z_draws]
+    H = ce.H
+    fx = decouple ?
+         [_cf_decoupled_behavioral_matrix(M, ce.Theta_z, H, f) for M in ce.Theta_x] :
+         [size(M, 2) == H ? f(M) :
+          reduce(hcat, (f(@view(M[:, ((k - 1) * H + 1):(k * H)])) for k in 1:(size(M, 2) ÷ H)))
+          for M in ce.Theta_x]
+    # Never behaviorally discount the policy-instrument announcement map `Theta_z`
+    fz = [copy(M) for M in ce.Theta_z]
+    fdx = if ce.Theta_x_draws === nothing
+        nothing
+    else
+        nd = size(ce.Theta_x_draws[1], 3)
+        has_zd = ce.Theta_z_draws !== nothing && !isempty(ce.Theta_z_draws)
+        [begin
+             D2 = similar(D)
+             for d in 1:nd
+                 if decouple && has_zd
+                     Tz_d = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, d])) for k in eachindex(ce.Theta_z_draws)]
+                     D2[:, :, d] = _cf_decoupled_behavioral_matrix(@view(D[:, :, d]), Tz_d, H, f)
+                 elseif decouple
+                     D2[:, :, d] = _cf_decoupled_behavioral_matrix(@view(D[:, :, d]), ce.Theta_z, H, f)
+                 elseif size(D, 2) == H
+                     D2[:, :, d] = f(@view(D[:, :, d]))
+                 else
+                     D2[:, :, d] = reduce(hcat, (f(@view(D[:, ((k - 1) * H + 1):(k * H), d])) for k in 1:(size(D, 2) ÷ H)))
+                 end
+             end
+             D2
+         end for D in ce.Theta_x_draws]
+    end
+    fdz = ce.Theta_z_draws === nothing ? nothing : [copy(D) for D in ce.Theta_z_draws]
     labels = [l * " " * tag for l in ce.shock_labels]
     return PolicyCausalEffects{T}(copy(ce.outcomes), copy(ce.instruments), fx, fz,
-                                  fdx, fdz, ce.H, labels, ce.source)
+                                  fdx, fdz, ce.H, labels, ce.source, ce.manifest)
 end
 
 """
     apply_behavioral(ce::PolicyCausalEffects; m::Real=1.0, theta::Real=0.0,
-                     ri_gain::Union{Real,Nothing}=nothing, ri_rho::Real=0.8) -> PolicyCausalEffects
-    apply_behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution}) -> PolicyCausalEffects
+                     ri_gain::Union{Real,Nothing}=nothing, ri_rho::Real=0.8,
+                     decouple::Bool=true) -> PolicyCausalEffects
+    apply_behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution};
+                     decouple::Bool=true) -> PolicyCausalEffects
 
-Apply sequence-space information frictions via [`apply_information`](@ref) to
-every block (and draw) of a **square** model-implied [`PolicyCausalEffects`](@ref)
-container.
+Apply sequence-space information frictions via [`apply_information`](@ref) to a
+**square** model-implied [`PolicyCausalEffects`](@ref) container.
 
-# Arguments
-- `ce::PolicyCausalEffects`: square model-implied causal effects container.
-- `info`: optional information structure or solved rational-inattention object applied directly.
+Policy instrument announcement maps `ce.Theta_z` are preserved undiscounted, and
+when `decouple=true` (the default) each outcome map is transformed in open-loop
+instrument transmission space ``\\tilde{\\Theta}_x = \\mathcal{B}(\\Theta_x \\Theta_z^{-1}) \\Theta_z``
+so McKay & Wolf (2023) baseline-rule immateriality continues to hold across
+forward-looking and inertial closure rules.
 
 # Keyword Arguments
-- `m::Real=1.0`: cognitive discounting parameter in `[0, 1]` (`1.0` disables discounting).
-- `theta::Real=0.0`: sticky-expectations non-updating probability in `[0, 1]` (`0.0` disables stickiness).
-- `ri_gain::Union{Real,Nothing}=nothing`: optional rational-inattention Kalman gain in `[0, 1]` (`nothing` skips the RI operator).
-- `ri_rho::Real=0.8`: anticipation news-persistence parameter in `[0, 1]` used when `ri_gain !== nothing`.
+- `m`: cognitive discounting or behavioral attenuation parameter in `(0, 1]`.
+- `ri_gain`: Kalman signal-extraction gain in `(0, 1]` for rational-inattention expectation discounting.
+- `ri_rho`: state persistence parameter used in rational-inattention expectation discounting.
+- `theta`: sticky-expectations survival probability `θ ∈ [0, 1)` per period.
 """
 function apply_behavioral(
     ce::PolicyCausalEffects{T};
@@ -381,6 +442,7 @@ function apply_behavioral(
     theta::Real=0.0,
     ri_gain::Union{Real,Nothing}=nothing,
     ri_rho::Real=0.8,
+    decouple::Bool=true,
 ) where {T<:AbstractFloat}
     if ri_gain !== nothing
         (!isnan(ri_gain) && 0 <= ri_gain <= 1) || throw(ArgumentError(
@@ -397,16 +459,17 @@ function apply_behavioral(
     tag = ri_gain === nothing ?
         "(m=$(m), θ=$(theta))" :
         "(m=$(m), θ=$(theta), G_RI=$(ri_gain), ρ_RI=$(ri_rho))"
-    return _apply_behavioral_op(ce, f, tag)
+    return _apply_behavioral_op(ce, f, tag; decouple=decouple)
 end
 
 function apply_behavioral(
     ce::PolicyCausalEffects{T},
-    info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution},
+    info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution};
+    decouple::Bool=true,
 ) where {T<:AbstractFloat}
     f(J) = apply_information(J, info)
-    tag = info isa SimsKalmanSolution ? "(RI κ=$(round(info.capacity_bits; digits=3)))" :
-          info isa MultiBlockRISolution ? "(MultiBlockRI κ=$(round(info.total_kappa; digits=3)))" :
+    tag = info isa SimsKalmanSolution ? "(RI κ=$(_fmt(info.capacity_bits; digits=4)))" :
+          info isa MultiBlockRISolution ? "(MultiBlockRI κ=$(_fmt(info.total_kappa; digits=4)))" :
           "($(info))"
-    return _apply_behavioral_op(ce, f, tag)
+    return _apply_behavioral_op(ce, f, tag; decouple=decouple)
 end

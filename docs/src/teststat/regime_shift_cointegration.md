@@ -2,32 +2,6 @@
 
 When a long-run equilibrium undergoes an abrupt intercept shift or cointegrating slope change, standard residual cointegration tests lose power and falsely fail to reject the null of no cointegration. This page documents `test_gregory_hansen`, which implements the Gregory–Hansen residual-based cointegration test with an endogenous structural break of unknown timing.
 
-```@setup regime_shift_cointegration
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202623)
-
-# Calibrated quarterly macro equilibrium (T = 120) with a financial-deregulation
-# intercept and slope shift at quarter 60
-T = 120
-x1 = cumsum(0.5 .* randn(rng, T))
-u = zeros(T)
-for t in 2:T
-    u[t] = 0.30 * u[t - 1] + 0.35 * randn(rng)
-end
-du = Float64.(collect(1:T) .> 60)
-y_level = 1.0 .+ 3.2 .* du .+ 1.6 .* x1 .+ u
-y_regime = 1.0 .+ 2.0 .* du .+ (1.2 .+ 0.9 .* du) .* x1 .+ u
-Y_level = hcat(y_level, x1)
-Y_regime = hcat(y_regime, x1)
-q_dates = ["$(1990 + (t - 1) ÷ 4)Q$(mod1(t, 4))" for t in 1:T]
-
-# Empirical Danish money-demand benchmark (T = 55)
-den = load_example(:denmark)
-Y_den = hcat(to_vector(den, "LRM"),
-             to_vector(den, "LRY"),
-             to_vector(den, "IBO"))
-```
-
 ## Syntax
 
 ```julia
@@ -42,17 +16,29 @@ r_gh = test_gregory_hansen(Y;
 
 ## Quick Start
 
-Test `Y_level` (where the equilibrium intercept shifts at observation 60) for cointegration allowing an unknown level break (`trend=:const`):
+Test U.S. log real consumption and disposable personal income (`PCECC96`, `DPIC96` from `:fred_qd` [mccracken_ng2020](@cite)) for cointegration allowing an unknown level shift (`trend=:const`):
 
 ```@example regime_shift_cointegration
-r_gh_c = test_gregory_hansen(Y_level; trend=:const, lags=:aic, trim=0.15, dates=q_dates)
+using MacroEconometricModels, Dates
+
+qd = load_example(:fred_qd)
+qd_dts = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)]
+pce_raw = to_vector(qd, "PCECC96")
+dpi_raw = to_vector(qd, "DPIC96")
+ok_cd = .!isnan.(pce_raw) .& .!isnan.(dpi_raw)
+Y_cd = hcat(log.(pce_raw[ok_cd]), log.(dpi_raw[ok_cd]))
+cd_dates = qd_dts[ok_cd]
+
+r_gh_c = test_gregory_hansen(Y_cd; trend=:const, lags=:aic, trim=0.15, dates=cd_dates)
 report(r_gh_c)
 ```
 
-Allow both the intercept and the cointegrating slope to shift simultaneously (`trend=:regime_shift`) on `Y_regime`:
+Test the U.S. Treasury term structure (`GS10`, `TB3MS` from `:fred_qd`) allowing both the intercept and slope to shift simultaneously (`trend=:regime_shift`):
 
 ```@example regime_shift_cointegration
-r_gh_cs = test_gregory_hansen(Y_regime; trend=:regime_shift, lags=:aic, trim=0.15, dates=q_dates)
+Y_ts = hcat(to_vector(qd, "GS10"), to_vector(qd, "TB3MS"))
+
+r_gh_cs = test_gregory_hansen(Y_ts; trend=:regime_shift, lags=:aic, trim=0.15, dates=qd_dts)
 report(r_gh_cs)
 ```
 
@@ -82,41 +68,55 @@ where:
 
 ## Empirical Usage
 
-### Level Shift With Deterministic Trend
+### Consumption-Income Equilibrium With Trend
 
-When macroeconomic series grow along deterministic trends, testing under Model C/T (`trend=:const_trend`) guards against mistaking a trending equilibrium shift for non-cointegration. Evaluating `Y_level` with `trend=:const_trend` preserves strong rejection and accurately locates the shift around observation 60:
+When macroeconomic aggregates grow along secular trends, testing under Model C/T (`trend=:const_trend`) guards against mistaking a trending shift in the saving ratio for non-cointegration. Evaluating `Y_cd` with `trend=:const_trend` locates the ``Z_t^*`` and ``Z_\alpha^*`` break at 1992Q4 and the ``\text{ADF}^*`` break at 2013Q1 while retaining strong evidence of long-run equilibrium:
 
 ```@example regime_shift_cointegration
-r_gh_ct = test_gregory_hansen(Y_level; trend=:const_trend, lags=:aic, trim=0.15, dates=q_dates)
+r_gh_ct = test_gregory_hansen(Y_cd; trend=:const_trend, lags=:aic, trim=0.15, dates=cd_dates)
 report(r_gh_ct)
+```
+
+### Treasury Term Structure Level Shift
+
+Testing the expectations-hypothesis relation between 10-year and 3-month U.S. Treasury yields (`GS10`, `TB3MS`) under Model C (`trend=:const`) evaluates whether a single term-premium intercept shift accounts for persistent deviations across monetary-policy regimes:
+
+```@example regime_shift_cointegration
+r_gh_ts_c = test_gregory_hansen(Y_ts; trend=:const, lags=:aic, trim=0.15, dates=qd_dts)
+report(r_gh_ts_c)
 ```
 
 ### Empirical Money-Demand Regime Check
 
-Applying `test_gregory_hansen` to the Danish money-demand system (`:denmark`: `LRM`, `LRY`, and `IBO` [johansen_juselius1990](@cite)) tests whether allowing a level shift strengthens evidence of long-run cointegration over the 1974Q1–1987Q3 deregulation period:
+Applying `test_gregory_hansen` to the Danish money-demand system (`:denmark`: `LRM`, `LRY`, and `IBO` [johansen_juselius1990](@cite)) tests whether allowing a level shift alters evidence of long-run cointegration over the 1974Q1–1987Q3 deregulation period:
 
 ```@example regime_shift_cointegration
+den = load_example(:denmark)
+Y_den = hcat(to_vector(den, "LRM"),
+             to_vector(den, "LRY"),
+             to_vector(den, "IBO"))
+
 r_gh_den = test_gregory_hansen(Y_den; trend=:const, lags=:aic, trim=0.15)
 report(r_gh_den)
 ```
 
 ### Comparing Break-Robust Against Standard Residual Tests
 
-In the presence of a genuine intercept or slope shift, standard `test_engle_granger` residuals absorb the unmodeled step and appear nonstationary, whereas `test_gregory_hansen` recovers stationary residuals around the shifting equilibrium. Comparing the standard Engle–Granger statistic on `Y_level` directly illustrates the power loss when structural breaks are ignored:
+Always compare `test_gregory_hansen` against standard `test_engle_granger` to distinguish stable cointegration from break-shifted cointegration. Evaluating both U.S. equilibria without break dummies contrasts the tight consumption–income relationship against the more persistent Treasury yield spread:
 
 ```@example regime_shift_cointegration
-r_eg_nobreak = test_engle_granger(Y_level; trend=:constant, lags=:aic)
-report(r_eg_nobreak)
+report(test_engle_granger(Y_cd; trend=:constant, lags=:aic))
+report(test_engle_granger(Y_ts; trend=:constant, lags=:aic))
 ```
 
-While `test_engle_granger` fails to reject no cointegration on `Y_level` due to the unmodeled level jump at observation 60, `test_gregory_hansen` cleanly rejects the null and identifies the shift date across all three test statistics.
+When `test_engle_granger` fails to reject or produces marginal evidence while `test_gregory_hansen` strengthens rejection, residual persistence reflects an unmodeled regime shift rather than absence of a long-run relationship.
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
 | `trend` | `Symbol` | `:const` | Break model: `:const` (Model C level shift), `:const_trend` (Model C/T level shift with linear trend), or `:regime_shift` (Model C/S intercept and slope shift). |
-| `lags` | `Union{Int,Symbol}` | `:aic` | Augmenting lag order for the residual ADF regression, or automatic selection via `:aic` or `:bic`. |
+| `lags` | `Union{Int,Symbol}` | `:aic` | Augmenting lag order for the residual ADF regression, or automatic selection via `:aic`, `:bic`, or `:hqic`. |
 | `max_lags` | `Union{Int,Nothing}` | `nothing` | Maximum lag order searched when `lags` is `:aic` or `:bic` (defaults to ``\lfloor 12(T/100)^{1/4}\rfloor``). |
 | `trim` | `Real` | `0.15` | Endpoint trimming fraction excluding the first and last ``\text{trim}\cdot T`` observations from candidate break dates. |
 | `dates` | `Union{Nothing,Vector{String}}` | `nothing` | Optional observation date labels stored on `GregoryHansenResult` for break-date display. |

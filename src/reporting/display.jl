@@ -167,36 +167,78 @@ function _pretty_table(io::IO, data; kwargs...)
 end
 
 # =============================================================================
-# Formatting Helpers
+# Formatting Helpers — Two-Tier Publication Formatting Rule (#1124)
 # =============================================================================
+#
+# All `Base.show` and `report()` methods across MacroEconometricModels.jl MUST
+# follow a strict two-tier number formatting rule across `:text`, `:latex`, and
+# `:html` backends:
+#
+#   Tier 1 — Fixed-Decimal Publication Formatter (`_fmt(x; digits=4)` -> `"0.0000"`):
+#     Used for ALL economic quantities: model parameters & coefficients, standard
+#     errors, t/z/F/χ²/LM statistics & critical values, confidence/credible bounds,
+#     DSGE/HA/CT/OLG steady-state levels & ratios, IRFs, LPs, historical
+#     decompositions, forecasts, summary moments, counterfactual paths/losses, and
+#     IO flows/multipliers (including 1e6–1e8 macro/IO aggregates). Sub-threshold
+#     magnitudes `|x| < 0.5 * 10^(-digits)` render as unsigned `"0.0000"` (never
+#     `2.3e-07` or `"-0.0000"`), and only astronomical magnitudes `|x| >= 1e9`
+#     fall back to `"%.2e"` overflow notation. P-values use `_format_pvalue`
+#     (`<0.0001` / `>0.9999` / `%.4f`) and percentages/shares use `_fmt_pct`.
+#
+#   Tier 2 — Solver & Conditioning Diagnostic Formatter (`_fmt_diag(x; digits=2)` -> `"1.23e-10"`):
+#     Reserved STRICTLY AND EXCLUSIVELY for numerical convergence & conditioning
+#     diagnostics where order-of-magnitude precision below 1e-4 is the object of
+#     interest: equation/Bellman/HJB/KFE/Euler/FOC/market-clearing residual norms,
+#     optimizer tolerances & relative log-likelihood step sizes, and smallest
+#     Jacobian/information singular values. Never use `round(x; sigdigits=...)`
+#     or raw `round(x; digits=...)` floats in table cells.
 
 """
-    _fmt(x; digits=4) -> String
+    _fmt(x::Real; digits::Int=4) -> String
 
-Fixed-decimal string formatter for table cells (S2/T163). Always returns a `String`
-with exactly `digits` decimals so a column's decimal points align in publication
-tables, normalizes `-0.0`→`0.0`, and falls back to `%.3g` scientific notation when `|x|` is
-below `5e-5` (would otherwise print as all-zeros) or `≥ 1e6` (would print an unreadable
-integer run). `NaN`/`Inf` render as `"NaN"`/`"Inf"`/`"-Inf"`. Routing every table cell
-through this one formatter removes the ragged decimals, `-0.0` leaks, and collapsed/raw
-exponential numbers that `round()` produced.
+Tier-1 fixed-decimal publication string formatter for table cells and economic
+quantities (S2/T163, #1124). Always returns a `String` with `digits` decimals so
+column decimal points align, renders sub-threshold magnitudes
+`|x| < 0.5 * 10.0^(-digits)` as unsigned `"0.0000"` (`"0." * "0"^digits`, or `"0"`
+when `digits == 0`), strips any residual leading minus on `"-0.0000"`, and guards
+terminal layout against exploded fits `|x| >= 1e9` via `"%.2e"`. `NaN`/`Inf`
+render as `"NaN"`/`"Inf"`/`"-Inf"`.
 """
 function _fmt(x::Real; digits::Int=4)
+    digits >= 0 || throw(ArgumentError("digits must be >= 0, got $digits"))
     isnan(x) && return "NaN"
     isinf(x) && return x > 0 ? "Inf" : "-Inf"
     xf = float(x)
-    xf == 0 && (xf = zero(xf))                      # -0.0 -> +0.0 (exact zero)
     ax = abs(xf)
-    if xf != 0 && (ax < 5e-5 || ax >= 1e6)
-        return Printf.format(Printf.Format("%.3g"), xf)   # e.g. 4.73e+114, 1.23e-06
+    if ax < 0.5 * 10.0^(-digits)
+        return digits == 0 ? "0" : ("0." * ("0"^digits))
+    end
+    if ax >= 1e9
+        return Printf.@sprintf("%.2e", xf)
     end
     s = Printf.format(Printf.Format("%.$(digits)f"), xf)
-    # Residual "-0.00.." guard: sub-threshold-but-nonzero values rounded at digits<4 can
-    # still render a signed all-zero string; strip the leading minus in that case.
+    # Strip residual leading minus when a boundary tie rounds to "-0" / "-0.0000".
     if startswith(s, "-") && all(c -> c == '0' || c == '.', @view s[nextind(s, 1):end])
         s = s[nextind(s, 1):end]
     end
     return s
+end
+
+"""
+    _fmt_diag(x::Real; digits::Int=2) -> String
+
+Tier-2 scientific diagnostic formatter (`"1.23e-10"`) reserved exclusively for
+numerical solver/optimizer convergence residuals, tolerances, and matrix
+conditioning diagnostics (#1124). Normalizes exact/signed zero to `"0.00e+00"`
+and non-finite values to `"NaN"` / `"Inf"` / `"-Inf"`.
+"""
+function _fmt_diag(x::Real; digits::Int=2)
+    digits >= 0 || throw(ArgumentError("digits must be >= 0, got $digits"))
+    isnan(x) && return "NaN"
+    isinf(x) && return x > 0 ? "Inf" : "-Inf"
+    fmt = Printf.Format("%.$(digits)e")
+    x == 0 && return Printf.format(fmt, 0.0)
+    return Printf.format(fmt, float(x))
 end
 function _fmt_pct(x::Real; digits::Int=1)
     isnan(x) && return "NaN%"

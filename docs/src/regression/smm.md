@@ -24,9 +24,12 @@ O_smm = smm_data_covariance(data, contributions_fn; hac=true, bandwidth=0)
 
 ## Quick Start
 
-```@setup smm_est
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260513)
+Estimate the persistence ``\rho`` and innovation scale ``\sigma`` of demeaned quarterly US real GNP growth (`load_example(:gnp_hamilton)`: 135 observations, 1951Q2–1984Q4; [hamilton1989](@cite)) by two-step bounded SMM matching variance plus two autocovariances (`q = 3` moments for `k = 2` parameters), supplying `contributions_fn` for Bartlett-HAC optimal weighting, and test the overidentifying restriction:
+
+```@example smm_est
+using MacroEconometricModels, Random, Statistics
+gnp_ts = load_example(:gnp_hamilton)
+y_gnp = reshape(gnp_ts.data[:, 1] .- mean(gnp_ts.data[:, 1]), :, 1)
 
 function sim_ar1(theta, T_sim, burn; rng)
     rho, sigma = theta
@@ -37,20 +40,14 @@ function sim_ar1(theta, T_sim, burn; rng)
     return reshape(y[(burn + 1):end], :, 1)
 end
 
-Y_ar1 = sim_ar1([0.75, 0.50], 300, 50; rng=rng)
-```
-
-Estimate the persistence ``\rho`` and innovation scale ``\sigma`` of a stationary AR(1) process by two-step bounded SMM matching variance plus two autocovariances (`q = 3` moments for `k = 2` parameters), supplying `contributions_fn` for Bartlett-HAC optimal weighting, and test the overidentifying restriction:
-
-```@example smm_est
 pt_ar1 = ParameterTransform([-0.99, 0.05], [0.99, 5.0])
 m_smm = estimate_smm(
     sim_ar1,
     d -> autocovariance_moments(d; lags=2),
-    [0.5, 0.8],
-    Y_ar1;
-    sim_ratio=5,
-    burn=50,
+    [0.3, 1.0],
+    y_gnp;
+    sim_ratio=10,
+    burn=60,
     weighting=:two_step,
     contributions_fn=d -> autocovariance_moment_contributions(d; lags=2),
     bounds=pt_ar1,
@@ -79,14 +76,11 @@ where:
 
 ## Empirical Usage
 
-### US Real GNP Growth Moment Matching
+### Weighting Matrix Comparison on US Real GNP
 
-Apply SMM directly to Hamilton's (1989) quarterly US real GNP growth series (`load_example(:gnp_hamilton)`: 135 quarterly observations from 1951Q2 to 1984Q4; [hamilton1989](@cite)). Match the demeaned sample variance and three lag autocovariances (`q = 4` moments for ``(\rho, \sigma)``) under both identity and two-step HAC optimal weighting:
+On Hamilton's (1989) quarterly US real GNP growth series (`y_gnp`; [hamilton1989](@cite)), match the demeaned sample variance and three lag autocovariances (`q = 4` moments for ``(\rho, \sigma)``) under both identity and two-step HAC optimal weighting:
 
 ```@example smm_est
-gnp_ts = load_example(:gnp_hamilton)
-y_gnp = reshape(gnp_ts.data[:, 1] .- mean(gnp_ts.data[:, 1]), :, 1)
-
 m_gnp_id = estimate_smm(
     sim_ar1,
     d -> autocovariance_moments(d; lags=3),
@@ -119,11 +113,15 @@ report(test_hansen_j(m_gnp_2s))
 
 Two-step HAC weighting downweights noisier higher-order autocovariances relative to variance and first-order autocovariance, tightening standard errors and enabling a valid Hansen ``J`` test with ``q - k = 2`` overidentifying degrees of freedom.
 
-### Stochastic Volatility Moment Matching
+### Daily Exchange-Rate Stochastic Volatility
 
-SMM shines for nonlinear latent-state processes whose likelihoods require particle filtering. Consider a discrete-time stochastic-volatility model ``y_t = \exp(h_t / 2)\varepsilon_t`` with ``h_t = \mu + \phi(h_{t-1} - \mu) + \sigma_\eta \eta_t``, where matching moments of ``(y_t^2, |y_t|)`` or standardized autocovariances of squared returns identifies ``(\mu, \phi, \sigma_\eta)`` cleanly:
+SMM shines for nonlinear latent-state processes whose likelihoods require particle filtering. Fit a discrete-time stochastic-volatility model ``r_t = \exp(h_t / 2)\varepsilon_t`` with ``h_t = \mu + \phi(h_{t-1} - \mu) + \sigma_\eta \eta_t`` to daily GBP/USD percentage log-returns (`DEXUSUK`, 1,742 trading days from 2019–2025) from the Federal Reserve Board H.10 release (`load_example(:frb_daily)`; [frb_h10_h15](@cite)):
 
 ```@example smm_est
+frb_ts = load_example(:frb_daily)
+r_gbp = 100.0 .* diff(log.(frb_ts[:, "DEXUSUK"]))
+Y_fx = hcat(r_gbp .^ 2, abs.(r_gbp))
+
 function sim_sv_smm(theta, T_sim, burn; rng)
     mu, phi, sig_eta = theta
     n_tot = T_sim + burn
@@ -137,40 +135,39 @@ function sim_sv_smm(theta, T_sim, burn; rng)
     return hcat(ys .^ 2, abs.(ys))
 end
 
-Y_sv = sim_sv_smm([-0.5, 0.85, 0.30], 400, 60; rng=rng)
-pt_sv = ParameterTransform([-4.0, 0.05, 0.02], [2.0, 0.98, 1.5])
+pt_sv = ParameterTransform([-4.0, 0.20, 0.03], [1.0, 0.99, 1.2])
 m_sv = estimate_smm(
     sim_sv_smm,
     d -> autocovariance_moments(d; lags=1),
-    [-0.4, 0.75, 0.25],
-    Y_sv;
-    sim_ratio=5,
-    burn=60,
+    [-1.4, 0.90, 0.25],
+    Y_fx;
+    sim_ratio=4,
+    burn=100,
     weighting=:two_step,
     contributions_fn=d -> autocovariance_moment_contributions(d; lags=1),
     bounds=pt_sv,
-    max_iter=600,
+    max_iter=800,
     rng=Xoshiro(303),
 )
 report(m_sv)
 report(test_hansen_j(m_sv))
 ```
 
-For two observables ``(y_t^2, |y_t|)`` at `lags=1`, [`autocovariance_moments`](@ref) builds ``q = k(k+1)/2 + kL = 5`` moments (variances, contemporaneous covariance, and lag-1 autocovariances), yielding ``5 - 3 = 2`` overidentifying restrictions while [`ParameterTransform`](@ref) keeps ``\phi \in (0.05, 0.98)`` and ``\sigma_\eta > 0`` throughout optimization.
+For two observables ``(r_t^2, |r_t|)`` at `lags=1`, [`autocovariance_moments`](@ref) builds ``q = k(k+1)/2 + kL = 5`` moments (variances, contemporaneous covariance, and lag-1 autocovariances), yielding ``5 - 3 = 2`` overidentifying restrictions while [`ParameterTransform`](@ref) keeps ``\phi \in (0.20, 0.99)`` and ``\sigma_\eta > 0`` throughout optimization.
 
 ### Standardized Autocovariance Moments
 
-When observables differ widely in scale, set `standardize=true` in [`autocovariance_moments`](@ref) and [`autocovariance_moment_contributions`](@ref) to match correlation and autocorrelation moments directly. Because autocorrelations are scale-free, they identify the persistence parameter ``\rho`` without depending on innovation variance:
+When observables differ widely in scale, set `standardize=true` in [`autocovariance_moments`](@ref) and [`autocovariance_moment_contributions`](@ref) to match correlation and autocorrelation moments directly. Because autocorrelations are scale-free, they identify the persistence parameter ``\rho`` of US real GNP growth without depending on innovation variance:
 
 ```@example smm_est
 sim_ar1_rho(theta, T_sim, burn; rng) = sim_ar1([theta[1], 1.0], T_sim, burn; rng=rng)
 m_corr = estimate_smm(
     sim_ar1_rho,
     d -> autocovariance_moments(d; lags=3, standardize=true),
-    [0.5],
-    Y_ar1;
-    sim_ratio=5,
-    burn=50,
+    [0.3],
+    y_gnp;
+    sim_ratio=10,
+    burn=60,
     weighting=:two_step,
     contributions_fn=d -> autocovariance_moment_contributions(d; lags=3, standardize=true),
     bounds=ParameterTransform([-0.99], [0.99]),

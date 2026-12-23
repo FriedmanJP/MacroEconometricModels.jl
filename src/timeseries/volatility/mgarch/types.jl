@@ -40,6 +40,7 @@ Fitted multivariate GARCH model producing a path of conditional covariance matri
 - `bekk_kind::Symbol`: `:scalar` or `:diagonal` (only meaningful when `kind == :bekk`).
 - `converged::Bool`: Whether the second-stage optimizer converged.
 - `n::Int`: Number of series.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MGARCHModel{T<:AbstractFloat} <: AbstractMGARCHModel
     Y::Matrix{T}
@@ -59,7 +60,13 @@ struct MGARCHModel{T<:AbstractFloat} <: AbstractMGARCHModel
     bekk_kind::Symbol
     converged::Bool
     n::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+MGARCHModel{T}(Y, mu, margins, H, R, Rbar, params, param_names, param_vcov,
+               loglik, aic, bic, kind, correction, bekk_kind, converged, n) where {T<:AbstractFloat} =
+    MGARCHModel{T}(Y, mu, margins, H, R, Rbar, params, param_names, param_vcov,
+                   loglik, aic, bic, kind, correction, bekk_kind, converged, n, nothing)
 
 """
     MGARCHForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
@@ -72,13 +79,18 @@ Out-of-sample `h`-step-ahead conditional covariance forecast returned by
 - `horizon::Int`: forecast horizon `h`
 - `kind::Symbol`: model kind (`:ccc`, `:dcc`, or `:bekk`)
 - `n::Int`: number of series
+- `dates::Union{Nothing,Vector{String}}`: optional historical observation date labels
 """
 struct MGARCHForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     covariance::Array{T,3}
     horizon::Int
     kind::Symbol
     n::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+MGARCHForecast{T}(covariance, horizon, kind, n) where {T<:AbstractFloat} =
+    MGARCHForecast{T}(covariance, horizon, kind, n, nothing)
 
 point_forecast(fc::MGARCHForecast) = fc.covariance
 point_estimate(fc::MGARCHForecast) = fc.covariance

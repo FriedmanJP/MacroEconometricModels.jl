@@ -16,9 +16,10 @@ fc       = forecast(m_bridge, h; target_var=nothing)
 
 ## Quick Start
 
-```@setup nc_bridge
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202634)
+Estimate the bridge equation combination across all pairwise combinations of 6 monthly `FRED-MD` indicators to nowcast fourth-quarter real GDP growth (`GDPC1`), and extract the combined current-quarter GDP nowcast and next-quarter forecast:
+
+```@example nc_bridge
+using MacroEconometricModels
 
 # Build a mixed-frequency US real GDP nowcasting panel from FRED-MD and FRED-QD (1990-2019)
 md = load_example(:fred_md)
@@ -36,18 +37,10 @@ Y_us_mf[:, 1:length(m_cols)] = X_m
 for q in 1:119
     Y_us_mf[3 * q, end] = gdp_g[q]               # Quarter-end observations; final quarter ragged-edge NaN
 end
-```
 
-Estimate the bridge equation combination across all pairwise combinations of the 6 monthly `FRED-MD` indicators to nowcast fourth-quarter real GDP growth (`GDPC1`):
-
-```@example nc_bridge
 m_bridge = estimate_nowcast_bridge(Y_us_mf, 6, 1; lagM=1, lagQ=1, lagY=1)
 report(m_bridge)
-```
 
-Extract the combined current-quarter GDP nowcast and next-quarter forecast:
-
-```@example nc_bridge
 nc_bridge = nowcast(m_bridge)
 report(nc_bridge)
 ```
@@ -87,9 +80,6 @@ Adding extra monthly and autoregressive quarterly lags (`lagM=2, lagY=2`) captur
 ```@example nc_bridge
 m_bridge_l2 = estimate_nowcast_bridge(Y_us_mf, 6, 1; lagM=2, lagQ=1, lagY=2)
 report(m_bridge_l2)
-```
-
-```@example nc_bridge
 report(nowcast(m_bridge_l2))
 ```
 

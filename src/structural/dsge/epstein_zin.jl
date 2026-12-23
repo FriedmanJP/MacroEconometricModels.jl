@@ -57,7 +57,7 @@ function Base.show(io::IO, sss::StochasticSteadyState{T}) where {T}
     print(io, "StochasticSteadyState{$T}(order=", sss.order,
           ", method=:", sss.method,
           ", n_vars=", length(sss.values),
-          ", max|shift|=", round(max_shift; sigdigits=4),
+          ", max|shift|=", _fmt(max_shift; digits=4),
           ", converged=", sss.converged, ")")
 end
 
@@ -87,7 +87,7 @@ function report(io::IO, sss::StochasticSteadyState{T}; digits::Int=6) where {T}
         data[i, 3] = _fmt(sss.values[i]; digits=digits)
         data[i, 4] = _fmt(sss.deviations[i]; digits=digits)
     end
-    title = "Stochastic Steady State (Order $(sss.order), :$(sss.method), ||r||=$(_fmt(sss.residual_norm; digits=2)))"
+    title = "Stochastic Steady State (Order $(sss.order), :$(sss.method), ||r||=$(_fmt_diag(sss.residual_norm)))"
     _pretty_table(io, data;
                   title=title,
                   column_labels=["Variable", "Det. SS", "Stoch. SS", "Risk Shift"],
@@ -421,10 +421,10 @@ end
 
 function Base.show(io::IO, apm::AssetPricingMoments{T}) where {T}
     print(io, "AssetPricingMoments{$T}(order=", apm.order,
-          ", rf=", round(apm.rf_mean; digits=2), "%",
-          ", eq_prem=", round(apm.equity_premium; digits=2), "%",
-          ", sharpe=", round(apm.sharpe_ratio; digits=3),
-          ", HJ=", round(apm.hansen_jagannathan_bound; digits=3), ")")
+          ", rf=", _fmt(apm.rf_mean; digits=2), "%",
+          ", eq_prem=", _fmt(apm.equity_premium; digits=2), "%",
+          ", sharpe=", _fmt(apm.sharpe_ratio; digits=4),
+          ", HJ=", _fmt(apm.hansen_jagannathan_bound; digits=4), ")")
 end
 
 """

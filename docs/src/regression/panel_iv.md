@@ -19,39 +19,16 @@ ar_ci   = anderson_rubin_ci(m; conf_level=0.90, n_grid=1001, span=20,
 
 ## Quick Start
 
-```@setup panel_iv
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260505)
-
-N_iv, T_iv = 60, 12
-n_iv = N_iv * T_iv
-id_iv = repeat(1:N_iv, inner=T_iv)
-t_iv  = repeat(1:T_iv, outer=N_iv)
-alpha_iv = repeat(randn(rng, N_iv), inner=T_iv)
-x_ex = 0.4 .* alpha_iv .+ randn(rng, n_iv)
-z1   = randn(rng, n_iv)
-z2   = randn(rng, n_iv)
-eps_iv = randn(rng, n_iv)
-x_en = 0.8 .* z1 .- 0.6 .* z2 .+ 0.5 .* alpha_iv .+ 0.7 .* eps_iv .+ 0.4 .* randn(rng, n_iv)
-y_iv = alpha_iv .+ 1.0 .* x_ex .+ 1.5 .* x_en .+ eps_iv
-
-pd_iv = xtset(DataFrame(id=id_iv, t=t_iv, y=y_iv, x=x_ex,
-                        x_en=x_en, z1=z1, z2=z2), :id, :t)
-```
-
-Estimate an overidentified fixed-effects IV model (`model=:fe`) with entity-clustered standard errors on a panel where both the endogenous regressor `x_en` and the exogenous control `x` correlate with unobserved unit heterogeneity `alpha_i`:
+Estimate an overidentified fixed-effects IV wage equation (`model=:fe`) on the balanced BLS National Longitudinal Survey of Young Women panel (`320` workers across `6` waves, 1980–1988; [bls_nls_yw](@cite)), instrumenting employer tenure (`tenure`) with respondent age (`age`) and total labor-market experience (`exper`), then test ``H_0: \beta_{\mathrm{tenure}} = 0.05`` with the worker-clustered Anderson–Rubin statistic and invert the test to compute the weak-IV-robust confidence set:
 
 ```@example panel_iv
-m_feiv = estimate_panel_iv(pd_iv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:fe, cov_type=:cluster)
-report(m_feiv)
-```
-
-Test the true structural slope ``\beta_{\mathrm{endog}} = 1.5`` with the cluster-robust Anderson–Rubin statistic and invert the test to obtain a weak-IV-robust confidence set:
-
-```@example panel_iv
-ar_t = test_anderson_rubin(m_feiv, 1.5; clusters=m_feiv.data.group_id)
+using MacroEconometricModels
+nls = load_example(:nls_wages)
+m_feiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:age, :exper]; model=:fe, cov_type=:cluster)
+ar_t = test_anderson_rubin(m_feiv, 0.05; clusters=m_feiv.data.group_id)
 ar_s = anderson_rubin_ci(m_feiv; clusters=m_feiv.data.group_id)
+report(m_feiv)
 report(ar_t)
 report(ar_s)
 ```
@@ -80,86 +57,51 @@ Each panel IV estimator applies a transformation to control for ``\alpha_i`` pri
 
 ### Comparing Panel IV Estimators
 
-When entity effects ``\alpha_i`` are orthogonal to exogenous regressors and instruments, Baltagi's EC2SLS (`model=:re`) exploits both within and between variation for efficiency, whereas `:fe` and `:fd` remain consistent even when ``\alpha_i`` correlates arbitrarily with ``X`` and ``Z``. Compare all three estimators on a calibrated panel with orthogonal entity effects:
+Compare Baltagi's EC2SLS (`model=:re`), which combines within and between variation under orthogonality of entity effects ``\alpha_i`` using `age` to instrument `tenure`, against first-difference IV (`model=:fd`), which removes ``\alpha_i`` by differencing consecutive survey waves and uses `exper` because wave-to-wave changes in `age` advance almost uniformly across respondents on `:nls_wages`:
 
 ```@example panel_iv
-alpha_re = repeat(randn(rng, N_iv), inner=T_iv)
-x_re = randn(rng, n_iv)
-z1_re = randn(rng, n_iv)
-z2_re = randn(rng, n_iv)
-eps_re = randn(rng, n_iv)
-xen_re = 0.8 .* z1_re .- 0.6 .* z2_re .+ 0.7 .* eps_re .+ 0.4 .* randn(rng, n_iv)
-y_re = alpha_re .+ 1.0 .* x_re .+ 1.5 .* xen_re .+ eps_re
-
-pd_reiv = xtset(DataFrame(id=id_iv, t=t_iv, y=y_re, x=x_re,
-                          x_en=xen_re, z1=z1_re, z2=z2_re), :id, :t)
-
-m_reiv = estimate_panel_iv(pd_reiv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:re, cov_type=:cluster)
-m_fdiv = estimate_panel_iv(pd_reiv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:fd, cov_type=:cluster)
+m_reiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:age]; model=:re, cov_type=:cluster)
+m_fdiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:exper]; model=:fd, cov_type=:cluster)
 report(m_reiv)
 report(m_fdiv)
 ```
 
-All three estimators recover the true structural parameters ``(1.0, 1.5)``. Every `PanelIVModel` table reports the excluded-instrument partial first-stage ``F``-statistic, Cragg–Donald ``F``, Kleibergen–Paap ``rk`` Wald ``F``, Stock–Yogo 10% maximal-bias critical value ([staiger_stock1997](@cite)), and the Sargan or entity-clustered Hansen ``J`` overidentification test.
+All three estimators recover a positive tenure return alongside a union wage premium and negative Southern regional differential. Every `PanelIVModel` table reports the excluded-instrument partial first-stage ``F``-statistic, Cragg–Donald ``F``, Kleibergen–Paap ``rk`` Wald ``F``, Stock–Yogo 10% maximal-bias critical value ([staiger_stock1997](@cite)), and the Sargan or entity-clustered Hansen ``J`` overidentification test.
 
 ### Hausman–Taylor Estimation of Time-Invariant Returns
 
-In panel earnings equations, fixed effects absorb time-invariant schooling ``W_{2,i}``, while random effects suffer from ability bias when schooling correlates with unobserved worker heterogeneity ``\alpha_i``. In the Hausman–Taylor design below, time-varying experience (`x1`) and firm tenure (`x2`) are exogenous to ``\alpha_i`` and correlated across workers with schooling (`schooling`), while time-varying union status (`union_tv`) and schooling correlate with ``\alpha_i``:
+In longitudinal wage equations, within fixed effects absorb time-invariant completed schooling (`educ`), while standard random effects suffer from ability bias when schooling correlates with unobserved worker heterogeneity ``\alpha_i``. Following [hausman_taylor1981](@citet), classify time-varying `exper`, `hours`, `south`, and `married` as exogenous (`X_1`), time-varying `tenure` and `union` as endogenous (`X_2`), demographic indicator `black` as time-invariant exogenous (`W_1`), and `educ` as time-invariant endogenous (`W_2`):
 
 ```@example panel_iv
-N_ht, T_ht = 120, 8
-n_ht = N_ht * T_ht
-id_ht = repeat(1:N_ht, inner=T_ht)
-t_ht  = repeat(1:T_ht, outer=N_ht)
-
-g_bar1 = randn(rng, N_ht)
-g_bar2 = randn(rng, N_ht)
-ability = randn(rng, N_ht)
-region_ex = randn(rng, N_ht)
-schooling = 0.7 .* g_bar1 .+ 0.6 .* g_bar2 .+ 0.6 .* ability .+ 0.4 .* randn(rng, N_ht)
-
-alpha_ht = repeat(ability, inner=T_ht)
-x1_ht = repeat(g_bar1, inner=T_ht) .+ randn(rng, n_ht)
-x2_ht = repeat(g_bar2, inner=T_ht) .+ randn(rng, n_ht)
-union_tv = 0.5 .* alpha_ht .+ randn(rng, n_ht)
-z_ti = repeat(region_ex, inner=T_ht)
-s_ti = repeat(schooling, inner=T_ht)
-y_ht = 0.5 .+ 0.8 .* x1_ht .- 0.4 .* x2_ht .+ 1.2 .* union_tv .+
-       0.6 .* z_ti .+ 0.9 .* s_ti .+ alpha_ht .+ 0.7 .* randn(rng, n_ht)
-
-pd_ht = xtset(DataFrame(id=id_ht, t=t_ht, y=y_ht, x1=x1_ht, x2=x2_ht,
-                        union_tv=union_tv, region=z_ti, schooling=s_ti), :id, :t)
-
-m_ht = estimate_panel_iv(pd_ht, :y, [:x1, :x2], [:union_tv];
+m_ht = estimate_panel_iv(nls, :lwage,
+                         [:exper, :hours, :south, :married],
+                         [:tenure, :union];
                          model=:hausman_taylor,
-                         time_invariant_exog=[:region],
-                         time_invariant_endog=[:schooling],
+                         time_invariant_exog=[:black],
+                         time_invariant_endog=[:educ],
                          cov_type=:cluster)
 report(m_ht)
 ```
 
-Because two time-varying exogenous variables (`x1`, `x2`) instrument a single time-invariant endogenous regressor (`schooling`), the order condition ``k_1 = 2 \ge g_2 = 1`` is satisfied with one overidentifying restriction, and Hausman–Taylor recovers both the time-varying slopes and the return to schooling ``\gamma_2 = 0.9`` without external instruments.
+Because four time-varying exogenous regressors (`k_1 = 4`) exceed the single time-invariant endogenous variable (`g_2 = 1`), the Hausman–Taylor order condition is satisfied with strong internal instruments (first-stage ``F > 10``) and identifies a positive, economically plausible return to schooling without external instruments.
 
-### Weak-Instrument-Robust Confidence Sets
+### Anderson–Rubin Confidence Sets Across Specifications
 
-When instruments are moderately weak, conventional 2SLS Wald intervals can under-cover even in large panels ([anderson_rubin1949](@cite)). Compare the cluster-robust Anderson–Rubin test against the 2SLS Wald interval when the first-stage slope is reduced:
+To assess sensitivity to the exclusion restriction and overidentification, compare the worker-clustered Anderson–Rubin test of ``H_0: \beta_{\mathrm{tenure}} = 0.0`` and inverted confidence set ([anderson_rubin1949](@cite)) for the just-identified FE-IV model (`instruments=[:age]`) against the overidentified specification (`instruments=[:age, :exper]`):
 
 ```@example panel_iv
-z1_m = randn(rng, n_iv)
-z2_m = randn(rng, n_iv)
-eps_m = randn(rng, n_iv)
-xen_m = 0.35 .* z1_m .- 0.25 .* z2_m .+ 0.5 .* alpha_iv .+ 0.7 .* eps_m .+ 0.8 .* randn(rng, n_iv)
-y_m = alpha_iv .+ 1.0 .* x_ex .+ 1.5 .* xen_m .+ eps_m
-
-pd_mod = xtset(DataFrame(id=id_iv, t=t_iv, y=y_m, x=x_ex,
-                         x_en=xen_m, z1=z1_m, z2=z2_m), :id, :t)
-m_feiv_mod = estimate_panel_iv(pd_mod, :y, [:x], [:x_en], [:z1, :z2];
-                               model=:fe, cov_type=:cluster)
-ar_ci_mod = anderson_rubin_ci(m_feiv_mod; clusters=m_feiv_mod.data.group_id)
-report(ar_ci_mod)
+m_feiv_just = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                                [:age]; model=:fe, cov_type=:cluster)
+ar_zero = test_anderson_rubin(m_feiv_just, 0.0; clusters=m_feiv_just.data.group_id)
+ar_ci_just = anderson_rubin_ci(m_feiv_just; clusters=m_feiv_just.data.group_id)
+report(m_feiv_just)
+report(ar_zero)
+report(ar_ci_just)
 ```
+
+Both the just-identified and overidentified Anderson–Rubin sets exclude zero cleanly and closely track the 2SLS Wald interval because `age` and `exper` provide strong within-worker variation in tenure.
 
 ## Options
 

@@ -1483,7 +1483,7 @@ function report(io::IO, r::SSJImpulseResponse{T}) where {T}
     res_data = Matrix{Any}(undef, length(r.targets), 2)
     for (i, g) in enumerate(r.targets)
         res_data[i, 1] = string(g)
-        res_data[i, 2] = _fmt(r.target_residual[g]; digits=6)
+        res_data[i, 2] = _fmt_diag(r.target_residual[g])
     end
     _pretty_table(io, res_data;
         title="Nonlinear Target Residual (max |deviation|)",

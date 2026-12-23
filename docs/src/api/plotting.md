@@ -7,6 +7,7 @@ Unified `plot_result` dispatch emitting self-contained interactive HTML and pure
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = [
+    "src/plotting/data/missing_imputation.jl",
     "src/plotting/engine/font_metrics.jl",
     "src/plotting/engine/helpers.jl",
     "src/plotting/engine/models_structural.jl",

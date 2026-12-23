@@ -14,6 +14,8 @@
 # with fresh shocks would be Sims-Zha, NOT Lucas-robust — the API deliberately
 # has no such path.
 
+include("lcp_zlb.jl")
+
 # Detect whether all causal-effect draws in `ce` are identical (so M is draw-invariant).
 function _cf_ce_draws_invariant(ce::PolicyCausalEffects{T}) where {T<:AbstractFloat}
     nd = n_draws(ce)
@@ -109,9 +111,9 @@ function _mw_assemble(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                       rule::PolicyRule{T};
                       Theta_x=ce.Theta_x, Theta_z=ce.Theta_z,
                       x_base=base.x, z_base=base.z) where {T<:AbstractFloat}
-    H = ce.H
+    m_r = _rule_nrows(rule)
     n_s = size(Theta_x[1], 2)
-    M = zeros(T, H, n_s)
+    M = zeros(T, m_r, n_s)
     b = -copy(rule.wedge)
     for (i, sym) in enumerate(rule.outcomes)
         ci = findfirst(==(sym), ce.outcomes)
@@ -187,10 +189,20 @@ case signals non-existence — it is surfaced, not crashed on.
 - `baseline_draws::Symbol=:fixed`: how baseline draws combine with causal-effect draws (`:fixed` or `:match`).
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: posterior/bootstrap quantiles computed across counterfactual draws.
 - `spanned_tol::Real=0.05`: threshold on `rel_residual` below which the rule is flagged as `spanned`.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
 """
 function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                                rule::PolicyRule{T};
                                method::Symbol=:auto,
+                               mode::Symbol=:news,
+                               floor=nothing,
+                               rule_weights=nothing,
+                               ridge::Real=0.0,
+                               ridge_weights=nothing,
                                draws::Symbol=:auto,
                                baseline_draws::Symbol=:fixed,
                                quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84),
@@ -204,42 +216,54 @@ function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
         "draws: expected :auto, :on or :off, got :$draws"))
     baseline_draws in (:fixed, :match) || throw(ArgumentError(
         "baseline_draws: expected :fixed or :match, got :$baseline_draws"))
+    ce_eff = _cf_mode_transform(ce, mode)
+    m_r = _rule_nrows(rule)
+    W_rule = _cf_normalize_rule_weights(T, m_r, H, rule_weights)
+    floors = _cf_normalize_floors(T, ce_eff.instruments, H, floor)
+
     for sym in rule.outcomes
-        sym in ce.outcomes || throw(ArgumentError(
-            "rule outcome :$sym not found in the container outcomes $(ce.outcomes)"))
+        sym in ce_eff.outcomes || throw(ArgumentError(
+            "rule outcome :$sym not found in the container outcomes $(ce_eff.outcomes)"))
         sym in base.outcomes || throw(ArgumentError(
             "rule outcome :$sym not found in the baseline outcomes $(base.outcomes)"))
     end
     for sym in rule.instruments
-        sym in ce.instruments || throw(ArgumentError(
-            "rule instrument :$sym not found in the container instruments $(ce.instruments)"))
+        sym in ce_eff.instruments || throw(ArgumentError(
+            "rule instrument :$sym not found in the container instruments $(ce_eff.instruments)"))
         sym in base.instruments || throw(ArgumentError(
             "rule instrument :$sym not found in the baseline instruments $(base.instruments)"))
     end
-    for sym in ce.outcomes
+    for sym in ce_eff.outcomes
         sym in base.outcomes || throw(ArgumentError(
             "container outcome :$sym has no baseline path in $(base.outcomes)"))
     end
-    for sym in ce.instruments
+    for sym in ce_eff.instruments
         sym in base.instruments || throw(ArgumentError(
             "container instrument :$sym has no baseline path in $(base.instruments)"))
     end
 
     # aligned baselines in container order
-    xb = [Vector{T}(base.x[findfirst(==(s), base.outcomes)]) for s in ce.outcomes]
-    zb = [Vector{T}(base.z[findfirst(==(s), base.instruments)]) for s in ce.instruments]
+    xb = [Vector{T}(base.x[findfirst(==(s), base.outcomes)]) for s in ce_eff.outcomes]
+    zb = [Vector{T}(base.z[findfirst(==(s), base.instruments)]) for s in ce_eff.instruments]
 
     # --- point solve ---
-    M, b = _mw_assemble(base, ce, rule)
-    res = _policy_projection(M, b; method=method)
+    M, b = _mw_assemble(base, ce_eff, rule)
+    res = if isempty(floors)
+        _policy_projection(M, b; W=W_rule, method=method, ridge=ridge,
+                           ridge_weights=ridge_weights)
+    else
+        _cf_solve_rule_with_floor(M, b, rule, ce_eff.instruments, ce_eff.Theta_z, zb, floors;
+                                  W=W_rule, method=method, ridge=ridge,
+                                  ridge_weights=ridge_weights)
+    end
     nu = res.nu
-    x_cf = [xb[i] + ce.Theta_x[i] * nu for i in eachindex(ce.outcomes)]
-    z_cf = [zb[k] + ce.Theta_z[k] * nu for k in eachindex(ce.instruments)]
+    x_cf = [xb[i] + ce_eff.Theta_x[i] * nu for i in eachindex(ce_eff.outcomes)]
+    z_cf = [zb[k] + ce_eff.Theta_z[k] * nu for k in eachindex(ce_eff.instruments)]
     spanned = res.rel_residual < T(spanned_tol)
-    spanned || @warn "the alternative rule \"$(rule.name)\" is not enforceable within the span of the supplied policy shocks (rel_residual = $(round(res.rel_residual, sigdigits=3))); the counterfactual is a best approximation — inspect error_path/rel_residual"
+    spanned || @warn "the alternative rule \"$(rule.name)\" is not enforceable within the span of the supplied policy shocks (rel_residual = $(_cf_fmt_diag(res.rel_residual))); the counterfactual is a best approximation — inspect error_path/rel_residual"
 
     # --- draw propagation ---
-    nd = n_draws(ce)
+    nd = n_draws(ce_eff)
     use_draws = draws == :on || (draws == :auto && nd > 0)
     use_draws && nd == 0 && throw(ArgumentError(
         "draws = :on requires a draws-bearing container"))
@@ -250,13 +274,14 @@ function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
     n_used = 0
     n_failed = 0
     if use_draws
-        prep_hoisted = if _cf_ce_draws_invariant(ce)
-            Tx_1 = [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, 1])) for i in eachindex(ce.outcomes)]
-            Tz_1 = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, 1])) for k in eachindex(ce.instruments)]
-            M_1, _ = _mw_assemble(base, ce, rule; Theta_x=Tx_1, Theta_z=Tz_1, x_base=xb, z_base=zb)
+        prep_hoisted = if isempty(floors) && _cf_ce_draws_invariant(ce_eff)
+            Tx_1 = [Matrix{T}(@view(ce_eff.Theta_x_draws[i][:, :, 1])) for i in eachindex(ce_eff.outcomes)]
+            Tz_1 = [Matrix{T}(@view(ce_eff.Theta_z_draws[k][:, :, 1])) for k in eachindex(ce_eff.instruments)]
+            M_1, _ = _mw_assemble(base, ce_eff, rule; Theta_x=Tx_1, Theta_z=Tz_1, x_base=xb, z_base=zb)
             _suppress_warnings() do
                 try
-                    _prepare_projection(M_1; method=method)
+                    _prepare_projection(M_1; W=W_rule, method=method,
+                                        ridge=ridge, ridge_weights=ridge_weights)
                 catch
                     nothing
                 end
@@ -266,24 +291,34 @@ function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
         end
         solve_d = if prep_hoisted !== nothing
             (_Tx_d, _Tz_d, xb_d, zb_d) -> begin
-                b_d = _mw_assemble_b(ce, rule; x_base=xb_d, z_base=zb_d)
+                b_d = _mw_assemble_b(ce_eff, rule; x_base=xb_d, z_base=zb_d)
                 _apply_projection(prep_hoisted, b_d)
+            end
+        elseif isempty(floors)
+            (Tx_d, Tz_d, xb_d, zb_d) -> begin
+                M_d, b_d = _mw_assemble(base, ce_eff, rule;
+                                        Theta_x=Tx_d, Theta_z=Tz_d,
+                                        x_base=xb_d, z_base=zb_d)
+                _policy_projection(M_d, b_d; W=W_rule, method=method,
+                                   ridge=ridge, ridge_weights=ridge_weights)
             end
         else
             (Tx_d, Tz_d, xb_d, zb_d) -> begin
-                M_d, b_d = _mw_assemble(base, ce, rule;
+                M_d, b_d = _mw_assemble(base, ce_eff, rule;
                                         Theta_x=Tx_d, Theta_z=Tz_d,
                                         x_base=xb_d, z_base=zb_d)
-                _policy_projection(M_d, b_d; method=method)
+                _cf_solve_rule_with_floor(M_d, b_d, rule, ce_eff.instruments, Tz_d, zb_d, floors;
+                                          W=W_rule, method=method, ridge=ridge,
+                                          ridge_weights=ridge_weights)
             end
         end
         x_bands, z_bands, rr_bands, n_used, n_failed =
-            _cf_draw_bands(ce, base, baseline_draws, xb, zb, qlev, solve_d)
+            _cf_draw_bands(ce_eff, base, baseline_draws, xb, zb, qlev, solve_d)
     end
 
-    PolicyCounterfactual{T}(copy(ce.outcomes), copy(ce.instruments),
+    PolicyCounterfactual{T}(copy(ce_eff.outcomes), copy(ce_eff.instruments),
                             xb, zb, x_cf, z_cf, x_bands, z_bands,
-                            nu, copy(ce.shock_labels),
+                            nu, copy(ce_eff.shock_labels),
                             res.error_path, res.rel_residual, rr_bands, spanned,
                             rule.name, H, qlev, n_used, n_failed,
                             T(NaN), T(NaN), T(NaN))

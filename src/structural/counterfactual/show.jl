@@ -12,9 +12,9 @@
 # read. Base.show stays the cheap one-liner (types.jl); the rich content
 # lives on report(io, x).
 
-report(x::Union{AbstractCounterfactual,PolicyForecast}; repro::Bool=false) =
+report(x::Union{AbstractCounterfactual,PolicyForecast,PolicyRule,PolicyLoss}; repro::Bool=false) =
     report(stdout, x; repro=repro)
-report(io::IO, x::Union{AbstractCounterfactual,PolicyForecast}; repro::Bool=false) =
+report(io::IO, x::Union{AbstractCounterfactual,PolicyForecast,PolicyRule,PolicyLoss}; repro::Bool=false) =
     (show(IOContext(io, :repro => repro), x); nothing)
 
 _cf_hsel(H::Int) = sort(unique(filter(<=(H), [1, 4, 8, 16, H])))
@@ -53,7 +53,7 @@ function report(io::IO, pc::PolicyCounterfactual{T}; repro::Bool=false) where {T
                "Draws used (failed)" "$(pc.n_draws_used) ($(pc.n_draws_failed))"]
     if !isnan(pc.loss_cf)
         spec = vcat(spec, Any["Loss baseline → counterfactual" "$(_fmt(pc.loss_base)) → $(_fmt(pc.loss_cf))";
-                              "‖FOC‖ at optimum" _fmt(pc.foc_norm)])
+                              "‖FOC‖ at optimum" _cf_fmt_diag(pc.foc_norm)])
     end
     _pretty_table(io, spec; title="Policy Counterfactual (McKay–Wolf)",
                   column_labels=["", ""], alignment=[:l, :r])
@@ -77,16 +77,23 @@ function report(io::IO, pc::PolicyCounterfactual{T}; repro::Bool=false) where {T
                                     ["Horizon", "Baseline", "Counterfactual"],
                       alignment=fill(:r, ncol))
     end
+    has_zb = pc.z_bands !== nothing
     for (k, sym) in enumerate(pc.instruments)
-        data = Matrix{Any}(undef, length(hs), 3)
+        ncol = has_zb ? 5 : 3
+        data = Matrix{Any}(undef, length(hs), ncol)
         for (r, h) in enumerate(hs)
             data[r, 1] = h
             data[r, 2] = _fmt(pc.z_base[k][h])
             data[r, 3] = _fmt(pc.z_cf[k][h])
+            if has_zb
+                data[r, 4] = _fmt(pc.z_bands[k][h, 1])
+                data[r, 5] = _fmt(pc.z_bands[k][h, end])
+            end
         end
         _pretty_table(io, data; title="$(sym) (instrument)",
-                      column_labels=["Horizon", "Baseline", "Counterfactual"],
-                      alignment=[:r, :r, :r])
+                      column_labels=has_zb ? ["Horizon", "Baseline", "Counterfactual", "Lower", "Upper"] :
+                                    ["Horizon", "Baseline", "Counterfactual"],
+                      alignment=fill(:r, ncol))
     end
 
     # diagnostics block — the MW honesty signal must be un-missable
@@ -101,7 +108,7 @@ function report(io::IO, pc::PolicyCounterfactual{T}; repro::Bool=false) where {T
                         (n_show < length(pc.nu) ? " (first $n_show of $(length(pc.nu)))" : ""),
                   column_labels=["Shock", "ν"], alignment=[:l, :r])
     verdict = _yesno(pc.spanned)
-    _show_note(io, "Rule enforceable within shock span: $verdict (rel. residual = $(_fmt(pc.rel_residual)))")
+    _show_note(io, "Rule enforceable within shock span: $verdict (rel. residual = $(_cf_fmt_diag(pc.rel_residual)))")
     pc.spanned || _show_note(io, "Warning: the counterfactual is a best approximation — inspect error_path.")
     return nothing
 end
@@ -111,7 +118,10 @@ function report(io::IO, r::OPPResult{T}; repro::Bool=false) where {T}
     spec = Any["Forecast origin" origin;
                "Horizon H" r.H;
                "Loss announced → perturbed" "$(_fmt(r.loss_base)) → $(_fmt(r.loss_opp))";
-               "‖gradient‖ (FOC statistic)" _fmt(norm(r.gradient))]
+               "‖gradient‖ (FOC statistic)" _cf_fmt_diag(norm(r.gradient))]
+    if r.delta_draws !== nothing && isfinite(r.wald_stat)
+        spec = vcat(spec, Any["Joint Wald χ²($(r.wald_df))" "$(_fmt(r.wald_stat)) (p = $(_format_pvalue(r.pvalue)))"])
+    end
     _pretty_table(io, spec; title="Optimal Policy Perturbation (Barnichon–Mesters)",
                   column_labels=["", ""], alignment=[:l, :r])
     n_s = length(r.delta)
@@ -218,7 +228,7 @@ function report(io::IO, sd::SpanningDiagnostic{T}; repro::Bool=false) where {T}
               "NOT spanned — the counterfactual loads on directions outside the empirical span"
     spec = Any["Verdict" verdict;
                "Loading inside empirical span" _fmt(sd.loading_inside);
-               "Thin-solve rel. residual" _fmt(sd.rel_residual_emp)]
+               "Thin-solve rel. residual" _cf_fmt_diag(sd.rel_residual_emp)]
     _pretty_table(io, spec; title="Spanning Diagnostic (\"do we need a structural model?\")",
                   column_labels=["", ""], alignment=[:l, :r])
     data = Matrix{Any}(undef, length(sd.outcomes), 3)
@@ -309,7 +319,7 @@ end
 function report(io::IO, ch::CounterfactualHistory{T}; repro::Bool=false) where {T}
     spec = Any["Policy" ch.policy_name;
                "Window" "$(first(ch.dates)) … $(last(ch.dates)) ($(length(ch.dates)) dates)";
-               "Max per-date rel. residual" _fmt(maximum(ch.rel_residual; init=zero(T)));
+               "Max per-date rel. residual" _cf_fmt_diag(maximum(ch.rel_residual; init=zero(T)));
                "Draws used (failed)" "$(ch.n_draws_used) ($(ch.n_draws_failed))"]
     _pretty_table(io, spec; title="Historical Counterfactual",
                   column_labels=["", ""], alignment=[:l, :r])
@@ -325,5 +335,236 @@ function report(io::IO, ch::CounterfactualHistory{T}; repro::Bool=false) where {
     _pretty_table(io, data; title="Realized vs counterfactual (window means)",
                   column_labels=["Variable", "Mean Realized", "Mean Counterfactual", "Max |Gap|"],
                   alignment=[:l, :r, :r, :r])
+    return nothing
+end
+
+function report(io::IO, cr::ConstrainedOPPResult{T}; repro::Bool=false) where {T}
+    bstr = isempty(cr.binding) ? "none" :
+           (length(cr.binding) <= 4 ? join(cr.binding, ", ") :
+            join(cr.binding[1:4], ", ") * " (+$(length(cr.binding) - 4) more)")
+    spec = Any["Solver method" string(cr.method_used);
+               "Warm-start feasible" _yesno(cr.warm_start_feasible);
+               "Binding constraints" "$(length(cr.binding)) ($bstr)";
+               "KKT residual" _cf_fmt_diag(cr.kkt_residual)]
+    _pretty_table(io, spec; title="Constrained Optimal Policy Perturbation",
+                  column_labels=["", ""], alignment=[:l, :r])
+    report(io, cr.result; repro=false)
+    _manifest_footer(IOContext(io, :repro => repro), cr.manifest)
+    return nothing
+end
+
+function report(io::IO, md::ModestyDiagnostic{T}; repro::Bool=false) where {T}
+    verdict = md.modest ? "Modest (|η| ≤ $(_fmt(md.threshold)) across all variables & horizons)" :
+              "IMMODEST (|η| > $(_fmt(md.threshold)); intervention likely shifts expectation rules)"
+    spec = Any["Policy" md.rule_name;
+               "Horizon H" md.H;
+               "Threshold" _fmt(md.threshold);
+               "Max |η|" _fmt(md.overall_max_eta);
+               "Verdict" verdict;
+               "Mahalanobis χ²($(md.mahalanobis_df))" "$(_fmt(md.mahalanobis)) (p = $(_format_pvalue(md.mahalanobis_pvalue)))"]
+    _pretty_table(io, spec; title="Leeper–Zha (2003) Modesty Diagnostic",
+                  column_labels=["", ""], alignment=[:l, :r])
+    n_v = length(md.varnames)
+    data = Matrix{Any}(undef, n_v, 4)
+    for (i, sym) in enumerate(md.varnames)
+        col = @view md.eta[:, i]
+        h_max = argmax(abs.(col))
+        m_abs = abs(col[h_max])
+        data[i, 1] = string(sym)
+        data[i, 2] = _fmt(m_abs)
+        data[i, 3] = h_max
+        data[i, 4] = _yesno(m_abs <= md.threshold)
+    end
+    _pretty_table(io, data; title="Per-variable modesty statistics",
+                  column_labels=["Variable", "Max |η|", "Peak Horizon", "Modest"],
+                  alignment=[:l, :r, :r, :r])
+    return nothing
+end
+
+function report(io::IO, lw::LucasWedgeDecomposition{T}; repro::Bool=false) where {T}
+    spec = Any["Rule" lw.rule_name;
+               "Horizon H" lw.H;
+               "Outcomes" length(lw.outcomes)]
+    _pretty_table(io, spec; title="Sims–Zha / Lucas Expectations-Wedge Decomposition",
+                  column_labels=["", ""], alignment=[:l, :r])
+    n_o = length(lw.outcomes)
+    sum_data = Matrix{Any}(undef, n_o, 3)
+    for (i, sym) in enumerate(lw.outcomes)
+        sum_data[i, 1] = string(sym)
+        sum_data[i, 2] = _fmt(norm(lw.x_wedge[i]))
+        sum_data[i, 3] = _fmt(lw.wedge_l2_share[i])
+    end
+    _pretty_table(io, sum_data; title="Expectations-wedge magnitude (news − surprise)",
+                  column_labels=["Outcome", "Wedge L2 Norm", "Wedge Share"],
+                  alignment=[:l, :r, :r])
+    hs = _cf_hsel(lw.H)
+    for (i, sym) in enumerate(lw.outcomes)
+        data = Matrix{Any}(undef, length(hs), 5)
+        for (r, h) in enumerate(hs)
+            data[r, 1] = h
+            data[r, 2] = _fmt(lw.x_base[i][h])
+            data[r, 3] = _fmt(lw.x_surprise[i][h])
+            data[r, 4] = _fmt(lw.x_news[i][h])
+            data[r, 5] = _fmt(lw.x_wedge[i][h])
+        end
+        _pretty_table(io, data; title="$(sym) (path decomposition)",
+                      column_labels=["Horizon", "Baseline", "Surprise", "News", "Wedge"],
+                      alignment=fill(:r, 5))
+    end
+    return nothing
+end
+
+function report(io::IO, pf::PolicyForecast{T}; repro::Bool=false) where {T}
+    origin = isempty(pf.origin) ? "—" : pf.origin
+    spec = Any["Origin" origin;
+               "Horizon H" pf.H;
+               "Outcomes (gaps)" join(string.(pf.outcomes), ", ");
+               "Draws" n_draws(pf)]
+    _pretty_table(io, spec; title="Policy Forecast (Objective Gaps)",
+                  column_labels=["", ""], alignment=[:l, :r])
+    hs = _cf_hsel(pf.H)
+    lo = lower_bound(pf)
+    hi = upper_bound(pf)
+    has_b = lo !== nothing && hi !== nothing
+    for (i, sym) in enumerate(pf.outcomes)
+        ncol = has_b ? 4 : 2
+        data = Matrix{Any}(undef, length(hs), ncol)
+        for (r, h) in enumerate(hs)
+            data[r, 1] = h
+            data[r, 2] = _fmt(pf.values[i][h])
+            if has_b
+                data[r, 3] = _fmt(lo[h, i])
+                data[r, 4] = _fmt(hi[h, i])
+            end
+        end
+        _pretty_table(io, data; title="$(sym) (gap forecast)",
+                      column_labels=has_b ? ["Horizon", "Gap", "Lower", "Upper"] : ["Horizon", "Gap"],
+                      alignment=fill(:r, ncol))
+    end
+    _manifest_footer(IOContext(io, :repro => repro), pf.manifest)
+    return nothing
+end
+
+function report(io::IO, bp::BaselinePath{T}; repro::Bool=false) where {T}
+    lbl = isempty(bp.label) ? "—" : bp.label
+    spec = Any["Scenario label" lbl;
+               "Horizon H" bp.H;
+               "Outcomes" (isempty(bp.outcomes) ? "—" : join(string.(bp.outcomes), ", "));
+               "Instruments" (isempty(bp.instruments) ? "—" : join(string.(bp.instruments), ", "));
+               "Draws" n_draws(bp)]
+    _pretty_table(io, spec; title="Baseline Path",
+                  column_labels=["", ""], alignment=[:l, :r])
+    hs = _cf_hsel(bp.H)
+    qlo = T(0.5 * (1.0 - Float64(DEFAULT_CI_MACRO)))
+    qhi = one(T) - qlo
+    for (i, sym) in enumerate(bp.outcomes)
+        has_b = bp.x_draws !== nothing && size(bp.x_draws[i], 2) >= 2
+        ncol = has_b ? 4 : 2
+        data = Matrix{Any}(undef, length(hs), ncol)
+        for (r, h) in enumerate(hs)
+            data[r, 1] = h
+            data[r, 2] = _fmt(bp.x[i][h])
+            if has_b
+                row = @view bp.x_draws[i][h, :]
+                data[r, 3] = _fmt(quantile(row, qlo))
+                data[r, 4] = _fmt(quantile(row, qhi))
+            end
+        end
+        _pretty_table(io, data; title="$(sym) (outcome)",
+                      column_labels=has_b ? ["Horizon", "Baseline", "Lower", "Upper"] : ["Horizon", "Baseline"],
+                      alignment=fill(:r, ncol))
+    end
+    for (k, sym) in enumerate(bp.instruments)
+        has_b = bp.z_draws !== nothing && size(bp.z_draws[k], 2) >= 2
+        ncol = has_b ? 4 : 2
+        data = Matrix{Any}(undef, length(hs), ncol)
+        for (r, h) in enumerate(hs)
+            data[r, 1] = h
+            data[r, 2] = _fmt(bp.z[k][h])
+            if has_b
+                row = @view bp.z_draws[k][h, :]
+                data[r, 3] = _fmt(quantile(row, qlo))
+                data[r, 4] = _fmt(quantile(row, qhi))
+            end
+        end
+        _pretty_table(io, data; title="$(sym) (instrument)",
+                      column_labels=has_b ? ["Horizon", "Baseline", "Lower", "Upper"] : ["Horizon", "Baseline"],
+                      alignment=fill(:r, ncol))
+    end
+    return nothing
+end
+
+function report(io::IO, wr::WoldRepresentation{T}; repro::Bool=false) where {T}
+    H, n, n_sh = size(wr.Theta)
+    spec = Any["Horizon H" "$H (h = 0..$(H - 1))";
+               "Observables n" n;
+               "Innovations" n_sh;
+               "Draws" n_draws(wr)]
+    _pretty_table(io, spec; title="Wold Representation",
+                  column_labels=["", ""], alignment=[:l, :r])
+    n_show = min(n_sh, 6)
+    data = Matrix{Any}(undef, n, 1 + n_show)
+    for i in 1:n
+        data[i, 1] = wr.varnames[i]
+        for j in 1:n_show
+            data[i, j + 1] = _fmt(wr.Theta[1, i, j])
+        end
+    end
+    _pretty_table(io, data; title="Impact multiplier Θ₀",
+                  column_labels=vcat(["Observable"], ["e_$j" for j in 1:n_show]),
+                  alignment=vcat([:l], fill(:r, n_show)))
+    return nothing
+end
+
+function report(io::IO, r::PolicyRule{T}; repro::Bool=false) where {T}
+    H = _rule_horizon(r)
+    nr = n_rules(r)
+    spec = Any["Rule name" r.name;
+               "Horizon H" H;
+               "Stacked equations" nr;
+               "Wedge norm ‖w‖₂" _fmt(norm(r.wedge))]
+    _pretty_table(io, spec; title="Policy Rule (Sequence Space)",
+                  column_labels=["", ""], alignment=[:l, :r])
+    rows = Vector{Any}[]
+    for (i, sym) in enumerate(r.outcomes)
+        push!(rows, Any[string(sym), "Outcome", _fmt(norm(r.A_x[i]))])
+    end
+    for (k, sym) in enumerate(r.instruments)
+        push!(rows, Any[string(sym), "Instrument", _fmt(norm(r.A_z[k]))])
+    end
+    data = Matrix{Any}(undef, length(rows), 3)
+    for (idx, rw) in enumerate(rows), c in 1:3
+        data[idx, c] = rw[c]
+    end
+    _pretty_table(io, data; title="Sequence-space loading norms",
+                  column_labels=["Variable", "Role", "Frobenius Norm"],
+                  alignment=[:l, :l, :r])
+    return nothing
+end
+
+function report(io::IO, l::PolicyLoss{T}; repro::Bool=false) where {T}
+    H = _loss_horizon(l)
+    spec = Any["Loss name" l.name;
+               "Horizon H" H;
+               "Discount factor β" _fmt(l.beta);
+               "Instrument penalty" _yesno(l.W_z !== nothing)]
+    _pretty_table(io, spec; title="Policy Loss Function",
+                  column_labels=["", ""], alignment=[:l, :r])
+    rows = Vector{Any}[]
+    for (i, sym) in enumerate(l.outcomes)
+        push!(rows, Any[string(sym), "Outcome", _fmt(l.W_x[i][1, 1]), _fmt(tr(l.W_x[i]))])
+    end
+    if l.W_z !== nothing
+        for (k, sym) in enumerate(l.instruments)
+            push!(rows, Any[string(sym), "Instrument", _fmt(l.W_z[k][1, 1]), _fmt(tr(l.W_z[k]))])
+        end
+    end
+    data = Matrix{Any}(undef, length(rows), 4)
+    for (idx, rw) in enumerate(rows), c in 1:4
+        data[idx, c] = rw[c]
+    end
+    _pretty_table(io, data; title="Quadratic weight matrices",
+                  column_labels=["Variable", "Role", "W[1,1]", "tr(W)"],
+                  alignment=[:l, :l, :r, :r])
     return nothing
 end

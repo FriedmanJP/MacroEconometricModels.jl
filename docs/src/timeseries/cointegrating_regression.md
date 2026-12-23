@@ -2,16 +2,6 @@
 
 Single-equation cointegrating regression (`estimate_cointreg`) estimates long-run equilibrium vectors among ``I(1)`` variables while removing the second-order endogeneity and serial-correlation biases that invalidate standard OLS inference on levels. This page covers Phillips–Hansen Fully-Modified OLS (`method=:fmols`), Saikkonen and Stock–Watson Dynamic OLS (`method=:dols`), and Park Canonical Cointegrating Regression (`method=:ccr`).
 
-```@setup cointgrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Johansen and Juselius (1990) Danish quarterly money-demand dataset (1974Q1-1987Q3)
-dk = load_example(:denmark)
-y_dk = dk[:, ["LRM"]]
-X_dk = dk[:, ["LRY", "IBO", "IDE"]]
-```
-
 ## Syntax
 
 ```julia
@@ -25,16 +15,19 @@ cr = estimate_cointreg(y, X; method=:fmols, trend=:const, kernel=:bartlett,
 
 ## Quick Start
 
-Estimate the Danish money-demand cointegrating equation (`LRM` on `LRY`, `IBO`, and `IDE` from [johansen_juselius1990](@citet)) using Phillips–Hansen FMOLS:
+Estimate the Danish money-demand cointegrating equation (`LRM` on `LRY`, `IBO`, and `IDE` from [johansen_juselius1990](@citet)) using Phillips–Hansen FMOLS and compare against Dynamic OLS (`method=:dols`) with automatic BIC lead and lag selection:
 
 ```@example cointgrp
+using MacroEconometricModels
+
+# Johansen and Juselius (1990) Danish quarterly money-demand dataset (1974Q1-1987Q3)
+dk = load_example(:denmark)
+y_dk = dk[:, ["LRM"]]
+X_dk = dk[:, ["LRY", "IBO", "IDE"]]
+
 m_fmols = estimate_cointreg(y_dk, X_dk; method=:fmols, trend=:const)
 report(m_fmols)
-```
 
-Compare against Dynamic OLS (`method=:dols`) with automatic BIC lead and lag selection:
-
-```@example cointgrp
 m_dols = estimate_cointreg(y_dk, X_dk; method=:dols, leads=:auto, lags=:auto, ic=:bic)
 report(m_dols)
 ```

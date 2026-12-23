@@ -2,17 +2,6 @@
 
 System cointegration testing determines the number of stationary long-run equilibrium relations among ``n`` integrated ``I(1)`` variables without imposing an arbitrary normalization or weak exogeneity restriction. This page documents `test_johansen`, which implements Johansen's full-information maximum likelihood reduced-rank trace and maximum-eigenvalue tests across deterministic Cases 1 through 5.
 
-```@setup johansen_cointegration
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202621)
-
-den = load_example(:denmark)
-Y_den = hcat(to_vector(den, "LRM"),
-             to_vector(den, "LRY"),
-             to_vector(den, "IBO"),
-             to_vector(den, "IDE"))
-```
-
 ## Syntax
 
 ```julia
@@ -22,16 +11,20 @@ r_joh = test_johansen(Y, p; trend=:constant, alpha=0.05)
 
 ## Quick Start
 
-Estimate the cointegrating rank of the canonical Danish quarterly money-demand system (`:denmark`: log real money `LRM`, log real income `LRY`, bond yield `IBO`, and deposit rate `IDE`) with lag order `p = 2` and a restricted constant inside the cointegrating space:
+Estimate the cointegrating rank of the canonical Danish quarterly money-demand system (`:denmark`: log real money `LRM`, log real income `LRY`, bond yield `IBO`, and deposit rate `IDE`) with lag order `p = 2` under a restricted constant inside the cointegrating space (Case 2) and compare against an unrestricted constant (Case 3, allowing linear drift in the level series):
 
 ```@example johansen_cointegration
+using MacroEconometricModels
+
+den = load_example(:denmark)
+Y_den = hcat(to_vector(den, "LRM"),
+             to_vector(den, "LRY"),
+             to_vector(den, "IBO"),
+             to_vector(den, "IDE"))
+
 r_joh = test_johansen(Y_den, 2; trend=:constant, alpha=0.05)
 report(r_joh)
-```
 
-Compare against an unrestricted constant specification (Case 3, allowing linear drift in the level series):
-
-```@example johansen_cointegration
 r_joh_c3 = test_johansen(Y_den, 2; trend=:unrestricted_constant, alpha=0.05)
 report(r_joh_c3)
 ```

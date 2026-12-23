@@ -1,27 +1,6 @@
 # [Distorted Network Misallocation](@id network_misallocation)
 
-In inefficient production networks with sectoral markups or tax wedges (``\mu_i \ge 1``), Hulten's theorem fails because reallocating factors toward high-markup sectors yields first-order gains in allocative efficiency [baqaee_farhi_2020](@cite). This page documents cost-based versus revenue-based Domar weights (`cost_based_domar`, `revenue_based_domar`), Theorem 1 growth accounting (`bf_wedge_decomp`, `BFWedgeDecomp`), Proposition 5 Harberger misallocation (`bf_misallocation`, `BFMisallocation`), and matrix-free markup curvature (`bf_wedge_quadratic`).
-
-```@setup io_bf_misalloc
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202610)
-
-io = load_example(:wiot)
-
-# Multi-factor table for multi-factor wedge reallocation
-va_tot = sum(io.va; dims=1)
-va_mf = vcat(0.65 .* va_tot, 0.35 .* va_tot)
-io_mf = IOData(io.Z, io.Y, va_mf;
-               sectors=io.sectors, regions=io.regions,
-               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
-               unit=io.unit)
-
-# Distorted production networks with sectoral markups μ ≥ 1
-net_w   = production_network(io; theta=0.5, sigma=0.9, mu=[1.25, 1.10])
-net_wmf = production_network(io_mf; nests=:two, theta=0.3, epsilon=0.5,
-                             eta=0.8, sigma=0.9, factors=:va_cats,
-                             mu=[1.25, 1.10])
-```
+In inefficient production networks with sectoral markups or tax wedges (``\mu_i \ge 1``), Hulten's theorem fails because reallocating factors toward high-markup sectors yields first-order gains in allocative efficiency [baqaee_farhi_2020](@cite). This page documents cost-based versus revenue-based Domar weights (`cost_based_domar`, `revenue_based_domar`), Theorem 1 growth accounting (`bf_wedge_decomp`, `BFWedgeDecomp`), Proposition 5 Harberger misallocation (`bf_misallocation`, `BFMisallocation`), and matrix-free markup curvature (`bf_wedge_quadratic`) on the 15-sector US Bureau of Economic Analysis (BEA) 2022 input-output accounts (`:bea_io`, Public Domain) [bea_io2024](@cite).
 
 ## Syntax
 
@@ -40,16 +19,23 @@ qw  = bf_wedge_quadratic(net, v; point=:efficient)
 
 ## Quick Start
 
-Inspect a distorted `ProductionNetwork` (`mu = [1.25, 1.10]`), displaying the divergence between cost-based and revenue-based Domar weights and factor shares:
+Inspect the distorted 15-sector US `ProductionNetwork` (calibrated markups peaking in `Information` at `1.25` and `Finance & Real Estate` at `1.20`), displaying the divergence between cost-based and revenue-based Domar weights and factor shares:
 
 ```@example io_bf_misalloc
+using MacroEconometricModels, DataFrames
+
+io = load_example(:bea_io)
+mu_us = [1.02, 1.12, 1.10, 1.04, 1.15, 1.06, 1.06, 1.05,
+         1.25, 1.20, 1.15, 1.08, 1.05, 1.04, 1.00]
+net_w = production_network(io; theta=0.5, sigma=0.9, mu=mu_us)
 report(net_w)
 ```
 
-Decompose real GDP changes from a 5% Agriculture productivity shock into pure technology and allocative-efficiency contributions via Theorem 1:
+Decompose real GDP changes from a `+5%` `Manufacturing` productivity shock into pure technology and allocative-efficiency contributions via Theorem 1:
 
 ```@example io_bf_misalloc
-wd_tech = bf_wedge_decomp(net_w; dlogA=[0.05, 0.0])
+dlogA = zeros(15); dlogA[5] = 0.05
+wd_tech = bf_wedge_decomp(net_w; dlogA=dlogA)
 report(wd_tech)
 ```
 
@@ -99,33 +85,47 @@ where:
 
 ### Cost-Based Versus Revenue-Based Domar Weights
 
-Double marginalization in the distorted network drives a clear wedge between `cost_based_domar(net_w)` and `revenue_based_domar(net_w)`:
+Double marginalization under `mu_us` (aggregate profit share `16.1%` of GDP) drives a wedge across every US industry between `cost_based_domar(net_w)` (summing to `1.7931`) and `revenue_based_domar(net_w)` (summing to `1.6604`):
 
 ```@example io_bf_misalloc
-DataFrame(Sector = net_w.io.sectors,
-          Markup = [net_w.mu[g - 1] for g in net_w.outer_nodes],
-          Cost_Domar = round.(cost_based_domar(net_w); digits=4),
-          Rev_Domar = round.(revenue_based_domar(net_w); digits=4))
+lc = cost_based_domar(net_w)
+lr = revenue_based_domar(net_w)
+ord = sortperm(lc; rev=true)
+fig_wedges = plot_result(net_w)
+report(DataFrame(Sector = net_w.io.sectors[ord],
+                 Markup = mu_us[ord],
+                 Cost_Domar = lc[ord],
+                 Rev_Domar = lr[ord],
+                 Wedge = lc[ord] .- lr[ord]))
 ```
 
-![Cost-based versus revenue-based Domar weights under sectoral markups](../assets/plots/bf_network_wedges.svg)
-![Cost-based versus revenue-based Domar weights under sectoral markups (dark)](../assets/plots/bf_network_wedges_dark.svg)
+![Illustrative cost-based versus revenue-based Domar weights schematic](../assets/plots/bf_network_wedges.svg)
+![Illustrative cost-based versus revenue-based Domar weights schematic (dark)](../assets/plots/bf_network_wedges_dark.svg)
 
-Cost-based Domar weights strictly exceed revenue-based Domar weights because intermediate inputs incur markups at multiple stages of the supply chain.
+Cost-based Domar weights strictly exceed revenue-based Domar weights across all 15 sectors—most sharply in `Finance & Real Estate`, `Manufacturing`, and `Professional Services`—because intermediate inputs incur markups at multiple stages of the supply chain.
 
 ### Theorem 1 Technology Versus Allocative Efficiency
 
-Applying simultaneous productivity (`dlogA`) and markup (`dlogmu`) shocks on the multi-factor two-nest economy `net_wmf` activates both markup-wedge and factor-reallocation components of allocative efficiency:
+Applying simultaneous `+5%` `Manufacturing` productivity (`dlogA`) and `+2%` `Information` markup (`dlogmu`) shocks on the two-nest, two-factor US economy `net_wmf` activates both markup-wedge and factor-reallocation components of allocative efficiency:
 
 ```@example io_bf_misalloc
-wd_joint = bf_wedge_decomp(net_wmf; dlogA=[0.05, 0.0], dlogmu=[0.0, 0.02])
+va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
+io_mf = IOData(io.Z, io.Y, va_mf;
+               sectors=io.sectors, regions=io.regions,
+               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
+               unit=io.unit, year=io.year, source=io.source)
+net_wmf = production_network(io_mf; nests=:two, theta=0.3, epsilon=0.5,
+                             eta=0.8, sigma=0.9, factors=:va_cats, mu=mu_us)
+dlogmu = zeros(15); dlogmu[9] = 0.02
+wd_joint = bf_wedge_decomp(net_wmf; dlogA=dlogA, dlogmu=dlogmu)
+fig_wedge = plot_result(wd_joint)
 report(wd_joint)
 ```
 
-![Baqaee-Farhi Theorem 1 wedge decomposition of cost and revenue Domar weights](../assets/plots/bf_wedge_decomp.svg)
-![Baqaee-Farhi Theorem 1 wedge decomposition of cost and revenue Domar weights (dark)](../assets/plots/bf_wedge_decomp_dark.svg)
+![Illustrative Baqaee-Farhi Theorem 1 wedge decomposition schematic](../assets/plots/bf_wedge_decomp.svg)
+![Illustrative Baqaee-Farhi Theorem 1 wedge decomposition schematic (dark)](../assets/plots/bf_wedge_decomp_dark.svg)
 
-Because markups are initially above unity, even a pure productivity shock shifts factor shares `Lambda` and generates nonzero allocative efficiency gains or losses whenever resources move toward or away from higher-markup industries.
+Because markups are initially above unity, even a pure productivity shock shifts factor income shares `Lambda` and generates nonzero allocative efficiency gains or losses whenever resources reallocate toward or away from higher-markup industries.
 
 ### Harberger Misallocation and Observed Local Curvature
 
@@ -133,13 +133,14 @@ Comparing `bf_misallocation(net_w; point=:efficient)` against `point = :observed
 
 ```@example io_bf_misalloc
 mis_obs = bf_misallocation(net_w; point=:observed)
+fig_mis = plot_result(mis_eff)
 report(mis_obs)
 ```
 
-![Exact misallocation distance to the efficient frontier versus second-order Harberger approximation](../assets/plots/bf_misalloc.svg)
-![Exact misallocation distance to the efficient frontier versus second-order Harberger approximation (dark)](../assets/plots/bf_misalloc_dark.svg)
+![Illustrative misallocation distance versus second-order Harberger approximation schematic](../assets/plots/bf_misalloc.svg)
+![Illustrative misallocation distance versus second-order Harberger approximation schematic (dark)](../assets/plots/bf_misalloc_dark.svg)
 
-At `point = :efficient`, the envelope theorem zeroes the first-order term (`first_order == 0`) and `second_order = -0.5 * bf_wedge_quadratic(net_w, log.([1.25, 1.10]))` tracks the exact nonlinear frontier distance closely. At `point = :observed`, `first_order` evaluates the nonzero local marginal output cost of further markup increases (equation 14 of [baqaee_farhi_2020](@citet)).
+At `point = :efficient`, the envelope theorem zeroes the first-order term (`first_order == 0`) and `second_order = -0.5 * bf_wedge_quadratic(net_w, log.(mu_us))` approximates the exact nonlinear distance to the efficient frontier closely. At `point = :observed`, `first_order` evaluates the nonzero local marginal output cost of further markup increases (equation 14 of [baqaee_farhi_2020](@citet)).
 
 ## Options
 

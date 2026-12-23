@@ -340,10 +340,12 @@ label-switching).
 - `xnames=nothing`: regressor labels.
 
 Returns an [`MSModel`](@ref) with `model_type = :regression`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
                      switching_variance::Bool=true, max_iter::Int=1000,
-                     tol::Union{Nothing,Real}=nothing, xnames=nothing)
+                     tol::Union{Nothing,Real}=nothing, xnames=nothing,
+                     dates::Union{Nothing,AbstractVector}=nothing)
     _validate_data(y, "y")
     _validate_data(X, "X")
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
@@ -467,11 +469,12 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     xnms = xnames === nothing ? _ms_default_xnames(kx) : collect(String.(xnames))
 
     converged || _warn_nonconvergence("estimate_ms", iters, max_iter; metric=loglik)
-    return MSModel{T}(:regression, yv, Xm, K, 0, means, B, se_B, T[], T[],
+    m_out = MSModel{T}(:regression, yv, Xm, K, 0, means, B, se_B, T[], T[],
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
         switching_variance, false, converged, iters, xnms, "y";
         fitted=Vector{T}(fitmean), fitted_filtered=Vector{T}(fitmean_filt))
+    return dates === nothing ? m_out : _with_dates(m_out, _coerce_model_dates(dates))
 end
 
 estimate_ms(y::AbstractVector; kwargs...) =
@@ -584,6 +587,7 @@ low-growth (recession) state and regime `K` the high-growth (expansion) state.
 - `yname::String="y"`: dependent-variable label.
 
 Returns an [`MSModel`](@ref) with `model_type = :ms_ar`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -594,7 +598,8 @@ report(m)
 """
 function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
                         switching_variance::Bool=true, max_iter::Int=1000,
-                        tol::Union{Nothing,Real}=nothing, yname::String="y")
+                        tol::Union{Nothing,Real}=nothing, yname::String="y",
+                        dates::Union{Nothing,AbstractVector}=nothing)
     _validate_data(y, "y")
     p >= 1 || throw(ArgumentError("AR order p must be ≥ 1; got $p."))
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
@@ -718,12 +723,13 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     fitted = Vector{T}(fitmean)
     fitted_filtered = Vector{T}(fitmean_filt)
     converged || _warn_nonconvergence("estimate_ms_ar", iters, max_iter; metric=loglik)
-    return MSModel{T}(:ms_ar, yv[(p + 1):n_full], X_eff, K, p, Vector{T}(mu),
+    m_out = MSModel{T}(:ms_ar, yv[(p + 1):n_full], X_eff, K, p, Vector{T}(mu),
         coefs, se_coefs, Vector{T}(phi), Vector{T}(se_phi),
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
         switching_variance, false, converged, iters, xnms, yname;
         fitted=fitted, fitted_filtered=fitted_filtered)
+    return dates === nothing ? m_out : _with_dates(m_out, _coerce_model_dates(dates))
 end
 
 # Marginalise expanded-state probabilities (n × M) to regime marginals (n × K).
@@ -940,7 +946,7 @@ function forecast(m::MSModel{T}, h::Int; n_sim::Int=1000,
         end
     end
 
-    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim)
+    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim; dates=m.dates)
     return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))
@@ -988,7 +994,7 @@ function forecast(m::MSModel{T}, X_new::AbstractMatrix; n_sim::Int=1000,
         end
     end
 
-    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim)
+    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim; dates=m.dates)
     return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=(m, Xf),
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "mode" => "regression")))
@@ -1007,12 +1013,13 @@ end
 
 # Assemble an MSForecast from the analytic mean and the simulated mixture paths.
 function _ms_bands(fmean::Vector{T}, paths::Matrix{T}, xi_h::Matrix{T},
-                   h::Int, level::Real, reps::Int) where {T<:AbstractFloat}
+                   h::Int, level::Real, reps::Int;
+                   dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     alpha = (1 - level) / 2
     fse = vec(std(paths; dims=1))
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
-    MSForecast{T}(fmean, lo, hi, fse, xi_h, h, T(level), reps)
+    MSForecast{T}(fmean, lo, hi, fse, xi_h, h, T(level), reps; dates=dates)
 end
 
 """

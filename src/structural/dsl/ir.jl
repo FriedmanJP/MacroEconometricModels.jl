@@ -1444,6 +1444,12 @@ end
 
 function _norm_ss_exprs(items)
     out = Pair{Symbol,SymExpr}[]
+    if items isa Union{NamedTuple,AbstractDict}
+        for (k, v) in pairs(items)
+            push!(out, Symbol(k) => (v isa SymExpr ? v : parse_symexpr(v)))
+        end
+        return out
+    end
     for item in items
         if item isa Pair && item.first isa Symbol
             k, v = item.first::Symbol, item.second
@@ -1454,6 +1460,74 @@ function _norm_ss_exprs(items)
                 context="EquationBlock"))
         end
     end
+    return out
+end
+
+function _norm_exogenous_dict(exog)::Dict{Symbol,Float64}
+    out = Dict{Symbol,Float64}()
+    iter = if exog isa Union{NamedTuple,AbstractDict}
+        pairs(exog)
+    elseif exog isa AbstractVector{<:Pair}
+        exog
+    else
+        throw(SpecificationError(
+            "Invalid exogenous specification of type `$(typeof(exog))`: expected `NamedTuple`, `AbstractDict`, or `AbstractVector{<:Pair}`.";
+            context="Economy"))
+    end
+    for (k, v) in iter
+        out[Symbol(k)] = Float64(v)
+    end
+    return out
+end
+
+function _set_meta_pair!(out::Vector{Pair{Symbol,Any}}, key::Symbol, val)
+    for i in eachindex(out)
+        if out[i].first === key
+            out[i] = key => val
+            return out
+        end
+    end
+    push!(out, key => val)
+    return out
+end
+
+function _norm_econ_metadata(
+    metadata;
+    unknowns=nothing,
+    targets=nothing,
+    ge_shocks=nothing,
+    exogenous=nothing,
+    bounds=nothing,
+    initial_guess=nothing,
+    shock_rho=nothing,
+    shock_sigma=nothing,
+)::Vector{Pair{Symbol,Any}}
+    out = Pair{Symbol,Any}[]
+    if metadata !== nothing
+        iter = if metadata isa Union{NamedTuple,AbstractDict}
+            pairs(metadata)
+        elseif metadata isa AbstractVector{<:Pair}
+            metadata
+        else
+            throw(SpecificationError(
+                "Invalid metadata specification of type `$(typeof(metadata))`: expected `NamedTuple`, `AbstractDict`, `AbstractVector{<:Pair}`, or `nothing`.";
+                context="Economy"))
+        end
+        for (k_raw, v_raw) in iter
+            k = Symbol(k_raw)
+            v = (k === :ge_exogenous && v_raw isa Union{NamedTuple,AbstractVector{<:Pair}}) ?
+                _norm_exogenous_dict(v_raw) : v_raw
+            _set_meta_pair!(out, k, v)
+        end
+    end
+    unknowns !== nothing && _set_meta_pair!(out, :ge_unknowns, Symbol[Symbol(u) for u in unknowns])
+    targets !== nothing && _set_meta_pair!(out, :ge_targets, Symbol[Symbol(t) for t in targets])
+    ge_shocks !== nothing && _set_meta_pair!(out, :ge_shocks, Symbol[Symbol(s) for s in ge_shocks])
+    exogenous !== nothing && _set_meta_pair!(out, :ge_exogenous, _norm_exogenous_dict(exogenous))
+    bounds !== nothing && _set_meta_pair!(out, :ge_bounds, bounds)
+    initial_guess !== nothing && _set_meta_pair!(out, :ge_guess, Float64[Float64(x) for x in initial_guess])
+    shock_rho !== nothing && _set_meta_pair!(out, :shock_rho, Float64(shock_rho))
+    shock_sigma !== nothing && _set_meta_pair!(out, :shock_sigma, Float64(shock_sigma))
     return out
 end
 
@@ -1612,12 +1686,19 @@ function block_parameters(b::AgentBlock)
 end
 function block_capabilities(b::AgentBlock)
     has_disc = any(s -> s.discrete, b.ir.states)
+    n_cont = count(s -> !s.discrete, b.ir.states)
     caps = AbstractBlockCapability[HasMITTransition()]
     if !has_disc
         push!(caps, HasMitSSJ())
         if b.ir.clock === :discrete && b.ir.horizon === :infinite
             push!(caps, HasFakeNewsSSJ())
             push!(caps, HasGlobalVFI())
+            if n_cont == 1
+                push!(caps, HasReiter())
+                push!(caps, HasWinberry())
+            end
+        elseif b.ir.clock === :continuous && n_cont == 1
+            push!(caps, HasFakeNewsSSJ())
         end
     end
     if b.ir.information !== nothing && b.ir.information.kind !== :full

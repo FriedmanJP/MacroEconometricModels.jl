@@ -123,7 +123,7 @@ function plot_result(r::AndrewsResult{T}; title::String="",
     seq = r.stat_sequence
     amax = isempty(seq) ? 1 : argmax(seq)
     xstart = r.break_index - (amax - 1)          # sample index of the first candidate
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     cand_x = collect(xstart:(xstart + length(seq) - 1))
     use_dates = eff_dates !== nothing && !isempty(seq) && length(eff_dates) >= cand_x[end] && cand_x[1] >= 1
     x_ticks_json = use_dates ? _x_ticks_json(cand_x, eff_dates[cand_x]) : "null"
@@ -174,7 +174,7 @@ function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     if view === :criteria
         id = _next_plot_id("bpcrit")
         nb = length(r.bic_values)
@@ -266,7 +266,7 @@ function plot_result(r::ZAResult{T}; title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     a = _validate_plot_alpha(alpha)
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     id = _next_plot_id("za")
     js = _teststat_bar_panel(id, "ZA statistic", r.statistic, r.critical_values)
     cv = _cv_at(r.critical_values, a)
@@ -291,7 +291,7 @@ function plot_result(r::ADF2BreakResult{T}; title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     a = _validate_plot_alpha(alpha)
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     id = _next_plot_id("adf2b")
     js = _teststat_bar_panel(id, "ADF statistic", r.statistic, r.critical_values)
     cv = _cv_at(r.critical_values, a)
@@ -367,7 +367,7 @@ function plot_result(r::GregoryHansenResult{T}; title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     a = _validate_plot_alpha(alpha)
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     id = _next_plot_id("gh")
     adf_cv = _cv_at(r.adf_critical_values, a)
     za_cv = _cv_at(r.za_critical_values, a)

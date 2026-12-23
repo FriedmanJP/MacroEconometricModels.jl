@@ -2,37 +2,6 @@
 
 Gaussian likelihood inference, bootstrap calibration, and non-Gaussian structural shock identification all depend on diagnosing departures from normality and comparing empirical distributions across samples. This page documents multivariate normality tests (`test_jarque_bera`, `test_mardia`, `test_doornik_hansen`, `test_henze_zirkler`, `normality_summary`), univariate empirical-distribution goodness-of-fit tests (`test_edf`), parametric and nonparametric group-equality tests (`test_equality`, `test_t`, `test_anova`), and rank-association tests (`test_cor`).
 
-```@setup normality_tests
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202653)
-
-# Benchmark 1: Three-variable U.S. quarterly VAR(2) residuals from FRED-QD
-qd = load_example(:fred_qd)
-gdp_raw = to_vector(qd, "GDPC1")
-cpi_raw = to_vector(qd, "CPIAUCSL")
-ffr_raw = to_vector(qd, "FEDFUNDS")
-valid = .!isnan.(gdp_raw) .& .!isnan.(cpi_raw) .& .!isnan.(ffr_raw)
-Y_var = hcat(400.0 .* diff(log.(gdp_raw[valid])),
-             400.0 .* diff(log.(cpi_raw[valid])),
-             diff(ffr_raw[valid]))
-m_var = estimate_var(Y_var, 2)
-e_gdp = residuals(m_var)[:, 1]
-
-# Benchmark 2: Mroz (1987) cross-sectional labor-supply dataset (N = 753)
-cs_col(d::CrossSectionData, name::AbstractString) =
-    d.data[:, findfirst(==(name), d.varnames)]
-mroz = load_example(:mroz)
-inlf = cs_col(mroz, "inlf")
-educ = cs_col(mroz, "educ")
-faminc = cs_col(mroz, "faminc")
-grp_inlf = [v == 1.0 ? "Working" : "NotWorking" for v in inlf]
-educ_tier = [e < 12 ? "NoHS" : (e == 12 ? "HS" : "College") for e in educ]
-
-mroz_w = dropna(mroz; vars=["lwage", "educ"])
-lwage_w = cs_col(mroz_w, "lwage")
-educ_w  = cs_col(mroz_w, "educ")
-```
-
 ## Syntax
 
 ```julia
@@ -55,21 +24,33 @@ r_cr = test_cor(x, y; method=:pearson, alpha=0.05, conf_level=nothing)
 
 ## Quick Start
 
-Run the complete four-test multivariate normality battery on the FRED-QD quarterly VAR(2) residuals with `normality_summary`:
+Run the complete four-test multivariate normality battery on the FRED-QD quarterly VAR(2) residuals with `normality_summary`, and test univariate normality of the GDP-growth equation residuals with the Anderson–Darling EDF statistic (`test_edf`):
 
 ```@example normality_tests
+using MacroEconometricModels
+
+qd = load_example(:fred_qd)
+gdp_raw = to_vector(qd, "GDPC1")
+cpi_raw = to_vector(qd, "CPIAUCSL")
+ffr_raw = to_vector(qd, "FEDFUNDS")
+valid = .!isnan.(gdp_raw) .& .!isnan.(cpi_raw) .& .!isnan.(ffr_raw)
+Y_var = hcat(400.0 .* diff(log.(gdp_raw[valid])),
+             400.0 .* diff(log.(cpi_raw[valid])),
+             diff(ffr_raw[valid]))
+m_var = estimate_var(Y_var, 2)
+e_gdp = residuals(m_var)[:, 1]
+
 report(normality_summary(m_var))
-```
-
-Test univariate normality of the GDP-growth equation residuals with the Anderson–Darling EDF statistic (`test_edf`):
-
-```@example normality_tests
 report(test_edf(e_gdp; dist=:normal, test=:ad, params=:estimate))
 ```
 
 Compare family income across female labor-force participation groups in the Mroz (1987) dataset [mroz1987](@cite) using the nonparametric Kruskal–Wallis test (`test_equality`):
 
 ```@example normality_tests
+mroz = load_example(:mroz)
+faminc = mroz[:, "faminc"]
+grp_inlf = [v == 1.0 ? "Working" : "NotWorking" for v in mroz[:, "inlf"]]
+
 report(test_equality(faminc, grp_inlf; test=:kruskal_wallis))
 ```
 
@@ -104,9 +85,6 @@ Significant non-Gaussianity in VAR residuals motivates either heteroskedasticity
 
 ```@example normality_tests
 report(test_doornik_hansen(m_var))
-```
-
-```@example normality_tests
 report(test_henze_zirkler(m_var))
 ```
 
@@ -123,10 +101,9 @@ report(test_edf(e_gdp; dist=:normal, test=:lilliefors, params=:estimate))
 On the Mroz (1987) microeconomic sample, Welch's unequal-variance ANOVA (`test_anova(...; equal_var=false)`) and the Brown–Forsythe dispersion test (`test_equality(...; test=:brown_forsythe)`) compare family income distributions across education tiers:
 
 ```@example normality_tests
-report(test_anova(faminc, educ_tier; equal_var=false))
-```
+educ_tier = [e < 12 ? "NoHS" : (e == 12 ? "HS" : "College") for e in mroz[:, "educ"]]
 
-```@example normality_tests
+report(test_anova(faminc, educ_tier; equal_var=false))
 report(test_equality(faminc, educ_tier; test=:brown_forsythe))
 ```
 
@@ -135,10 +112,11 @@ report(test_equality(faminc, educ_tier; test=:brown_forsythe))
 To quantify monotonic wage returns to schooling without imposing linear Gaussianity, evaluate Spearman's ``\rho`` and Kendall's ``\tau_b`` via `test_cor`:
 
 ```@example normality_tests
-report(test_cor(educ_w, lwage_w; method=:spearman))
-```
+mroz_w = dropna(mroz; vars=["lwage", "educ"])
+lwage_w = mroz_w[:, "lwage"]
+educ_w  = mroz_w[:, "educ"]
 
-```@example normality_tests
+report(test_cor(educ_w, lwage_w; method=:spearman))
 report(test_cor(educ_w, lwage_w; method=:kendall))
 ```
 

@@ -310,6 +310,7 @@ weights ``F(z_{t-1})`` and recession weights ``1 - F(z_{t-1})``.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `StateLPModel{T}`: Estimated two-regime local projection model with expansion, recession, and difference covariance matrices.
@@ -319,7 +320,8 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
                            threshold::Union{Real,Symbol}=:estimate,
                            lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                            cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                           varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                           varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                           dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(state_var, "state_var")
     T_obs, n = size(Y)
@@ -448,9 +450,10 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
         vcov_diff[h + 1] = V_df
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
     StateLPModel{T}(Matrix{T}(Y), shock_var, response_vars, horizon, lags, state_transition,
                     B_expansion, B_recession, residuals_store, vcov_expansion, vcov_recession,
-                    vcov_diff, T_eff, cov_estimator, varnames)
+                    vcov_diff, T_eff, cov_estimator, varnames, dts)
 end
 
 estimate_state_lp(Y::AbstractMatrix, shock_var::Int, state_var::AbstractVector,

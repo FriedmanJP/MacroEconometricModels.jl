@@ -209,8 +209,9 @@ function Base.show(io::IO, r::PANICResult{T}) where {T}
     f_data = Matrix{Any}(undef, r.n_factors, 3)
     for j in 1:r.n_factors
         stars = _significance_stars(r.factor_adf_pvalues[j])
+        st_s = _fmt(r.factor_adf_stats[j]; digits=4)
         f_data[j, 1] = "Factor $j"
-        f_data[j, 2] = string(round(r.factor_adf_stats[j], digits=4), " ", stars)
+        f_data[j, 2] = isempty(stars) ? st_s : string(st_s, " ", stars)
         f_data[j, 3] = _format_pvalue(r.factor_adf_pvalues[j])
     end
     _pretty_table(io, f_data;
@@ -222,8 +223,9 @@ function Base.show(io::IO, r::PANICResult{T}) where {T}
     # Pooled / individual combination result
     stars = _significance_stars(r.pooled_pvalue)
     stat_label = r.method == :pooled ? "Pooled statistic (Pa)" : "Individual combination (Z)"
+    p_s = _fmt(r.pooled_statistic; digits=4)
     pooled_data = Any[
-        stat_label string(round(r.pooled_statistic, digits=4), " ", stars);
+        stat_label (isempty(stars) ? p_s : string(p_s, " ", stars));
         "P-value" _format_pvalue(r.pooled_pvalue)
     ]
     _pretty_table(io, pooled_data;

@@ -28,44 +28,54 @@ function _ab_h_matrix(::Type{T}, r::Int) where {T<:AbstractFloat}
     SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0)))
 end
 
+function _panel_unique_dates(d::PanelData)::Union{Nothing,Vector{String}}
+    uniq_tids = sort(unique(d.time_id))
+    isempty(uniq_tids) && return nothing
+    if d.time_labels !== nothing && length(d.time_labels) == length(d.time_id)
+        out = Vector{String}(undef, length(uniq_tids))
+        for (i, tid) in enumerate(uniq_tids)
+            idx = findfirst(==(tid), d.time_id)
+            out[i] = idx === nothing ? string(tid) : _format_date(d.time_labels[idx], d.frequency)
+        end
+        return out
+    elseif all(t -> 1000 <= t <= 3000, uniq_tids) || (d.frequency == Yearly && minimum(uniq_tids) >= 100)
+        return String[string(t) for t in uniq_tids]
+    end
+    return nothing
+end
+
 """
     estimate_pvar(d::PanelData{T}, p::Int; kwargs...) -> PVARModel{T}
 
 Estimate Panel VAR(p) via GMM.
 
 # Arguments
-- `d::PanelData{T}` — balanced panel data (use `xtset` to construct)
-- `p::Int` — number of lags
+- `d::PanelData{T}`: panel data container constructed via `xtset`.
+- `p::Int`: number of autoregressive lags.
 
 # Keyword Arguments
-- `dependent_vars::Union{Vector{String},Nothing}=nothing` — endogenous variable names (default: all)
-- `predet_vars::Vector{String}=String[]` — predetermined variable names
-- `exog_vars::Vector{String}=String[]` — strictly exogenous variable names
-- `transformation::Symbol=:fd` — `:fd` (first-difference) or `:fod` (forward orthogonal deviations)
-- `steps::Symbol=:two_step` — `:one_step`, `:two_step`, or `:m_step` (iterated)
-- `system_instruments::Bool=false` — if true, use System GMM (Blundell-Bond)
-- `system_constant::Bool=true` — include constant in level equation (System GMM)
-- `min_lag_endo::Int=2` — minimum instrument lag for endogenous variables
-- `max_lag_endo::Int=99` — maximum instrument lag (99 = all available)
-- `collapse::Bool=false` — collapse instruments to limit proliferation
-- `pca_instruments::Bool=false` — apply PCA reduction to instruments
-- `pca_max_components::Int=0` — max PCA components (0 = auto)
-- `max_iter::Int=100` — max iterations for iterated GMM
+- `dependent_vars::Union{Vector{String},Nothing}=nothing`: endogenous variable names (default: all).
+- `predet_vars::Vector{String}=String[]`: predetermined variable names.
+- `exog_vars::Vector{String}=String[]`: strictly exogenous variable names.
+- `transformation::Symbol=:fd`: `:fd` (first-difference) or `:fod` (forward orthogonal deviations).
+- `steps::Symbol=:two_step`: `:one_step`, `:two_step`, or `:m_step` (iterated).
+- `system_instruments::Bool=false`: if `true`, use System GMM (Blundell and Bond 1998).
+- `system_constant::Bool=true`: include constant in the level equation under System GMM.
+- `min_lag_endo::Int=2`: minimum instrument lag for endogenous variables.
+- `max_lag_endo::Int=99`: maximum instrument lag (`99` = all available).
+- `collapse::Bool=false`: collapse instruments to limit proliferation.
+- `pca_instruments::Bool=false`: apply PCA reduction to instruments.
+- `pca_max_components::Int=0`: maximum PCA components (`0` = automatic).
+- `max_iter::Int=100`: maximum iterations for iterated GMM.
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels overriding panel period labels.
 
 # Returns
-- `PVARModel{T}` with coefficient estimates, robust standard errors, and GMM internals
+- `PVARModel{T}`: estimated Panel VAR model with coefficients, Windmeijer standard errors, and GMM internals.
 
 # References
-- Arellano, M. & Bond, S. (1991). Review of Economic Studies 58(2), 277-297.
-- Blundell, R. & Bond, S. (1998). Journal of Econometrics 87(1), 115-143.
-- Windmeijer, F. (2005). Journal of Econometrics 126(1), 25-51.
-
-# Examples
-```julia
-pd = xtset(df, :id, :time)
-model = estimate_pvar(pd, 2; steps=:two_step)
-model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
-```
+- Arellano, Manuel, and Stephen Bond. 1991. "Some Tests of Specification for Panel Data: Monte Carlo Evidence and an Application to Employment Equations." *Review of Economic Studies* 58 (2): 277–297.
+- Blundell, Richard, and Stephen Bond. 1998. "Initial Conditions and Moment Restrictions in Dynamic Panel Data Models." *Journal of Econometrics* 87 (1): 115–143.
+- Windmeijer, Frank. 2005. "A Finite Sample Correction for the Variance of Linear Efficient Two-Step GMM Estimators." *Journal of Econometrics* 126 (1): 25–51.
 """
 function estimate_pvar(d::PanelData{T}, p::Int;
                        dependent_vars::Union{Vector{String},Nothing}=nothing,
@@ -80,7 +90,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                        collapse::Bool=false,
                        pca_instruments::Bool=false,
                        pca_max_components::Int=0,
-                       max_iter::Int=100) where {T<:AbstractFloat}
+                       max_iter::Int=100,
+                       dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _estimate_pvar_impl(d, p;
                         dependent_vars=dependent_vars, predet_vars=predet_vars,
                         exog_vars=exog_vars, transformation=transformation,
@@ -89,7 +100,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                         max_lag_endo=max_lag_endo, collapse=collapse,
                         pca_instruments=pca_instruments,
                         pca_max_components=pca_max_components, max_iter=max_iter,
-                        common_sample_skip=0)
+                        common_sample_skip=0, dates=dates)
 end
 
 function _estimate_pvar_impl(d::PanelData{T}, p::Int;
@@ -106,7 +117,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
                              pca_instruments::Bool=false,
                              pca_max_components::Int=0,
                              max_iter::Int=100,
-                             common_sample_skip::Int=0) where {T<:AbstractFloat}
+                             common_sample_skip::Int=0,
+                             dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     # Validate inputs
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got p=$p"))
     common_sample_skip < 0 && throw(ArgumentError("common_sample_skip must be non-negative, got $common_sample_skip"))
@@ -554,6 +566,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
 
     _pvar_check_boundary_roots("estimate_pvar", Phi, m_dim, p)
 
+    pvar_dts = dates !== nothing ? _coerce_model_dates(dates; freq=d.frequency) : _panel_unique_dates(d)
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
@@ -564,7 +577,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         (min=min_obs, avg=avg_obs, max=max_obs),
         group_Z, group_resid_trans, W_final, n_inst,
         d, coef_vcov;
-        weighting_matrices=W_eq
+        weighting_matrices=W_eq,
+        dates=pvar_dts
     )
 end
 
@@ -759,6 +773,7 @@ cluster-robust standard errors.
 - `dependent_vars::Union{Vector{String},Nothing}=nothing` — endogenous variable names
 - `predet_vars::Vector{String}=String[]` — predetermined variable names
 - `exog_vars::Vector{String}=String[]` — strictly exogenous variable names
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -769,7 +784,8 @@ model = estimate_pvar_feols(pd, 2)
 function estimate_pvar_feols(d::PanelData{T}, p::Int;
                              dependent_vars::Union{Vector{String},Nothing}=nothing,
                              predet_vars::Vector{String}=String[],
-                             exog_vars::Vector{String}=String[]) where {T<:AbstractFloat}
+                             exog_vars::Vector{String}=String[],
+                             dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     p < 1 && throw(ArgumentError("Number of lags p must be positive"))
 
     dep_names = something(dependent_vars, copy(d.varnames))
@@ -898,6 +914,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
 
     _pvar_check_boundary_roots("estimate_pvar_feols", Phi, m_dim, p)
 
+    pvar_dts = dates !== nothing ? _coerce_model_dates(dates; freq=d.frequency) : _panel_unique_dates(d)
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
@@ -907,7 +924,8 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         N, n_periods_max, total_obs,
         (min=minimum(eff_obs), avg=mean(eff_obs), max=maximum(eff_obs)),
         empty_Z, group_E, zeros(T, 0, 0), 0,
-        d, coef_vcov
+        d, coef_vcov;
+        dates=pvar_dts
     )
 end
 

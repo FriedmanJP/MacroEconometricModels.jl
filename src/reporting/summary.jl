@@ -441,6 +441,18 @@ point_estimate(r::ForecastSufficiency) = r.one_step_ratio
 has_uncertainty(::ForecastSufficiency) = false
 uncertainty_bounds(::ForecastSufficiency) = nothing
 
+point_estimate(cr::ConstrainedOPPResult) = point_estimate(cr.result)
+has_uncertainty(cr::ConstrainedOPPResult) = has_uncertainty(cr.result)
+uncertainty_bounds(cr::ConstrainedOPPResult) = uncertainty_bounds(cr.result)
+
+point_estimate(md::ModestyDiagnostic) = md.eta
+has_uncertainty(::ModestyDiagnostic) = false
+uncertainty_bounds(::ModestyDiagnostic) = nothing
+
+point_estimate(lw::LucasWedgeDecomposition) = lw.x_wedge
+has_uncertainty(::LucasWedgeDecomposition) = false
+uncertainty_bounds(::LucasWedgeDecomposition) = nothing
+
 # =============================================================================
 # Table Formatting
 # =============================================================================
@@ -711,7 +723,7 @@ function report(io::IO, res::VECMRestrictionTest{T}) where {T}
            "Degrees of freedom" res.df;
            "P-value" _format_pvalue(res.pvalue);
            "Cointegrating rank" res.rank;
-           "Converged" string(res.converged)]
+           "Converged" _yesno(res.converged)]
     _pretty_table(io, hdr;
         title = "VECM Restriction Test — $(res.description)",
         column_labels = ["", ""],
@@ -1203,8 +1215,56 @@ report(io::IO, x::PanelUnitRootSummary) = (show(io, x); nothing)
 
 # --- Wave-6 v1.1.0 report() IO fallbacks ---
 report(io::IO, r::LMSSVARResult; repro::Bool=false) = (show(IOContext(io, :repro => repro), r); nothing)
-report(io::IO, ssk::SteadyStateKalman) = (show(io, ssk); nothing)
 report(ssk::SteadyStateKalman) = report(stdout, ssk)
+function report(io::IO, ssk::SteadyStateKalman{T}) where {T}
+    n_state, n_obs = size(ssk.K_gain)
+    rho = isempty(ssk.closed_loop_eigs) ? zero(T) : maximum(abs, ssk.closed_loop_eigs)
+    left = Pair[
+        "States"      => n_state,
+        "Observables" => n_obs,
+    ]
+    right = Pair[
+        "Max |closed-loop eig|" => _fmt(rho; digits=4),
+        "Stable"                => _yesno(Float64(rho) < 1.0 - 1e-12),
+    ]
+    _estimation_header(io, "Steady-State Kalman Filter (DARE)", left, right)
+    if n_state > 0
+        gain_label = n_obs == 0 ? "Gain" : (n_obs == 1 ? "Gain K[i,1]" : "Gain ||K[i,:]||_2")
+        state_rows = Matrix{Any}(undef, n_state, 4)
+        for i in 1:n_state
+            state_rows[i, 1] = "State $i"
+            state_rows[i, 2] = (i <= size(ssk.P_pred, 1) && i <= size(ssk.P_pred, 2)) ?
+                               _fmt(ssk.P_pred[i, i]; digits=4) : "—"
+            state_rows[i, 3] = (i <= size(ssk.P_filt, 1) && i <= size(ssk.P_filt, 2)) ?
+                               _fmt(ssk.P_filt[i, i]; digits=4) : "—"
+            state_rows[i, 4] = if n_obs == 0
+                "—"
+            elseif n_obs == 1
+                _fmt(ssk.K_gain[i, 1]; digits=4)
+            else
+                _fmt(sqrt(sum(abs2, @view ssk.K_gain[i, :])); digits=4)
+            end
+        end
+        _pretty_table(io, state_rows;
+            title="Steady-State Covariance and Kalman Gain",
+            column_labels=["State", "Pred. Var P_pred[i,i]", "Filt. Var P_filt[i,i]", gain_label],
+            alignment=[:l, :r, :r, :r])
+    end
+    if n_obs > 0 && size(ssk.F_innov, 1) >= n_obs && size(ssk.F_innov, 2) >= n_obs
+        innov_rows = Matrix{Any}(undef, n_obs, 2)
+        for j in 1:n_obs
+            innov_rows[j, 1] = "Obs $j"
+            innov_rows[j, 2] = _fmt(ssk.F_innov[j, j]; digits=4)
+        end
+        _pretty_table(io, innov_rows;
+            title="Innovation Variance",
+            column_labels=["Observable", "Innovation Var F[j,j]"],
+            alignment=[:l, :r])
+    end
+    return nothing
+end
+Base.show(io::IO, ::MIME"text/plain", ssk::SteadyStateKalman{T}) where {T} =
+    get(io, :compact, false) ? show(io, ssk) : report(io, ssk)
 
 # =============================================================================
 # Extended Pillar Coverage: Data, Reproducibility, Time Series, Structural, IO
@@ -1261,7 +1321,6 @@ for _RT in (
     :FirmSystem, :KhanThomasTransition,
     :IntermediarySystem, :IntermediaryPE, :IntermediaryTransition,
     :AbstractSSJBlock, :ObservationTrends, :PrefilterSpec,
-    :PolicyRule, :PolicyLoss,
 )
     @eval begin
         report(x::$_RT) = report(stdout, x)
@@ -1310,6 +1369,48 @@ function report(io::IO, nt::NamedTuple)
             title="Pairwise Hypothesis Test Summary",
             column_labels=hdrs,
             alignment=vcat([:l], fill(:r, length(hdrs) - 1)))
+        return nothing
+    elseif (:results in ks) && (:conclusion in ks) && (nt.results isa AbstractDict{Symbol,<:AbstractUnitRootTest})
+        res_dict = nt.results
+        if !isempty(res_dict)
+            canonical_order = (:adf, :kpss, :pp, :za, :ng_perron, :ngperron, :fourier_adf, :dfgls)
+            ordered_keys = Symbol[k for k in canonical_order if haskey(res_dict, k)]
+            extra_keys = sort!(Symbol[k for k in keys(res_dict) if !(k in canonical_order)])
+            append!(ordered_keys, extra_keys)
+            labels = Dict{Symbol,String}(
+                :adf         => "ADF",
+                :kpss        => "KPSS",
+                :pp          => "PP",
+                :za          => "Zivot-Andrews",
+                :ng_perron   => "Ng-Perron (MZt)",
+                :ngperron    => "Ng-Perron (MZt)",
+                :fourier_adf => "Fourier ADF",
+                :dfgls       => "DF-GLS",
+            )
+            trend_labels = Dict{Symbol,String}(
+                :none     => "None",
+                :constant => "Constant",
+                :trend    => "Trend",
+                :both     => "Both",
+            )
+            tbl = Matrix{Any}(undef, length(ordered_keys), 5)
+            for (i, k) in enumerate(ordered_keys)
+                r = res_dict[k]
+                tbl[i, 1] = get(labels, k, uppercase(string(k)))
+                tbl[i, 2] = hasproperty(r, :statistic) ? _fmt(r.statistic) :
+                            (hasproperty(r, :MZt) ? _fmt(r.MZt) : "—")
+                tbl[i, 3] = hasproperty(r, :pvalue) ? _format_pvalue(r.pvalue) : "—"
+                tbl[i, 4] = hasproperty(r, :lags) ? string(r.lags) :
+                            (hasproperty(r, :bandwidth) ? string(r.bandwidth) : "—")
+                tbl[i, 5] = hasproperty(r, :regression) ?
+                            get(trend_labels, r.regression, string(r.regression)) : "—"
+            end
+            _pretty_table(io, tbl;
+                title="Unit Root Test Battery Summary",
+                column_labels=["Test", "Statistic", "P-value", "Lags/BW", "Trend"],
+                alignment=[:l, :r, :r, :r, :l])
+        end
+        _show_note(io, "Conclusion: $(nt.conclusion)")
         return nothing
     else
         rows = Matrix{Any}(undef, length(ks), 2)
@@ -1712,7 +1813,7 @@ function report(io::IO, ss::EconomySteadyState{T}) where {T}
         "Economy"           => string(ss.economy.name),
         "Variables"         => n_orig,
         "Converged"         => _yesno(ss.converged),
-        "Residual sup-norm" => _fmt(ss.residual_norm; digits=6),
+        "Residual sup-norm" => _fmt_diag(ss.residual_norm),
     ]
     _show_spec_table(io, "Economy Deterministic Steady State", spec)
     if n_orig > 0
@@ -1736,7 +1837,7 @@ function report(io::IO, ss::MultiBlockSteadyState{T}) where {T}
         "Economy"       => string(ss.economy.name),
         "Blocks"        => length(ss.economy.blocks),
         "Converged"     => _yesno(ss.converged),
-        "Residual norm" => _fmt(ss.residual_norm; digits=6),
+        "Residual norm" => _fmt_diag(ss.residual_norm),
     ]
     _show_spec_table(io, "Multi-Block Stationary General Equilibrium", spec)
     pkeys = sort(collect(keys(ss.prices)); by=string)
@@ -1790,7 +1891,7 @@ function report(io::IO, tr::EconomyTransition{T}) where {T}
         "Economy"               => string(tr.economy.name),
         "Transition horizon"    => tr.T_periods,
         "Converged"             => _yesno(tr.converged),
-        "Max clearing residual" => _fmt(tr.max_residual; digits=6),
+        "Max clearing residual" => _fmt_diag(tr.max_residual),
     ]
     _show_spec_table(io, "General-Equilibrium Transition Path", spec)
     pkeys = sort(collect(keys(tr.paths)); by=string)
@@ -1811,8 +1912,8 @@ function report(io::IO, d::HAGridDiagnostics{T}) where {T}
         "Max policy a'"         => _fmt(d.max_savings; digits=4),
         "Holdings ∫a dμ"        => _fmt(d.assets_held; digits=6),
         "Policy ∫a' dμ"         => _fmt(d.assets_desired; digits=6),
-        "Clearing residual"     => _fmt(d.clearing_residual; digits=6),
-        "Relative residual"     => _fmt(d.relative_residual; digits=6),
+        "Clearing residual"     => _fmt_diag(d.clearing_residual),
+        "Relative residual"     => _fmt_diag(d.relative_residual),
         "Verdict"               => (d.adequate ? "Adequate" : "TRUNCATED"),
     ]
     _show_spec_table(io, "Heterogeneous-Agent Asset Grid Diagnostics", spec)
@@ -1828,7 +1929,7 @@ function report(io::IO, pd::ParametricDensity{T}) where {T}
         "Std. dev."       => _fmt(pd.scale; digits=6),
         "Log normalizer"  => _fmt(pd.log_norm; digits=6),
         "Iterations"      => pd.iterations,
-        "Moment residual" => _fmt(pd.residual; digits=6),
+        "Moment residual" => _fmt_diag(pd.residual),
         "Converged"       => _yesno(pd.converged),
     ]
     _show_spec_table(io, "Exponential-Family Parametric Density", spec)
@@ -1867,7 +1968,7 @@ function report(io::IO, fam::WinberryFamily{T}) where {T}
             rows[j, 2] = _fmt(fam.mass[j]; digits=4)
             rows[j, 3] = _fmt(pd.center; digits=4)
             rows[j, 4] = _fmt(pd.scale; digits=4)
-            rows[j, 5] = _fmt(pd.residual; digits=6)
+            rows[j, 5] = _fmt_diag(pd.residual)
         end
         _pretty_table(io, rows;
             title="Conditional Densities",

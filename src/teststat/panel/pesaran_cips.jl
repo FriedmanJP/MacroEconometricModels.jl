@@ -285,8 +285,9 @@ function Base.show(io::IO, r::PesaranCIPSResult{T}) where {T}
     )
 
     stars = _significance_stars(r.pvalue)
+    cips_s = _fmt(r.cips_statistic; digits=4)
     results_data = Any[
-        "CIPS statistic" string(round(r.cips_statistic, digits=4), " ", stars);
+        "CIPS statistic" (isempty(stars) ? cips_s : string(cips_s, " ", stars));
         "P-value" _format_pvalue(r.pvalue)
     ]
     _pretty_table(io, results_data;
@@ -296,9 +297,9 @@ function Base.show(io::IO, r::PesaranCIPSResult{T}) where {T}
     )
 
     cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
+    cv_data[1, :] = [_fmt(r.critical_values[1]; digits=4),
+                     _fmt(r.critical_values[5]; digits=4),
+                     _fmt(r.critical_values[10]; digits=4)]
     _pretty_table(io, cv_data;
         title = "Critical Values",
         column_labels = ["1%", "5%", "10%"],

@@ -48,7 +48,7 @@ end
 function Base.show(io::IO, r::MaxShareResult{T}) where {T}
     n = size(r.Q, 1)
     window = if r.band !== nothing
-        "band ($(round(r.band[1]; digits=3)), $(round(r.band[2]; digits=3)))"
+        "band ($(_fmt(r.band[1]; digits=4)), $(_fmt(r.band[2]; digits=4)))"
     else
         "horizons $(r.horizons)"
     end

@@ -16,27 +16,18 @@ m_hk = estimate_heckman(cs, outcome_var, outcome_vars, sel_var, sel_vars;
 
 ## Quick Start
 
-```@setup heckman_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260512)
+Estimate the classic Mroz [mroz1987](@cite) married-women log-wage equation with both two-step Heckman selection correction (`method = :two_step`) and bivariate-normal full-information maximum likelihood (`method = :mle`), using `nwifeinc`, `age`, `kidslt6`, and `kidsge6` as exclusion restrictions in the labor-force participation probit:
+
+```@example heckman_ex
+using MacroEconometricModels, LinearAlgebra, Random
 mroz = load_example(:mroz)
 out_vars = [:educ, :exper, :expersq]
 sel_vars = [:nwifeinc, :educ, :exper, :expersq, :age, :kidslt6, :kidsge6]
-```
-
-Estimate the classic Mroz [mroz1987](@cite) married-women log-wage equation with two-step Heckman selection correction (`method = :two_step`), using `nwifeinc`, `age`, `kidslt6`, and `kidsge6` as exclusion restrictions in the labor-force participation probit:
-
-```@example heckman_ex
 m_hk2 = estimate_heckman(mroz, :lwage, out_vars, :inlf, sel_vars;
                          method=:two_step)
-report(m_hk2)
-```
-
-Estimate the same wage-selection system by bivariate-normal full-information maximum likelihood (`method = :mle`):
-
-```@example heckman_ex
 m_hkmle = estimate_heckman(mroz, :lwage, out_vars, :inlf, sel_vars;
                            method=:mle)
+report(m_hk2)
 report(m_hkmle)
 ```
 
@@ -68,6 +59,7 @@ In [mroz1987](@cite), log hourly wages are observed for 428 of 753 married women
 To verify recovery when selection bias is severe, simulate ``N = 600`` individuals with selection correlation ``\rho = 0.65``, outcome scale ``\sigma = 1.2``, true wage equation ``y_i^* = 1.0 + 0.8 x_i + \varepsilon_i``, and exclusion restriction ``w_i`` entering participation ``d_i = \mathbf{1}\{0.2 + 0.5 x_i + 1.1 w_i + v_i > 0\}``:
 
 ```@example heckman_ex
+rng = Xoshiro(20260512)
 n_sel = 600
 x_s = randn(rng, n_sel)
 w_s = randn(rng, n_sel)

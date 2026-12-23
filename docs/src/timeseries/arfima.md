@@ -2,37 +2,6 @@
 
 Fractionally integrated time series models allow a continuous differencing order ``d \in (-0.5, 0.5)``, bridging the discrete boundary between short-memory ``I(0)`` processes and unit-root ``I(1)`` processes when sample autocorrelations decay hyperbolically rather than exponentially. This page documents parametric [`estimate_arfima`](@ref) (exact maximum likelihood and conditional sum of squares), semiparametric frequency-domain estimators ([`test_gph`](@ref) and [`test_local_whittle`](@ref)), and long-memory forecasting ([`forecast`](@ref)).
 
-```@setup arfima_mod
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Annual Nile river flow at Aswan (1871–1970, canonical long-memory series)
-y_nile = vec(to_matrix(load_example(:nile)))
-y_nile_std = (y_nile .- mean(y_nile)) ./ std(y_nile)
-
-# Quarterly U.S. real GDP growth (demeaned stationary macroeconomic benchmark)
-qd = load_example(:fred_qd)
-y_gdp_g = 100.0 .* diff(log.(filter(isfinite, qd[:, "GDPC1"])))
-y_gdp_dm = y_gdp_g .- mean(y_gdp_g)
-
-# Stationary ARFIMA(1, 0.25, 0) benchmark (interior d = 0.25, phi = 0.45, T = 240)
-y_arf10 = let T_tot = 340, d = 0.25, phi = 0.45, K = 120
-    w = ones(K + 1)
-    for k in 1:K
-        w[k + 1] = w[k] * (k - 1 + d) / k
-    end
-    eps = randn(rng, T_tot + K)
-    # Fractional noise u_t = (1 - L)^{-d} eps_t, then AR(1) filter (1 - phi L) y_t = u_t
-    u = [sum(w[k + 1] * eps[t + K - k] for k in 0:K) for t in 1:T_tot]
-    y = zeros(T_tot)
-    y[1] = u[1]
-    for t in 2:T_tot
-        y[t] = phi * y[t - 1] + u[t]
-    end
-    y[101:end]
-end
-```
-
 ## Syntax
 
 ```julia
@@ -52,16 +21,18 @@ fc    = forecast(m_arf, h; conf_level=DEFAULT_CI_MACRO, trunc_lag=200)
 
 ## Quick Start
 
-Estimate an exact-ML fractional noise model ``\operatorname{ARFIMA}(0, d, 0)`` on the standardized annual Nile river flow series (`load_example(:nile)`):
+Estimate an exact-ML fractional noise model ``\operatorname{ARFIMA}(0, d, 0)`` on the standardized annual Nile river flow series (`load_example(:nile)`) and cross-check the long-memory parameter semiparametrically via Robinson's Gaussian local Whittle estimator without imposing short-memory ``(p, q)`` orders:
 
 ```@example arfima_mod
+using MacroEconometricModels, Random, Statistics
+
+# Annual Nile river flow at Aswan (1871–1970, canonical long-memory series)
+y_nile = vec(to_matrix(load_example(:nile)))
+y_nile_std = (y_nile .- mean(y_nile)) ./ std(y_nile)
+
 m_nile = estimate_arfima(y_nile_std, 0, 0; method=:mle)
 report(m_nile)
-```
 
-Cross-check the long-memory parameter semiparametrically via Robinson's Gaussian local Whittle estimator without imposing short-memory ``(p, q)`` orders:
-
-```@example arfima_mod
 r_lw_nile = test_local_whittle(y_nile_std)
 report(r_lw_nile)
 ```
@@ -104,6 +75,10 @@ report(r_gph_nile)
 Applying [`test_local_whittle`](@ref) to demeaned postwar quarterly U.S. real GDP growth (`GDPC1` from `:fred_qd`) contrasts a mildly persistent stationary growth rate against the strong long memory of the Nile series:
 
 ```@example arfima_mod
+qd = load_example(:fred_qd)
+y_gdp_g = 100.0 .* diff(log.(filter(isfinite, qd[:, "GDPC1"])))
+y_gdp_dm = y_gdp_g .- mean(y_gdp_g)
+
 r_lw_gdp = test_local_whittle(y_gdp_dm)
 report(r_lw_gdp)
 ```
@@ -113,11 +88,28 @@ report(r_lw_gdp)
 Estimating ``\operatorname{ARFIMA}(1, d, 0)`` on the calibrated stationary long-memory autoregressive benchmark (`y_arf10`, true ``d = 0.25, \phi_1 = 0.45``) compares exact Durbin-Levinson maximum likelihood (`method=:mle`) against fast conditional sum of squares (`method=:css`) when both hyperbolic memory ``d`` and short-run autoregressive persistence ``\phi_1`` are jointly active:
 
 ```@example arfima_mod
+rng = Xoshiro(2026)
+
+# Stationary ARFIMA(1, 0.25, 0) benchmark (interior d = 0.25, phi = 0.45, T = 240)
+y_arf10 = let T_tot = 340, d = 0.25, phi = 0.45, K = 120
+    w = ones(K + 1)
+    for k in 1:K
+        w[k + 1] = w[k] * (k - 1 + d) / k
+    end
+    eps = randn(rng, T_tot + K)
+    # Fractional noise u_t = (1 - L)^{-d} eps_t, then AR(1) filter (1 - phi L) y_t = u_t
+    u = [sum(w[k + 1] * eps[t + K - k] for k in 0:K) for t in 1:T_tot]
+    y = zeros(T_tot)
+    y[1] = u[1]
+    for t in 2:T_tot
+        y[t] = phi * y[t - 1] + u[t]
+    end
+    y[101:end]
+end
+
 m_arf_mle = estimate_arfima(y_arf10, 1, 0; method=:mle)
 report(m_arf_mle)
-```
 
-```@example arfima_mod
 m_arf_css = estimate_arfima(y_arf10, 1, 0; method=:css, trunc_lag=150)
 report(m_arf_css)
 ```

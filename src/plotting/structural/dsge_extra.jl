@@ -150,6 +150,8 @@ function plot_result(r::KalmanSmootherResult{T};
                      var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      data::Union{Nothing,AbstractMatrix}=nothing,
                      var::Union{Int,String,Symbol,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO,
                      max_panels::Int=12, ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -174,6 +176,11 @@ function plot_result(r::KalmanSmootherResult{T};
         end
     end
     idx, note = _dsge_extra_indices(var, vnames, max_panels)
+    xs = collect(1:Tn)
+    dlabels = _slice_plot_dates(dates, Tn; stored_dates=r.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
     panels = _PanelSpec[]
     for j in idx
         id = _next_plot_id("ks_state")
@@ -187,8 +194,10 @@ function plot_result(r::KalmanSmootherResult{T};
         band_color = _colors_for(snames)[1]
         bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(band_color))," *
                 "\"alpha\":$(_json(_PLOT_CI_ALPHA)),\"name\":\"$(pct)% CI\"}]"
-        js = _render_line_js(id, data_json, series_json; bands_json=bands, integer_x=true,
-                             xlabel="Period", ylabel=vnames[j])
+        js = _render_line_js(id, data_json, series_json; bands_json=bands,
+                             x_ticks_json=x_ticks_json, regions_json=regions_json,
+                             integer_x=(dlabels === nothing),
+                             xlabel=xlab, ylabel=vnames[j])
         push!(panels, _PanelSpec(id, vnames[j], js))
     end
     ftitle = isempty(title) ? "Kalman-Smoothed States ($(pct)% CI)" : title

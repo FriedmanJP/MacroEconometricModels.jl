@@ -1,31 +1,6 @@
 # [Leontief Demand-Driven Analysis](@id leontief_demand)
 
-Demand-driven Leontief input-output analysis maps exogenous final-demand programmes into direct and indirect sectoral gross output, value added, and employment on column-oriented `IOData` tables [leontief1936](@cite). This page documents `IOData` construction, technical coefficients (`technical_coefficients`), the Leontief total-requirements inverse (`leontief_inverse`, `leontief`), open and household-closed sectoral multipliers (`io_multipliers`), and final-demand scenario propagation including the mixed endogenous-exogenous model (`io_impact`).
-
-```@setup io_leontief
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202601)
-
-io = load_example(:wiot)
-
-# Calibrated three-sector economy with multi-category final demand and value added
-Z3 = [120.0  80.0  30.0;
-       60.0 240.0 110.0;
-       40.0 120.0 180.0]
-Y3 = [150.0  40.0;
-      290.0 120.0;
-      380.0  90.0]
-x3 = vec(sum(Z3; dims=2)) .+ vec(sum(Y3; dims=2))
-va_tot3 = x3 .- vec(sum(Z3; dims=1))
-va3 = vcat(0.62 .* va_tot3', 0.38 .* va_tot3')
-io3 = IOData(Z3, Y3, va3;
-             sectors=["Agriculture", "Manufacturing", "Services"],
-             fd_cats=["Consumption", "Investment"],
-             va_cats=["Compensation", "OperatingSurplus"],
-             unit="Billion USD", year=2024, source="Calibrated 3-sector")
-add_extension!(io3, "employment", [12.0 18.0 25.0];
-               stressors=["Jobs"], unit=["Million"])
-```
+Demand-driven Leontief input-output analysis maps exogenous final-demand programmes into direct and indirect sectoral gross output, value added, and employment on column-oriented `IOData` tables [leontief1936](@cite). This page documents `IOData` construction, technical coefficients (`technical_coefficients`), the Leontief total-requirements inverse (`leontief_inverse`, `leontief`), open and household-closed sectoral multipliers (`io_multipliers`), and final-demand scenario propagation including the mixed endogenous-exogenous model (`io_impact`) using the bundled 15-sector US Bureau of Economic Analysis (BEA) 2022 accounts [bea_io2024](@cite).
 
 ## Syntax
 
@@ -40,35 +15,39 @@ io  = IOData(Z, Y, x::AbstractVector; va=nothing, sectors=String[],
 
 # Technical coefficients and Leontief total-requirements inverse
 A   = technical_coefficients(io)
-L   = leontief_inverse(io)
-lm  = leontief(io)
+L   = leontief_inverse(io; check_productive=true)
+lm  = leontief(io; check_productive=true)
 
 # Open (Type I), household-closed (Type II), and mixed demand scenarios
 m   = io_multipliers(io; kind=:output, closed=false)
-imp = io_impact(io, dy; kind=:output, closed=false, fix=Dict())
+imp = io_impact(io, dy; kind=:output, closed=false, fix=Dict(),
+                check_productive=true)
 ```
 
 ## Quick Start
 
-Load the bundled two-sector benchmark table (`load_example(:wiot)`) and construct its demand-driven Leontief representation:
+Load the bundled US BEA 15-sector 2022 table (`load_example(:bea_io)`) and construct its demand-driven Leontief model:
 
 ```@example io_leontief
+using MacroEconometricModels
+
+io = load_example(:bea_io)
 lm = leontief(io)
 report(lm)
 ```
 
-Compute open (Type I) output multipliers across sectors:
+Compute open (Type I) output multipliers across all 15 US industries:
 
 ```@example io_leontief
 m_open = io_multipliers(io; kind=:output, closed=false)
 report(m_open)
 ```
 
-Propagate a 100-unit final-demand expansion in Agriculture through the inter-industry supply chain:
+Propagate a 100 billion USD (100,000 million USD) final-demand expansion in Construction through the US inter-industry supply chain:
 
 ```@example io_leontief
-imp_agri = io_impact(io, Dict("Agriculture" => 100.0); kind=:output)
-report(imp_agri)
+imp_con = io_impact(io, Dict("Construction" => 100_000.0); kind=:output)
+report(imp_con)
 ```
 
 ## Model Specification
@@ -85,7 +64,7 @@ where:
 - ``L = (I - A)^{-1} = \sum_{k=0}^{\infty} A^k`` is the Leontief total-requirements inverse capturing all direct and indirect upstream production rounds,
 - ``\hat{x}^{-1}`` denotes the diagonal inverse of gross output computed with a guarded reciprocal mapping ``0 \mapsto 0``.
 
-For any linear per-unit-output weight vector ``h \in \mathbb{R}^n`` (unit weights for output, value-added coefficients ``v_j = \sum_f V_{fj} / x_j`` for income, or direct labor intensities for employment), open (Type I) sectoral multipliers and final-demand impacts satisfy:
+For any linear per-unit-output weight vector ``h \in \mathbb{R}^n`` (unit weights for output, labor-compensation coefficients ``V_{1,\cdot}' \hat{x}^{-1}`` for income, or direct labor intensities from the `"employment"` extension), open (Type I) sectoral multipliers and final-demand impacts satisfy:
 
 ```math
 m_j^{\text{open}} = \sum_{i=1}^{n} h_i L_{ij}, \qquad \Delta x = L\,\Delta y, \qquad \Delta q_i = h_i \Delta x_i
@@ -103,61 +82,61 @@ Closing the model with respect to households (`closed = true`) endogenizes induc
 ```
 
 where:
-- ``\bar{A}`` is the household-closed augmented technical matrix retaining non-wage value added as an exogenous leakage so ``I - \bar{A}`` remains nonsingular,
+- ``\bar{A}`` is the household-closed augmented technical matrix retaining non-wage value added (net production taxes and gross operating surplus) as exogenous leakages so ``h_{\text{inc}}' L h_c < 1``,
 - ``U`` and ``K`` are disjoint index sets partitioning ``\{1, \ldots, n\}`` into endogenous and output-constrained industries,
-- ``A_{UU}`` and ``A_{UK}`` are the corresponding submatrices of ``A`` and ``y_U = y_{0,U} + \Delta y_U`` is the new final demand on unconstrained sectors.
+- ``A_{UU}`` and ``A_{UK}`` are the corresponding submatrices of ``A`` and ``y_U = y_{0,U} + \Delta y_U`` is the post-shock final demand on unconstrained sectors.
 
 ## Empirical Usage
 
 ### Technical Structure and Total Requirements
 
-`leontief(io)` assembles `A` and `L` inside `LeontiefModel`, while `technical_coefficients(io)` and `leontief_inverse(io)` return the raw matrices directly for downstream linear algebra. In the calibrated three-sector economy, examining the Leontief inverse highlights dense intra-manufacturing and manufacturing-to-services feedback loops:
+`load_example(:bea_io)` loads the 2022 US BEA 15-sector industry-by-industry table in million USD, complete with three primary value-added categories (`"Compensation"`, `"Net Production Taxes"`, `"Gross Operating Surplus"`), six final-demand categories (`"PCE"`, `"Fixed Investment"`, `"Change in Private Inventories"`, `"Exports"`, `"Imports"`, `"Government"`), and paired BLS employment and EPA ``\text{CO}_2`` satellite accounts. The table summary confirms its structure and attached extensions:
 
 ```@example io_leontief
-lm3 = leontief(io3)
-report(lm3)
+fig_leontief = plot_result(lm)
+report(io)
 ```
 
 ![Leontief inverse total-requirements heatmap](../assets/plots/leontief_heatmap.svg)
 ![Leontief inverse total-requirements heatmap (dark)](../assets/plots/leontief_heatmap_dark.svg)
 
-Diagonal entries of ``L`` exceed unity whenever intra-industry feedback loops exist, whereas off-diagonal entries measure indirect upstream input requirements per unit of final demand.
+In the 2022 US accounts, the spectral radius of ``A`` is roughly ``0.482``, satisfying the Hawkins–Simon condition with wide margin. Diagonal entries of ``L`` exceed unity whenever intra-industry feedback loops exist (most prominently in Manufacturing and Finance & Real Estate), while off-diagonal entries capture indirect upstream requirements per dollar of final demand.
 
 ### Open and Household-Closed Multipliers
 
-Comparing `closed = false` (Type I) against `closed = true` (Type II) isolates induced household spending effects across output, income, and employment metrics:
+Because the BEA accounts separate employee compensation (row 1 of `io.va`) from net production taxes and gross operating surplus (rows 2–3), household closure (`closed = true`) preserves savings and tax leakages (``h_{\text{inc}}' L h_c \approx 0.517 < 1``). Comparing Type II closed output multipliers and Type I BLS employment multipliers highlights differences between goods-producing supply chains and labor-intensive service industries:
 
 ```@example io_leontief
-m_out_open   = io_multipliers(io3; kind=:output, closed=false)
-m_out_closed = io_multipliers(io3; kind=:output, closed=true)
-m_emp_open   = io_multipliers(io3; kind=:employment, closed=false)
+m_out_closed = io_multipliers(io; kind=:output, closed=true)
 report(m_out_closed)
 ```
 
 ```@example io_leontief
+m_emp_open = io_multipliers(io; kind=:employment, closed=false)
+fig_mult = plot_result(m_open)
 report(m_emp_open)
 ```
 
 ![Open output multipliers across sectors](../assets/plots/io_multipliers.svg)
 ![Open output multipliers across sectors (dark)](../assets/plots/io_multipliers_dark.svg)
 
-Closing the table with respect to households raises output multipliers strictly above their Type I benchmarks because labor compensation earned in upstream production cycles back into final consumption.
+Closing the table with respect to households lifts Manufacturing's output multiplier from roughly ``2.30`` (Type I) to ``3.95`` (Type II) as wages paid across upstream production rounds cycle back into consumption. By contrast, direct-plus-indirect employment multipliers (thousand jobs per million USD of final demand) peak in labor-intensive service sectors such as Arts & Hospitality, Education & Health, and Other Services.
 
 ### Demand Shocks and Mixed Capacity Constraints
 
-`io_impact` evaluates open, household-closed, and mixed endogenous-exogenous demand programmes. Holding Manufacturing capacity fixed at its baseline output `io3.x[2]` suppresses indirect manufacturing expansion and dampens the economy-wide response to an Agriculture final-demand stimulus:
+`io_impact` evaluates open, household-closed, and mixed endogenous-exogenous demand programmes. Holding Manufacturing capacity fixed at its 2022 baseline output `io.x[5]` suppresses indirect manufacturing expansion in response to a 100 billion USD Construction stimulus:
 
 ```@example io_leontief
-imp_open  = io_impact(io3, Dict("Agriculture" => 50.0); kind=:output)
-imp_mixed = io_impact(io3, Dict("Agriculture" => 50.0);
-                      kind=:output, fix=Dict("Manufacturing" => io3.x[2]))
+imp_mixed = io_impact(io, Dict("Construction" => 100_000.0);
+                      kind=:output, fix=Dict("Manufacturing" => io.x[5]))
+fig_imp = plot_result(imp_con)
 report(imp_mixed)
 ```
 
-![Sectoral production impact of a unit Agriculture final-demand shock](../assets/plots/io_impact.svg)
-![Sectoral production impact of a unit Agriculture final-demand shock (dark)](../assets/plots/io_impact_dark.svg)
+![Illustrative sectoral production impact of a unit final-demand shock](../assets/plots/io_impact.svg)
+![Illustrative sectoral production impact of a unit final-demand shock (dark)](../assets/plots/io_impact_dark.svg)
 
-Because Manufacturing output cannot expand beyond `io3.x[2]`, `imp_mixed` registers zero Manufacturing output gain and transfers the constrained sector's adjustment onto implied residual final demand, reducing total gross-output expansion relative to `imp_open`.
+Under the open model, 100 billion USD of Construction final demand induces roughly 199.7 billion USD of total gross output (including 41.5 billion USD in Manufacturing alone). Pinning Manufacturing output at its baseline reduces total gross-output expansion to roughly 137.8 billion USD and transfers the constrained adjustment onto implied residual final demand. Combining `closed = true` with a nonempty `fix` activates the household-closed mixed model (`type == :closed_mixed`).
 
 ## Options
 
@@ -173,9 +152,10 @@ Because Manufacturing output cannot expand beyond `io3.x[2]`, `imp_mixed` regist
 | `meta` | `IOMetadata` | `IOMetadata()` | Download and transformation provenance record. |
 | `check` | `Bool` | `true` | Validate row and column accounting identities during `IOData` construction. |
 | `va` | `Union{AbstractMatrix,Nothing}` | `nothing` | Optional value-added matrix in the `(Z, Y, x)` `IOData` constructor (derived from column balance when `nothing`). |
+| `check_productive` | `Bool` | `true` | Validate Hawkins–Simon productivity (``\rho(A) < 1`` and non-negative inverse) before LU inversion. |
 | `kind` | `Symbol` | `:output` | Target indicator for `io_multipliers` (`:output`, `:income`, `:employment`) and `io_impact` (also accepts `:va` or an extension name). |
 | `closed` | `Bool` | `false` | Endogenize household consumption via the `(n+1) × (n+1)` closed Leontief inverse (Type II). |
-| `fix` | `AbstractDict` | `Dict()` | `Dict(sector => x̄)` of exogenous sector outputs activating the Miller–Blair mixed model in `io_impact` (overrides `closed`). |
+| `fix` | `AbstractDict` | `Dict()` | `Dict(sector => x̄)` of exogenous sector outputs activating the mixed model in `io_impact` (combines with `closed = true` as `:closed_mixed`). |
 
 ## Stored Results
 
@@ -190,16 +170,15 @@ Because Manufacturing output cannot expand beyond `io3.x[2]`, `imp_mixed` regist
 
 ### Productivity Condition and Guarded Reciprocals
 
-A Leontief economy is productive (satisfies the Hawkins–Simon condition) whenever the spectral radius of ``A`` is strictly below unity, guaranteeing that ``L = (I - A)^{-1}`` exists and is entrywise nonnegative [miller_blair_2009](@cite). `technical_coefficients` forms ``\hat{x}^{-1}`` with a guarded reciprocal mapping ``0 \mapsto 0`` so inactive sectors with zero gross output produce zero columns in ``A`` rather than `NaN` entries, keeping ``I - A`` invertible with unit diagonal entries on inactive sectors.
+A Leontief economy is productive (satisfies the Hawkins–Simon condition) whenever the spectral radius of ``A`` is strictly below unity, guaranteeing that ``L = (I - A)^{-1}`` exists and is entrywise nonnegative [miller_blair_2009](@cite). `technical_coefficients` forms ``\hat{x}^{-1}`` with a guarded reciprocal mapping ``0 \mapsto 0`` so inactive sectors produce zero columns in ``A`` rather than `NaN` entries. When `check_productive = true`, `leontief_inverse` checks ``\min(\|A\|_1, \|A\|_\infty) < 1`` before falling back to eigenvalues, inverts ``I - A`` via LU factorization without silent pseudo-inverse substitution, and confirms non-negativity of ``L`` for non-negative ``A``.
 
-For household closure (`closed = true`), `io_multipliers` and `io_impact` take the first row of `io.va` as labor compensation per unit output and total final-demand shares `y / sum(y)` as the household consumption column, leaving a zero corner entry in ``\bar{A}``. Including non-wage value added (such as operating surplus or net taxes) in subsequent rows of `io.va` preserves savings and tax leakages so that ``\rho(\bar{A}) < 1``.
+For household closure (`closed = true`), `io_multipliers` and `io_impact` take row 1 of `io.va` as labor compensation per unit output and total final-demand shares `y / sum(y)` as the household consumption column, requiring at least two value-added rows and verifying the Schur-complement condition ``h_{\text{inc}}' L h_c < 1``.
 
 ### Error Diagnostics
 
-Input-output constructors and demand-side routines validate dimensions, balance identities, and option tokens before solving:
-
-- `IOData` throws `ArgumentError` if `Z` is non-square, `size(Y, 1) != n`, `size(va, 2) != n`, or (when `check = true`) row or column balance errors exceed `1e-6 * max(1, |x_i|)` in `Float64` (`1e-4 * max(1, |x_i|)` in lower precision).
-- `io_multipliers` throws `ArgumentError` for unrecognized `kind` tokens outside `(:output, :income, :employment)` or when `kind = :employment` is requested without an `"employment"` satellite extension.
+- `IOData` throws `ArgumentError` if `Z` is non-square, `size(Y, 1) != n`, `size(va, 2) != n`, or (when `check = true`) row or column balance errors exceed tolerance.
+- `leontief` and `leontief_inverse` throw `ArgumentError` if `I - A` is singular, contains non-finite entries, or violates Hawkins–Simon productivity when `check_productive = true`.
+- `io_multipliers` throws `ArgumentError` for unrecognized `kind` tokens, when `kind = :employment` lacks an `"employment"` extension, or when `closed = true` with fewer than two value-added rows or ``h_{\text{inc}}' L h_c \ge 1``.
 - `io_impact` throws `ArgumentError` if `length(dy) != n`, a `Dict` key does not match a unique sector in `io.sectors`, `fix` is not an `AbstractDict`, or `kind` names neither a built-in metric nor a registered extension.
 
 ## References

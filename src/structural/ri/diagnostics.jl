@@ -955,6 +955,154 @@ function estimate_ri(
     end
 end
 
+estimate_ri(build_or_prob, data::AbstractVector{<:Real}; kwargs...) =
+    estimate_ri(build_or_prob, reshape(data, :, 1); kwargs...)
+
+estimate_ri(econ::Economy, data::AbstractVector{<:Real}; kwargs...) =
+    estimate_ri(econ, reshape(data, :, 1); kwargs...)
+
+"""
+    estimate_ri(econ::Economy, data::AbstractVecOrMat; ss=nothing, kwargs...) -> RIEstimationResult
+    estimate_ri(econ::Economy, d::TimeSeriesData; ss=nothing, vars=nothing, observables=nothing, kwargs...) -> RIEstimationResult
+
+Estimate the Shannon information capacity ``\\kappa`` (or shadow cost ``\\omega``)
+and optional free `@parameters` directly from an LQG Rational Inattention
+[`Economy`](@ref) (`@model` with `@optimize` and `@information Shannon(...)`)
+without manual [`RationalInattentionProblem`](@ref) extraction.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref).
+- `vars=nothing`: optional column selector (`Symbol`, `String`, `Int`, or vector thereof) applied to a [`TimeSeriesData`](@ref) input before estimation.
+- `observables=nothing`: model observable selector (`:actions`, `:actions_and_states`, `:all`, or vector of state/action names or indices); automatically inferred when `d.varnames` match model variable names.
+- `extra_params_init=Float64[]`: optional starting values for additional free `@parameters` of `econ` jointly estimated alongside `capacity`/`omega`.
+- `extra_param_names=String[]`: parameter names in `econ` matching `extra_params_init` (required when `extra_params_init` is non-empty).
+- `kwargs...`: forwarded to `estimate_ri(::RationalInattentionProblem, ::AbstractMatrix; ...)`.
+"""
+function estimate_ri(
+    econ::Economy,
+    data::AbstractMatrix{<:Real};
+    ss=nothing,
+    estimate_param::Symbol=:capacity,
+    extra_params_init::AbstractVector{<:Real}=Float64[],
+    extra_param_names::AbstractVector{<:AbstractString}=String[],
+    kwargs...,
+)
+    ss0 = ss === nothing ? steady_state(econ) : ss
+    ri0 = extract_lqg_ri(econ; ss=ss0)
+    ri0.kind === :single_lqg || throw(SpecificationError(
+        "estimate_ri: requires a single-channel LQG RI `@model`, got `kind = :$(ri0.kind)`.";
+        context="estimate_ri"))
+    if isempty(extra_params_init)
+        return estimate_ri(
+            ri0.problem, data;
+            estimate_param=estimate_param,
+            extra_params_init=extra_params_init,
+            extra_param_names=extra_param_names,
+            kwargs...,
+        )
+    end
+
+    ce = _ensure_compiled(econ)
+    p = length(extra_params_init)
+    length(extra_param_names) == p || throw(ArgumentError(
+        "estimate_ri(::Economy): `extra_param_names` (length $(length(extra_param_names))) must be supplied matching `extra_params_init` (length $p)."))
+    free_syms = ce.partition.free_params
+    free_idx = Vector{Int}(undef, p)
+    for (j, nm) in enumerate(extra_param_names)
+        sym = Symbol(nm)
+        pos = findfirst(==(sym), free_syms)
+        pos === nothing && throw(ArgumentError(
+            "estimate_ri(::Economy): parameter `:$sym` is not a free parameter of `:$(econ.name)` (available: $free_syms)."))
+        free_idx[j] = pos
+    end
+
+    ne = length(ce.exog)
+    ε0 = zeros(Float64, ne)
+    econ_builder = function (val, extra)
+        θ_free = copy(ss0.params)
+        @inbounds for j in 1:p
+            θ_free[free_idx[j]] = Float64(extra[j])
+        end
+        θ_full = Float64.(_build_full_params(ce, θ_free))
+        r0 = residual(ce.kernel, ss0.values, ss0.values, ss0.values, ε0, θ_full)
+        rnorm = maximum(abs, r0; init=0.0)
+        ss_cur = if rnorm <= 1e-9
+            EconomySteadyState(ss0.values, _extract_original_levels(ce, ss0.values), θ_free, rnorm, true, econ)
+        else
+            # Re-solve steady state at updated free parameters via Dogleg from ss0.values
+            y_sol = copy(ss0.values)
+            f_ss! = (F, y) -> residual!(F, ce.kernel, y, y, y, ε0, θ_full)
+            tr_res = _solve_nonlinear_dogleg(f_ss!, y_sol; abstol=1e-10, maxiters=80)
+            y_new = Float64.(tr_res.u)
+            rn_new = maximum(abs, residual(ce.kernel, y_new, y_new, y_new, ε0, θ_full); init=0.0)
+            EconomySteadyState(y_new, _extract_original_levels(ce, y_new), θ_free, rn_new, tr_res.converged || rn_new < 1e-8, econ)
+        end
+        prob_cur = extract_lqg_ri(econ; ss=ss_cur).problem
+        return _riest_rebuild_prob(prob_cur, Float64(val), estimate_param)
+    end
+
+    return estimate_ri(
+        econ_builder, data;
+        estimate_param=estimate_param,
+        extra_params_init=extra_params_init,
+        extra_param_names=extra_param_names,
+        kwargs...,
+    )
+end
+
+function estimate_ri(
+    econ::Economy,
+    d::TimeSeriesData;
+    ss=nothing,
+    vars=nothing,
+    observables=nothing,
+    dates=nothing,
+    kwargs...,
+)
+    ss0 = ss === nothing ? steady_state(econ) : ss
+    ri0 = extract_lqg_ri(econ; ss=ss0)
+    ri0.kind === :single_lqg || throw(SpecificationError(
+        "estimate_ri: requires a single-channel LQG RI `@model`, got `kind = :$(ri0.kind)`.";
+        context="estimate_ri"))
+    prob0 = ri0.problem
+    all_names = vcat(
+        prob0.state_names,
+        [nm * "_hat" for nm in prob0.state_names],
+        prob0.action_names,
+    )
+
+    d_use = if vars !== nothing
+        cols = vars isa Union{Symbol,AbstractString,Integer} ? [vars] : vars
+        d[:, cols]
+    else
+        d
+    end
+
+    obs_eff = observables
+    if obs_eff isa AbstractVector{<:Union{Symbol,AbstractString}}
+        req = String[string(s) for s in obs_eff]
+        if vars === nothing && size(to_matrix(d_use), 2) > length(req) && all(nm -> nm in d_use.varnames, req)
+            d_use = d_use[:, req]
+        end
+    elseif obs_eff === nothing && !isempty(d_use.varnames)
+        if all(v -> v in all_names, d_use.varnames)
+            obs_eff = d_use.varnames
+        elseif vars === nothing
+            matched = String[v for v in d_use.varnames if v in all_names]
+            if !isempty(matched)
+                d_use = d_use[:, matched]
+                obs_eff = matched
+            end
+        end
+    end
+
+    dates_eff = dates === nothing ? _ts_dates(d_use) : dates
+    return estimate_ri(
+        econ, to_matrix(d_use);
+        ss=ss0, observables=obs_eff, dates=dates_eff, kwargs...,
+    )
+end
+
 # =============================================================================
 # Public API: test_coibion_gorodnichenko & implied_cg_slope
 # =============================================================================

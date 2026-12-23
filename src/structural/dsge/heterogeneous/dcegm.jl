@@ -2670,7 +2670,7 @@ end
 
 function Base.show(io::IO, tr::DCEGMTransition{T}) where {T}
     print(io, "DCEGMTransition{$T}: ", length(tr.Z), " periods, method=:", tr.method,
-          ", K: ", round(tr.K[1]; digits=4), " → ", round(tr.K[end]; digits=4),
+          ", K: ", _fmt(tr.K[1]; digits=4), " → ", _fmt(tr.K[end]; digits=4),
           ", converged=", tr.converged)
 end
 
@@ -2701,8 +2701,8 @@ function Base.show(io::IO, f::DCEGMFirm{T}) where {T}
 end
 
 function Base.show(io::IO, eq::DCEGMEquilibrium{T}) where {T}
-    print(io, "DCEGMEquilibrium{$T}: r=", round(eq.r; digits=5),
-          ", K=", round(eq.K; digits=4),
+    print(io, "DCEGMEquilibrium{$T}: r=", _fmt(eq.r; digits=4),
+          ", K=", _fmt(eq.K; digits=4),
           ", converged=", eq.converged)
 end
 
@@ -2793,7 +2793,7 @@ function report(io::IO, eq::DCEGMEquilibrium{T}) where {T}
     head = Any[
         "Converged"              eq.converged ? "Yes" : "No";
         "Bisection iterations"   eq.iterations;
-        "Excess capital supply"  _fmt(eq.excess_demand; digits=8);
+        "Excess capital supply"  _fmt_diag(eq.excess_demand);
         "Interest rate r"        _fmt(eq.r; digits=6);
         "Gross return R"         _fmt(one(T) + eq.r; digits=6);
         "Wage w"                 _fmt(eq.w; digits=6);

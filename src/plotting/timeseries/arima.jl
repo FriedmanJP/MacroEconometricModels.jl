@@ -73,10 +73,12 @@ Diagnostic plots for an ARIMA-family model. `view` selects:
 Unknown `view` throws `ArgumentError`.
 """
 function plot_result(m::AbstractARIMAModel; view::Symbol=:fit, title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, save_path::Union{AbstractString,Nothing}=nothing,
                      lags::Int=0)
     if view === :fit
-        p = _plot_arima_fit(m; title=title, ncols=ncols)
+        p = _plot_arima_fit(m; title=title, ncols=ncols, dates=dates, shade=shade)
     elseif view === :acf
         p = _plot_arima_resid(m; title=title, ncols=ncols, lags=lags)
     elseif view === :roots
@@ -92,22 +94,32 @@ function plot_result(m::AbstractARIMAModel; view::Symbol=:fit, title::String="",
     p
 end
 
-function _plot_arima_fit(m::AbstractARIMAModel; title::String, ncols::Int)
+function _plot_arima_fit(m::AbstractARIMAModel; title::String, ncols::Int,
+                         dates::Union{AbstractVector,Nothing}=nothing,
+                         shade::Union{AbstractVector,Nothing}=nothing)
     f = Float64[Float64(v) for v in m.fitted]
     nf = length(f)
     target = _arima_fit_target(m)
     ny = length(target)
     ya = (nf <= ny) ? target[ny-nf+1:end] : target        # align fitted to the tail
+    n_pts = min(nf, length(ya))
     rows = Vector{Pair{String,String}}[]
-    for i in 1:min(nf, length(ya))
+    for i in 1:n_pts
         push!(rows, ["x" => _json(i), "actual" => _json(ya[i]), "fit" => _json(f[i])])
     end
     data_json = _json_array_of_objects(rows)
     s_json = "[{\"name\":$(_json("Actual")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"actual\",\"dash\":\"\"}," *
              "{\"name\":$(_json("Fitted")),\"color\":$(_json(_PLOT_SERIES[2])),\"key\":\"fit\",\"dash\":\"6,3\"}]"
+    xs = collect(1:n_pts)
+    stored_dts = hasproperty(m, :dates) ? m.dates : nothing
+    dlabels = _slice_plot_dates(dates, n_pts; stored_dates=stored_dts, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "Observation" : "Date"
     id = _next_plot_id("arima_fit")
-    js = _render_line_js(id, data_json, s_json; integer_x=true,
-                         xlabel="Observation", ylabel="Value")
+    js = _render_line_js(id, data_json, s_json; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, regions_json=regions_json,
+                         xlabel=xlab, ylabel="Value")
     diffnote = diff_order(m) > 0 ? " (differenced)" : ""
     ptitle = "Fitted vs Actual" * diffnote
     ft = isempty(title) ? _arima_label(m) : title

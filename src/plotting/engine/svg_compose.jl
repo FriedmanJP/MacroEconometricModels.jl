@@ -54,10 +54,34 @@ function _render_panel_svg(spec::Nothing, rect::_PanelRect, theme::_SVGTheme; kw
     _RenderedPanelSVG("", "", _SVGLegendItem[], rect.h)
 end
 
+function _estimate_extra_bot_m(spec::_AbstractPanelSpec, col_w::Float64)::Float64
+    if spec isa _BarPanelSpec && spec.orientation !== :h && !isempty(spec.categories)
+        lm = 58.0
+        w = max(col_w - lm - 14.0, 40.0)
+        bs = _BandScale(spec.categories, 0.0, w, 0.15)
+        return _svg_band_x_layout(spec.categories, bs, w, lm, spec.xlabel).extra_bot
+    elseif spec isa _BoxPanelSpec && spec.orientation !== :h && !isempty(spec.boxes)
+        grps = String[b.group for b in spec.boxes]
+        lm = 58.0
+        w = max(col_w - lm - 14.0, 40.0)
+        bs = _BandScale(grps, 0.0, w, 0.3)
+        return _svg_band_x_layout(grps, bs, w, lm, spec.xlabel).extra_bot
+    elseif spec isa _HeatmapPanelSpec && !isempty(spec.col_labels)
+        lm = _svg_band_left_margin(spec.row_labels, spec.ylabel; min_m=64.0, max_m=130.0)
+        rm = _heatmap_right_margin(spec.discrete)
+        avail_w = max(col_w - lm - rm, 48.0)
+        w, _, xshift = _heatmap_geometry(length(spec.row_labels), length(spec.col_labels), avail_w)
+        bx = _BandScale(spec.col_labels, 0.0, w, 0.02)
+        return _svg_band_x_layout(spec.col_labels, bx, w, lm + xshift, spec.xlabel).extra_bot
+    end
+    return 0.0
+end
+
 function _panel_natural_height(spec::Union{Nothing,_AbstractPanelSpec}, col_w::Float64)::Float64
     spec === nothing && return 200.0
     bot_m = (spec isa _HeatmapPanelSpec) ? (isempty(strip(spec.xlabel)) ? 26.0 : 40.0) :
         (hasproperty(spec, :xlabel) && !isempty(strip(getproperty(spec, :xlabel))) ? 40.0 : 26.0)
+    bot_m += _estimate_extra_bot_m(spec, col_w)
     top_m = (spec isa _HeatmapPanelSpec) ? 10.0 : 8.0
     yl_str = hasproperty(spec, :ylabel) ? strip(String(getproperty(spec, :ylabel))) : ""
     min_yl_h = isempty(yl_str) ? 0.0 : min(_measure_text_px(yl_str, 11.0) + 6.0, 130.0)

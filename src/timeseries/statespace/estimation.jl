@@ -10,8 +10,8 @@ state-space module (EV-37, #445). All filtering/smoothing is routed through the
 consolidated kernel `_kalman_filter!` / `_rts_smoother` (`src/core/kalman_kernel.jl`)
 — NO sixth filter is introduced here.
 
-The Durbin–Koopman (2002) simulation smoother (a SHOULD in the EV-37 spec, for later
-Bayesian reuse) is DEFERRED: this release ships the RTS mean/covariance smoother only.
+The exact Durbin–Koopman (2002) simulation smoother is implemented in
+`src/timeseries/statespace/sim_smoother.jl` (`kalman_simulation_smoother`).
 """
 
 # -----------------------------------------------------------------------------
@@ -144,14 +144,27 @@ end
 # Assemble a fitted StateSpaceModel from a spec + fit NamedTuple.
 function _ss_assemble(spec::StateSpaceModel{T}, y::Matrix{T}, fit, θ::Vector{T},
                       names::Vector{String}, builder, converged::Bool,
-                      method::Symbol) where {T<:AbstractFloat}
+                      method::Symbol;
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     StateSpaceModel{T}(spec.Z, spec.H, spec.Tt, spec.Q, spec.d, spec.c, spec.R, spec.G,
                        spec.a1, spec.P1, spec.init_mode, y,
                        fit.filtered_state, fit.filtered_cov,
                        fit.smoothed_state, fit.smoothed_cov,
                        fit.innovations, fit.std_residuals, fit.loglik,
                        θ, names, builder, converged, method,
-                       spec.n_obs, spec.n_state, size(y, 1))
+                       spec.n_obs, spec.n_state, size(y, 1), dates)
+end
+
+function _ss_extract_dates(y, dates::Union{Nothing,AbstractVector}, T_obs::Int)
+    if dates !== nothing
+        return _coerce_model_dates(dates; len=T_obs)
+    elseif y isa TimeSeriesData
+        !isempty(y.dates) && return String[_format_date(x, y.frequency) for x in y.dates]
+        if !isempty(y.time_index) && all(v -> 1000 <= v <= 3000, y.time_index)
+            return String[string(v) for v in y.time_index]
+        end
+    end
+    return nothing
 end
 
 # =============================================================================
@@ -185,15 +198,18 @@ prediction-error-decomposition log-likelihood.
 - `display_names=nothing`: Optional display labels overriding `param_names` in `report()`.
 - `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
 - `tol::Union{Nothing,Real}=nothing`: Gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
                              param_names=nothing, theta_transform=identity,
                              display_names=nothing, max_iter::Int=1000,
-                             tol::Union{Nothing,Real}=nothing)
+                             tol::Union{Nothing,Real}=nothing,
+                             dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     any(isinf, ydat) && throw(DataValidationError(
         "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     T = eltype(ydat)
     tol_T = tol === nothing ? default_abstol(T) : T(tol)
     ykern = Matrix{T}(permutedims(ydat))
@@ -213,17 +229,20 @@ function estimate_statespace(y, build::Function, θ0::AbstractVector;
              ["θ$i" for i in 1:length(θ̂)])
     converged || _warn_nonconvergence("estimate_statespace", res.iterations, max_iter;
                                       metric=res.minimum)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle; dates=dts)
 end
 
-function estimate_statespace(y, ss::StateSpaceModel)
+function estimate_statespace(y, ss::StateSpaceModel;
+                             dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     any(isinf, ydat) && throw(DataValidationError(
         "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     T = eltype(ss.Z)
     ydat = Matrix{T}(ydat)
     fit = _ss_filter_smooth(ss, ydat)
-    return _ss_assemble(ss, ydat, fit, ss.theta, ss.param_names, ss.builder, true, :filter)
+    return _ss_assemble(ss, ydat, fit, ss.theta, ss.param_names, ss.builder, true, :filter;
+                        dates=something(dts, ss.dates, Some(nothing)))
 end
 
 # =============================================================================
@@ -243,8 +262,10 @@ series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 
 # Keyword Arguments
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
-function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
+                              dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError(
         "estimate_local_level requires a univariate series (got $(size(ydat, 2)) columns)"))
@@ -257,8 +278,10 @@ function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[1])], 1, 1),
                   T=reshape([1.0], 1, 1), Q=reshape([exp(θ[2])], 1, 1))
     θ0 = [log(v0 / 2), log(v0 / 2)]
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"])
+                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"],
+                               dates=dts)
 end
 
 """
@@ -274,8 +297,10 @@ displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
 # Keyword Arguments
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
-function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
+                                     dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError(
         "estimate_local_linear_trend requires a univariate series (got $(size(ydat, 2)) columns)"))
@@ -290,8 +315,150 @@ function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e
                   Q=[exp(θ[2]) 0.0; 0.0 exp(θ[3])],
                   R=[1.0 0.0; 0.0 1.0])
     θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100)]
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"])
+                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"],
+                               dates=dts)
+end
+
+# -----------------------------------------------------------------------------
+# Basic Structural Model (Harvey 1989) helpers & public estimator
+# -----------------------------------------------------------------------------
+function _bsm_infer_period(y, s::Union{Nothing,Int})
+    if s !== nothing
+        s >= 2 || throw(ArgumentError(
+            "estimate_basic_structural: seasonal period s must be >= 2, got $s"))
+        return s
+    end
+    if y isa TimeSeriesData
+        f = frequency(y)
+        f === Monthly && return 12
+        f === Quarterly && return 4
+        f === SemiAnnual && return 2
+        throw(ArgumentError(
+            "estimate_basic_structural: cannot infer seasonal period s for frequency $f; pass s >= 2 explicitly."))
+    end
+    throw(ArgumentError(
+        "estimate_basic_structural: seasonal period s must be supplied for non-TimeSeriesData input (e.g. s=4 or s=12)."))
+end
+
+function _bsm_matrices(θ::AbstractVector, s::Int, seasonal::Symbol)
+    S = float(eltype(θ))
+    m = s + 1
+    Z = zeros(S, 1, m)
+    Z[1, 1] = one(S)
+    Z[1, 3] = one(S)
+    H = fill(exp(θ[1]), 1, 1)
+    Tm = zeros(S, m, m)
+    Tm[1, 1] = one(S)
+    Tm[1, 2] = one(S)
+    Tm[2, 2] = one(S)
+    if seasonal === :dummy
+        for j in 3:m
+            Tm[3, j] = -one(S)
+        end
+        for j in 4:m
+            Tm[j, j - 1] = one(S)
+        end
+        Rm = zeros(S, m, 3)
+        Rm[1, 1] = one(S)
+        Rm[2, 2] = one(S)
+        Rm[3, 3] = one(S)
+        Q = Matrix{S}(Diagonal([exp(θ[2]), exp(θ[3]), exp(θ[4])]))
+        return (Z=Z, H=H, T=Tm, Q=Q, R=Rm)
+    end
+    idx = 3
+    n_harm = div(s, 2)
+    for j in 1:n_harm
+        λ = S(2 * π * j / s)
+        if s % 2 == 0 && j == n_harm
+            Tm[idx, idx] = -one(S)
+            Z[1, idx] = one(S)
+            idx += 1
+        else
+            c_λ = cos(λ)
+            s_λ = sin(λ)
+            Tm[idx, idx] = c_λ
+            Tm[idx, idx + 1] = s_λ
+            Tm[idx + 1, idx] = -s_λ
+            Tm[idx + 1, idx + 1] = c_λ
+            Z[1, idx] = one(S)
+            idx += 2
+        end
+    end
+    qdiag = fill(exp(θ[4]), m)
+    qdiag[1] = exp(θ[2])
+    qdiag[2] = exp(θ[3])
+    Q = Matrix{S}(Diagonal(qdiag))
+    Rm = Matrix{S}(I, m, m)
+    return (Z=Z, H=H, T=Tm, Q=Q, R=Rm)
+end
+
+"""
+    estimate_basic_structural(y; s=nothing, seasonal=:dummy, init_mode=:kappa,
+                              kappa=1e6, max_iter=1000, tol=nothing, dates=nothing) -> StateSpaceModel
+
+Fit Harvey's (1989) Basic Structural Model (local linear trend plus seasonal state block)
+by prediction-error-decomposition MLE via the Kalman filter and RTS smoother:
+
+    yₜ = μₜ + γₜ + εₜ,       εₜ ~ N(0, σ²_ε)
+    μₜ₊₁ = μₜ + βₜ + ξₜ,     ξₜ ~ N(0, σ²_ξ)
+    βₜ₊₁ = βₜ + ζₜ,          ζₜ ~ N(0, σ²_ζ)
+
+where `γₜ` is an `(s - 1)`-state seasonal component of period `s` using either the
+dummy-variable specification (`seasonal=:dummy`, `γₜ₊₁ = -∑ⱼ γₜ₊₁₋ⱼ + ωₜ`) or the
+trigonometric harmonic specification (`seasonal=:trigonometric`). Missing (`NaN`)
+observations at leading, interior, or trailing positions are handled natively by the
+Kalman likelihood.
+
+# Arguments
+- `y`: univariate `AbstractVector`, single-column `AbstractMatrix`, or `TimeSeriesData`.
+
+# Keyword Arguments
+- `s::Union{Nothing,Int}=nothing`: seasonal period (`>= 2`). When `nothing`, inferred from `TimeSeriesData` frequency (`Monthly => 12`, `Quarterly => 4`, `SemiAnnual => 2`).
+- `seasonal::Symbol=:dummy`: seasonal state specification (`:dummy` or `:trigonometric`).
+- `init_mode::Symbol=:kappa`: state initialization mode (`:kappa`, `:diffuse`, or `:explicit`).
+- `kappa::Real=1e6`: diffuse variance scale used when `init_mode=:kappa`.
+- `max_iter::Int=1000`: maximum L-BFGS optimization iterations.
+- `tol::Union{Nothing,Real}=nothing`: gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels aligned to the sample.
+
+# Returns
+Fitted [`StateSpaceModel`](@ref) with state dimension `s + 1` (`[μₜ, βₜ, γₜ, …]`) and
+`theta = [σ̂²_ε, σ̂²_ξ, σ̂²_ζ, σ̂²_ω]`.
+
+# References
+- Harvey, A. C. (1989). *Forecasting, Structural Time Series Models and the Kalman Filter*. Cambridge University Press.
+- Durbin, J., & Koopman, S. J. (2012). *Time Series Analysis by State Space Methods* (2nd ed.). Oxford University Press.
+"""
+function estimate_basic_structural(y; s::Union{Nothing,Int}=nothing,
+                                   seasonal::Symbol=:dummy,
+                                   init_mode::Symbol=:kappa,
+                                   kappa::Real=1e6,
+                                   max_iter::Int=1000,
+                                   tol::Union{Nothing,Real}=nothing,
+                                   dates::Union{Nothing,AbstractVector}=nothing)
+    seasonal ∈ (:dummy, :trigonometric) || throw(ArgumentError(
+        "estimate_basic_structural: seasonal must be :dummy or :trigonometric, got :$seasonal"))
+    ydat = _ss_data(y)
+    size(ydat, 2) == 1 || throw(ArgumentError(
+        "estimate_basic_structural requires a univariate series (got $(size(ydat, 2)) columns)"))
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_basic_structural: y contains Inf/-Inf values (NaN is permitted for missing observations)."))
+    s_eff = _bsm_infer_period(y, s)
+    y_valid = vec(ydat[.!isnan.(ydat[:, 1]), 1])
+    length(y_valid) >= s_eff + 1 || throw(DataValidationError(
+        "estimate_basic_structural requires at least s + 1 = $(s_eff + 1) non-NaN observations (got $(length(y_valid)))."))
+    v_raw = var(y_valid)
+    v0 = (isfinite(v_raw) && v_raw > zero(v_raw)) ? v_raw : 1.0
+    θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100), log(v0 / 10)]
+    build = θ -> _bsm_matrices(θ, s_eff, seasonal)
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
+    return estimate_statespace(ydat, build, θ0;
+                               init_mode=init_mode, kappa=kappa,
+                               theta_transform=(θ -> exp.(θ)),
+                               display_names=["σ²_ε", "σ²_ξ", "σ²_ζ", "σ²_ω"],
+                               max_iter=max_iter, tol=tol, dates=dts)
 end
 
 """
@@ -314,10 +481,12 @@ them. The smoothed coefficient paths are in `smoothed_state` (columns follow `X`
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 - `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
 - `tol::Real=default_abstol(Float64)`: Gradient convergence tolerance.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,
-                          max_iter::Int=1000, tol::Real=default_abstol(Float64))
+                          max_iter::Int=1000, tol::Real=default_abstol(Float64),
+                          dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError("estimate_tvp_reg requires a univariate y"))
     any(isinf, ydat) && throw(DataValidationError(
@@ -359,7 +528,8 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
     converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, max_iter;
                                       metric=res.minimum)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
+    dts = _ss_extract_dates(y, dates, Tn)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle; dates=dts)
 end
 
 # Time-varying-Z Kalman: type-generic in θ (supporting ForwardDiff.Dual for exact AD)

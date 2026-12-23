@@ -144,16 +144,57 @@ and optional `type_params` metadata stored in a JLD2 v2 container.
 serial_construct(::Type{T}, nt::NamedTuple; type_params=nothing) where {T} =
     _generic_construct(T, collect(Any, values(nt)); type_params=type_params)
 
+struct _NoSerialDefault end
+
+"""
+    serial_field_default(::Type{T}, ::Val{F})
+
+Optional backward-compatible default value for field `F` of type `T` when
+deserializing an older JLD2 v2 payload that predates field `F`. Returns
+`_NoSerialDefault()` by default so missing required fields throw `SerializationError`.
+"""
+serial_field_default(::Type, ::Val) = _NoSerialDefault()
+
+function serial_field_default(::Type{T}, ::Val{:dates}) where {T}
+    body = Base.unwrap_unionall(T)
+    return (body isa DataType && hasfield(body, :dates) && Nothing <: fieldtype(body, :dates)) ?
+           nothing : _NoSerialDefault()
+end
+
+function serial_field_default(::Type{T}, ::Val{:varnames}) where {T}
+    body = Base.unwrap_unionall(T)
+    return (body isa DataType && hasfield(body, :varnames) && Nothing <: fieldtype(body, :varnames)) ?
+           nothing : _NoSerialDefault()
+end
+
+function serial_field_default(::Type{T}, ::Val{:frequency}) where {T}
+    body = Base.unwrap_unionall(T)
+    if body isa DataType && hasfield(body, :frequency)
+        FT = fieldtype(body, :frequency)
+        FT === Frequency && return Other
+        Nothing <: FT && return nothing
+    end
+    return _NoSerialDefault()
+end
+
+serial_field_default(::Type{<:CrossSectionData}, ::Val{:obs_labels}) = String[]
+serial_field_default(::Type{<:CrossSectionData}, ::Val{:weights}) = nothing
+
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     fnames = serial_fields(T)
     vals = Vector{Any}(undef, length(fnames))
     for (i, f) in enumerate(fnames)
         key = String(f)
-        haskey(p, key) || throw(SerializationError(
-            "field '$key' of $(nameof(T)) is missing from the payload — the file " *
-            "was saved by an incompatible schema version. " *
-            "Re-create and re-save the object with the current version."))
-        vals[i] = _deser_field(p[key])
+        if haskey(p, key)
+            vals[i] = _deser_field(p[key])
+        else
+            def = serial_field_default(T, Val(f))
+            def isa _NoSerialDefault && throw(SerializationError(
+                "field '$key' of $(nameof(T)) is missing from the payload — the file " *
+                "was saved by an incompatible schema version. " *
+                "Re-create and re-save the object with the current version."))
+            vals[i] = def
+        end
     end
     return serial_construct(T, NamedTuple{fnames}(Tuple(vals));
                             type_params=get(p, "__type_params__", nothing))

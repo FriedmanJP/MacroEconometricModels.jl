@@ -2,33 +2,6 @@
 
 Autocorrelated regression or time-series residuals signal omitted dynamic structure, invalidate classical OLS standard errors, and render dynamic models with lagged dependent variables inconsistent. This page documents portmanteau autocorrelation tests (`test_ljung_box`, `test_box_pierce`), the Durbin–Watson first-order statistic (`test_durbin_watson`), the Breusch–Godfrey Lagrange multiplier test (`test_breusch_godfrey`), and multivariate Granger non-causality tests (`test_granger`, `test_granger_all`).
 
-```@setup serial_correlation_tests
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202651)
-
-# Quarterly U.S. macro series from FRED-QD: GDP growth, CPI inflation, federal funds rate
-qd = load_example(:fred_qd)
-gdp_raw = to_vector(qd, "GDPC1")
-cpi_raw = to_vector(qd, "CPIAUCSL")
-ffr_raw = to_vector(qd, "FEDFUNDS")
-unr_raw = to_vector(qd, "UNRATE")
-valid = .!isnan.(gdp_raw) .& .!isnan.(cpi_raw) .& .!isnan.(ffr_raw) .& .!isnan.(unr_raw)
-dgdp = 400.0 .* diff(log.(gdp_raw[valid]))
-infl = 400.0 .* diff(log.(cpi_raw[valid]))
-ffr  = ffr_raw[valid][2:end]
-dunr = diff(unr_raw[valid])
-
-# Static Phillips-curve OLS regression (prone to persistent residual serial correlation)
-X_pc = hcat(ones(length(infl)), dunr)
-m_pc = estimate_reg(infl, X_pc; varnames=["const", "d_unrate"])
-e_pc = residuals(m_pc)
-
-# Three-variable monetary VAR(2) for residual whitening and Granger causality
-Y_var = hcat(dgdp, infl, ffr)
-m_var = estimate_var(Y_var, 2)
-e_var_gdp = residuals(m_var)[:, 1]
-```
-
 ## Syntax
 
 ```julia
@@ -48,25 +21,27 @@ r_ga = test_granger_all(model::VARModel)
 
 ## Quick Start
 
-Test residuals of the static U.S. Phillips-curve regression `m_pc` for higher-order serial correlation using `test_breusch_godfrey`:
+Test residuals of the static U.S. Phillips-curve regression `m_pc` for serial correlation using `test_breusch_godfrey`, cross-check with the Ljung–Box portmanteau statistic, and evaluate first-order autocorrelation with `test_durbin_watson`:
 
 ```@example serial_correlation_tests
-r_bg = test_breusch_godfrey(m_pc; lags=4)
-report(r_bg)
-```
+using MacroEconometricModels
 
-Cross-check with the Ljung–Box portmanteau statistic on `e_pc`:
+qd = load_example(:fred_qd)
+gdp_raw = to_vector(qd, "GDPC1")
+cpi_raw = to_vector(qd, "CPIAUCSL")
+ffr_raw = to_vector(qd, "FEDFUNDS")
+unr_raw = to_vector(qd, "UNRATE")
+valid = .!isnan.(gdp_raw) .& .!isnan.(cpi_raw) .& .!isnan.(ffr_raw) .& .!isnan.(unr_raw)
+infl = 400.0 .* diff(log.(cpi_raw[valid]))
+dunr = diff(unr_raw[valid])
 
-```@example serial_correlation_tests
-r_lb = test_ljung_box(e_pc; lags=8)
-report(r_lb)
-```
+X_pc = hcat(ones(length(infl)), dunr)
+m_pc = estimate_reg(infl, X_pc; varnames=["const", "d_unrate"])
+e_pc = residuals(m_pc)
 
-Evaluate first-order autocorrelation with `test_durbin_watson`:
-
-```@example serial_correlation_tests
-r_dw = test_durbin_watson(e_pc)
-report(r_dw)
+report(test_breusch_godfrey(m_pc; lags=4))
+report(test_ljung_box(e_pc; lags=8))
+report(test_durbin_watson(e_pc))
 ```
 
 ## Model Specification
@@ -100,13 +75,12 @@ where:
 Static macro regressions like `m_pc` omit inflation persistence, so `test_breusch_godfrey`, `test_ljung_box`, and `test_durbin_watson` all strongly reject white-noise errors. Fitting the three-variable monetary `VAR(2)` (`m_var` on FRED-QD [mccracken_ng2020](@cite)) absorbs the lagged dynamics; checking the GDP-growth equation residuals with `test_ljung_box` and `test_box_pierce` using `fitdf=2` verifies whether residual autocorrelation has been removed:
 
 ```@example serial_correlation_tests
-r_lb_var = test_ljung_box(e_var_gdp; lags=8, fitdf=2)
-report(r_lb_var)
-```
+Y_var = hcat(400.0 .* diff(log.(gdp_raw[valid])), infl, ffr_raw[valid][2:end])
+m_var = estimate_var(Y_var, 2)
+e_var_gdp = residuals(m_var)[:, 1]
 
-```@example serial_correlation_tests
-r_bp_var = test_box_pierce(e_var_gdp; lags=8, fitdf=2)
-report(r_bp_var)
+report(test_ljung_box(e_var_gdp; lags=8, fitdf=2))
+report(test_box_pierce(e_var_gdp; lags=8, fitdf=2))
 ```
 
 ### Multivariate Granger Non-Causality
@@ -114,13 +88,8 @@ report(r_bp_var)
 In the three-variable monetary `VAR(2)` (`[dgdp, infl, ffr]`), `test_granger` evaluates whether lagged federal funds rate movements (`cause = 3`) carry incremental predictive content for real GDP growth (`effect = 1`), and whether a block of variables (`cause = [2, 3]`) jointly Granger-causes output growth [granger1969](@cite), [hamilton1994](@cite):
 
 ```@example serial_correlation_tests
-r_g31 = test_granger(m_var, 3, 1)
-report(r_g31)
-```
-
-```@example serial_correlation_tests
-r_gblk = test_granger(m_var, [2, 3], 1)
-report(r_gblk)
+report(test_granger(m_var, 3, 1))
+report(test_granger(m_var, [2, 3], 1))
 ```
 
 `test_granger_all(m_var)` returns the full ``n \times n`` matrix of pairwise `GrangerCausalityResult` objects for every ordered `(cause, effect)` pair (`test_granger` also dispatches on `VECMModel` for short-run and long-run causality).

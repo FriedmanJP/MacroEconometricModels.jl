@@ -100,11 +100,21 @@ Second-moment counterfactual: re-solve every orthonormalized Wold column of
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels reported for counterfactual standard deviations.
 - `frequencies=:none`: frequency band filter (`:none`, `:business_cycle`, or `(omega_lo, omega_hi)` tuple).
 - `warn_invertibility::Bool=true`: emit a reminder warning about the Wold invertibility / forecast-sufficiency assumption.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
 """
 function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEffects{T},
                                 policy::Union{PolicyRule{T},PolicyLoss{T}};
-                                outcomes::AbstractVector{<:Pair},
-                                instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[],
+                                outcomes::AbstractVector,
+                                instruments::AbstractVector=Pair{Symbol,Int}[],
+                                mode::Symbol=:news,
+                                floor=nothing,
+                                ridge::Real=0.0,
+                                ridge_weights=nothing,
+                                rule_weights=nothing,
                                 draws::Symbol=:auto,
                                 draw_source::Symbol=:ce,
                                 quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84),
@@ -120,14 +130,16 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
         "draw_source: expected :ce, :wold or :both, got :$draw_source"))
     band = _cf_resolve_band(frequencies, T)
 
-    out_syms = Symbol[first(p) for p in outcomes]
-    ins_syms = Symbol[first(p) for p in instruments]
+    out_pairs = _cf_normalize_var_pairs(outcomes)
+    ins_pairs = _cf_normalize_var_pairs(instruments)
+    out_syms = Symbol[first(p) for p in out_pairs]
+    ins_syms = Symbol[first(p) for p in ins_pairs]
     sort(out_syms) == sort(ce.outcomes) || throw(ArgumentError(
         "outcomes must map exactly the container outcomes $(ce.outcomes), got $(out_syms)"))
     sort(ins_syms) == sort(ce.instruments) || throw(ArgumentError(
         "instruments must map exactly the container instruments $(ce.instruments), got $(ins_syms)"))
     row_of = Dict{Symbol,Int}()
-    for p in vcat(collect(outcomes), collect(instruments))
+    for p in vcat(out_pairs, ins_pairs)
         row_of[first(p)] = _cf_resolve(last(p), wold.varnames, "Wold variable")
     end
 
@@ -149,8 +161,11 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
                 base_j = BaselinePath{T}(copy(ce_use.outcomes), copy(ce_use.instruments),
                                          x, z, nothing, nothing, H, "wold innovation $j")
                 pc = policy isa PolicyRule ?
-                     counterfactual_rule(base_j, ce_use, policy; draws=:off) :
-                     optimal_policy(base_j, ce_use, policy; draws=:off)
+                     counterfactual_rule(base_j, ce_use, policy; mode=mode, floor=floor,
+                                         ridge=ridge, ridge_weights=ridge_weights,
+                                         rule_weights=rule_weights, draws=:off) :
+                     optimal_policy(base_j, ce_use, policy; mode=mode, floor=floor,
+                                    ridge=ridge, ridge_weights=ridge_weights, draws=:off)
                 for (v, _) in enumerate(ce_use.outcomes)
                     Tcf[:, v, j] = pc.x_cf[v]
                 end
@@ -183,7 +198,7 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
     denom = norm(Theta_cf)
     tail_share = denom > 0 ? T(norm(@view(Theta_cf[H-tail_len+1:H, :, :])) / denom) : zero(T)
     tail_share > T(0.01) &&
-        @warn "counterfactual_moments: tail_share = $(round(tail_share, sigdigits=3)) > 1% — the VMA sum has not converged; increase H (and the Wold horizon)"
+        @warn "counterfactual_moments: tail_share = $(_fmt(tail_share; digits=4)) > 1% — the VMA sum has not converged; increase H (and the Wold horizon)"
 
     # --- draw propagation on sd_cf ---
     nd_ce = n_draws(ce)

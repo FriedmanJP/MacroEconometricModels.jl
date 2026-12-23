@@ -16,20 +16,15 @@ fc    = forecast(model, h; ci_method=:bootstrap, n_boot=500, conf_level=0.68,
 
 ## Quick Start
 
-```@setup var_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Select the lag order on stationary quarterly US real GDP growth, inflation acceleration, and federal funds rate changes from FRED-QD [mccracken_ng2020](@cite), fit the reduced-form VAR, and display its estimation table:
+
+```@example var_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260401)
 qd = load_example(:fred_qd)
 us_qd = dropna(apply_tcode(qd[:, ["GDPC1", "CPIAUCSL", "FEDFUNDS"]]))
 Y_qd = to_matrix(us_qd)
-
-mp = load_example(:mp_shocks)
-us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
-```
-
-Select the lag order on stationary quarterly US real GDP growth, inflation acceleration, and federal funds rate changes from FRED-QD [mccracken_ng2020](@cite), fit the reduced-form VAR, and display its estimation table:
-
-```@example var_page
 p_bic = select_lag_order(Y_qd, 4; criterion=:bic)
 var_fit = estimate_var(us_qd, p_bic)
 report(var_fit)
@@ -68,6 +63,8 @@ Dynamic stability requires all eigenvalues of the ``np \times np`` companion mat
 Information criteria balance in-sample fit against the full system parameter count ``k_{\mathrm{sys}} = n(1 + np)`` over the common effective sample ``t = p_{\max} + 1, \ldots, T`` so all candidate lag lengths are evaluated on identical observations [lutkepohl2005](@cite). Comparing `p_bic` against an Akaike specification on the US monetary block from [mckay_wolf2023](@citet) illustrates how richer lag dynamics affect residual covariance and information criteria:
 
 ```@example var_page
+mp = load_example(:mp_shocks)
+us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 p_mp = select_lag_order(to_matrix(us_mp), 4; criterion=:aic)
 var_mp = estimate_var(us_mp, p_mp)
 report(var_mp)
@@ -82,6 +79,7 @@ Iterating the estimated recursion ``\hat{y}_{T+h \mid T} = \hat{c} + \sum_{\ell=
 ```@example var_page
 fc_boot = forecast(var_mp, 8; ci_method=:bootstrap, n_boot=200,
                    conf_level=0.68, rng=rng)
+fig = plot_result(fc_boot)
 report(fc_boot)
 ```
 

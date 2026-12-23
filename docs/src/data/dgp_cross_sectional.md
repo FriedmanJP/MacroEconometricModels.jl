@@ -2,11 +2,6 @@
 
 The microeconometric and causal simulation suite generates reproducible datasets with exact planted slopes, average marginal effects, correlated fixed effects, treatment-effect heterogeneity, and moment overidentification across cross-sections ([`dgp_cross_section`](@ref)), linear and binary panels ([`dgp_panel`](@ref)), staggered difference-in-differences ([`dgp_staggered_did`](@ref)), confounded binary treatments ([`dgp_propensity`](@ref)), serial-correlation HAC designs ([`dgp_hac`](@ref)), and linear IV/GMM designs ([`dgp_gmm`](@ref)), paired with [`true_logit_ame`](@ref) and [`true_probit_ame`](@ref).
 
-```@setup dgp_cs
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -39,6 +34,8 @@ true_logit_ame(X, beta);  true_probit_ame(X, beta)
 Simulate a binary-choice logit sample (`beta = [0.2, 0.8, -0.5]`, `N = 800`) via `dgp_cross_section`, fit `estimate_logit`, and compare estimated average marginal effects against the exact closed-form `true_logit_ame(cs.X, cs.beta)`:
 
 ```@example dgp_cs
+using MacroEconometricModels, Random
+rng = Xoshiro(2026)
 cs_log = dgp_cross_section(rng; kind=:logit, beta=[0.2, 0.8, -0.5], N=800)
 fit_log = estimate_logit(cs_log.y, cs_log.X; varnames=["(Intercept)", "x1", "x2"])
 report(fit_log)

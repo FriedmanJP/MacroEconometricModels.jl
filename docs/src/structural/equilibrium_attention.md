@@ -1,33 +1,40 @@
 # [General-Equilibrium Attention](@id equilibrium_attention)
 
-When monopolistically competitive firms share a finite attention capacity across aggregate and idiosyncratic disturbances, strategic complementarity in price setting couples individual signal design with the endogenous equilibrium dynamics of the aggregate price level [mackowiak_wiederholt2009, mackowiak_wiederholt2015](@cite). `MacroEconometricModels.jl` solves general ``K``-block (``K \ge 2``), multi-shock equilibrium attention problems (`MultiBlockRIProblem`, `solve_mw_attention`, `Presets.mackowiak_wiederholt_2009`, multi-block `@information`), computes multi-block impulse responses and variance decompositions (`irf`, `fevd`, `to_abcd`), and evaluates consensus forecast-revision rigidity (`implied_cg_slope`, `test_coibion_gorodnichenko`).
+When monopolistically competitive firms share a finite attention capacity across aggregate, sectoral, and idiosyncratic disturbances, strategic complementarity in price setting couples individual signal design with the endogenous equilibrium dynamics of the aggregate price level [mackowiak_wiederholt2009, mackowiak_wiederholt2015](@cite). `MacroEconometricModels.jl` solves general ``K``-block (``K \ge 2``) equilibrium attention economies declared natively with `@model` and multi-block `@information` blocks (supporting scalar or vector `strategic_complementarity`), computes multi-block impulse responses and variance decompositions (`irf`, `fevd`, `to_state_space`, `to_abcd`), and evaluates consensus forecast-revision rigidity (`implied_cg_slope`, `test_coibion_gorodnichenko`).
 
 ## Syntax
 
 ```julia
 # Declarative multi-block @information inside @model
-@information :firms begin
-    channel = Shannon(capacity=κ, units=:bits)
-    noise = :idiosyncratic
-    discount = β
-    :agg  => track(q[t], weight=1.0)
-    :idio => track(z[t], weight=1.0)
+econ = @model Name begin
+    @parameters rho_agg = 0.90 sig_agg = 0.030 rho_sec = 0.75 sig_sec = 0.035 rho_idi = 0.55 sig_idi = 0.050 kap = 2.50 beta = 0.99
+    @variables q_agg, q_sec, q_idi
+    @shocks begin
+        e_agg ~ Normal(0, sig_agg)
+        e_sec ~ Normal(0, sig_sec)
+        e_idi ~ Normal(0, sig_idi)
+    end
+    @equations begin
+        :agg_law => q_agg[t] = rho_agg * q_agg[t - 1] + e_agg[t]
+        :sec_law => q_sec[t] = rho_sec * q_sec[t - 1] + e_sec[t]
+        :idi_law => q_idi[t] = rho_idi * q_idi[t - 1] + e_idi[t]
+    end
+    @information :firms begin
+        channel = Shannon(capacity=kap, units=:bits)
+        noise = :idiosyncratic
+        discount = beta
+        :agg  => track(q_agg[t], weight=1.0)
+        :sec  => track(q_sec[t], weight=1.0)
+        :idio => track(q_idi[t], weight=1.0)
+    end
 end
 
-# Direct MultiBlockRIProblem constructor and Preset economy
-mb   = MultiBlockRIProblem(blocks; capacity=nothing, omega=nothing,
-                           channel=nothing, units=nothing,
-                           strategic_complementarity=0.85, horizon=40,
-                           block_names=nothing)
-e_mw = Presets.mackowiak_wiederholt_2009(; rho_agg=0.9, sigma_agg=0.01,
-                                           rho_idio=0.5, sigma_idio=0.05,
-                                           beta=0.99, capacity=1.5, units=:bits)
-
-# General-equilibrium attention solver and post-estimation verbs
-sol  = solve_mw_attention(mb; tol=1e-8, max_iter=200)
-sol2 = solve(e_mw; strategic_complementarity=0.85, horizon=40, tol=1e-8)
-ir   = irf(sol, 20; observables=:actions)
-fv   = fevd(sol, 20; observables=:actions)
+# General-equilibrium solver (scalar or length-K strategic complementarity vector)
+sol = solve(econ; strategic_complementarity=0.85, horizon=40, tol=1e-8)
+sol = solve(econ, RationalInattention(; strategic_complementarity=[0.70, 0.35, 0.0],
+                                        horizon=40, tol=1e-8))
+ir  = irf(sol, 20; observables=:actions)
+fv  = fevd(sol, 20; observables=:actions)
 
 # Coibion-Gorodnichenko implied slope and empirical forecast-revision test
 beta_pop = implied_cg_slope(sol; block=1, horizon=1, weights=nothing)
@@ -35,31 +42,38 @@ cg_test  = test_coibion_gorodnichenko(realized, forecast_now, forecast_lag;
                                       hac_lags=:auto)
 ```
 
+Low-level programmatic helpers (`MultiBlockRIProblem`, `solve_mw_attention`, and pre-packaged `Presets.mackowiak_wiederholt_2009`) expose the same equilibrium water-filling engine when constructing models outside `@model`.
+
 ## Quick Start
 
-```@setup eq_ri
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202602)
-```
-
-Solve the benchmark two-block Maćkowiak–Wiederholt economy via `Presets.mackowiak_wiederholt_2009` under strategic complementarity (`r = 0.60`) and inspect the equilibrium attention allocation across aggregate and idiosyncratic shocks:
+Declare the benchmark two-block [mackowiak_wiederholt2009](@citet) economy in `@model` with shared firm capacity (`kap = 2.0` bits), solve under strategic complementarity (`strategic_complementarity = 0.60`), and re-solve under partial equilibrium (`strategic_complementarity = 0.0`) to isolate the equilibrium attention reallocation effect:
 
 ```@example eq_ri
-e_mw = Presets.mackowiak_wiederholt_2009(; rho_agg=0.90, sigma_agg=0.03,
-                                           rho_idio=0.50, sigma_idio=0.05,
-                                           capacity=2.0)
-sol_mw = solve(e_mw; strategic_complementarity=0.60, horizon=12, tol=1e-6)
+using MacroEconometricModels, Random
+
+mw2 = @model MW2009 begin
+    @parameters rho_agg = 0.90 sig_agg = 0.03 rho_idio = 0.50 sig_idio = 0.05 beta = 0.99 kap = 2.0
+    @variables q, z
+    @shocks begin
+        eps_q ~ Normal(0, sig_agg)
+        eps_z ~ Normal(0, sig_idio)
+    end
+    @equations begin
+        :agg_proc  => q[t] = rho_agg * q[t - 1] + eps_q[t]
+        :idio_proc => z[t] = rho_idio * z[t - 1] + eps_z[t]
+    end
+    @information :firms begin
+        channel = Shannon(capacity=kap, units=:bits)
+        noise = :idiosyncratic
+        discount = beta
+        :agg  => track(q[t], weight=1.0)
+        :idio => track(z[t], weight=1.0)
+    end
+end
+sol_mw = solve(mw2; strategic_complementarity=0.60, horizon=12, tol=1e-6)
 report(sol_mw)
-```
 
-Construct a partial-equilibrium (`r = 0.0`) benchmark directly with `MultiBlockRIProblem` and compare its attention allocation:
-
-```@example eq_ri
-p_agg = RationalInattentionProblem(0.90, 0.03, 1.0; beta=0.99, omega=0.01)
-p_id  = RationalInattentionProblem(0.50, 0.05, 1.0; beta=0.99, omega=0.01)
-mb_pe = MultiBlockRIProblem([:agg => p_agg, :idio => p_id];
-                            capacity=2.0, strategic_complementarity=0.0, horizon=12)
-sol_pe = solve_mw_attention(mb_pe; tol=1e-6)
+sol_pe = solve(mw2; strategic_complementarity=0.0, horizon=12, tol=1e-6)
 report(sol_pe)
 ```
 
@@ -97,32 +111,56 @@ where:
 
 ### Strategic Complementarity Amplification
 
-Comparing `sol_pe` (`r = 0.0`) against `sol_mw` (`r = 0.60`) in Quick Start illustrates the central general-equilibrium feedback loop. Introducing strategic complementarity (`r = 0.60`) reduces the responsiveness of ``p_{\text{agg},t}^*`` to nominal demand shocks, lowering the marginal return to tracking aggregate conditions and inducing firms to reallocate attention from `:agg` toward `:idio`—amplifying and prolonging real output responses to monetary demand disturbances.
+Comparing `sol_pe` (`strategic_complementarity = 0.0`) against `sol_mw` (`0.60`) in Quick Start illustrates the general-equilibrium feedback loop. Strategic complementarity dampens the equilibrium responsiveness of ``p_{\text{agg},t}^*`` to nominal demand shocks, lowering the marginal return to tracking aggregate conditions and shifting Shannon capacity from `:agg` toward `:idio`—amplifying and prolonging real output responses to nominal disturbances.
 
-### Multi-Block Impulse Responses
+### Three-Block Aggregate, Sectoral, and Idiosyncratic Attention
 
-`MultiBlockRISolution` supports full state-space conversion (`to_state_space`, `to_abcd`), `irf`, and `fevd` while retaining multi-shock ``H \times m_k`` price and output impulse matrices for every block without shock-column truncation. Adding a third sector-level shock block demonstrates general ``K \ge 2`` equilibrium allocation:
+Passing a length-``K`` vector `strategic_complementarity = [0.55, 0.25, 0.0]` directly to `solve(::Economy)` assigns distinct complementarity strengths to aggregate, sectoral, and idiosyncratic price-setting blocks inside one unified `@model`:
 
 ```@example eq_ri
-p_sec = RationalInattentionProblem(0.75, 0.035, 1.0; beta=0.99, omega=0.01)
-mb_3 = MultiBlockRIProblem([:agg => p_agg, :sector => p_sec, :idio => p_id];
-                           capacity=2.5,
-                           strategic_complementarity=[0.60, 0.0, 0.0],
-                           horizon=10)
-sol_3 = solve_mw_attention(mb_3; tol=1e-6)
+mmw3 = @model MMWThreeBlock begin
+    @parameters begin
+        rho_agg = 0.90; sig_agg = 0.030
+        rho_sec = 0.75; sig_sec = 0.035
+        rho_idi = 0.55; sig_idi = 0.050
+        kap_tot = 2.50; beta = 0.99
+    end
+    @variables q_agg, q_sec, q_idi
+    @shocks begin
+        e_agg ~ Normal(0, sig_agg)
+        e_sec ~ Normal(0, sig_sec)
+        e_idi ~ Normal(0, sig_idi)
+    end
+    @equations begin
+        :agg_law => q_agg[t] = rho_agg * q_agg[t - 1] + e_agg[t]
+        :sec_law => q_sec[t] = rho_sec * q_sec[t - 1] + e_sec[t]
+        :idi_law => q_idi[t] = rho_idi * q_idi[t - 1] + e_idi[t]
+    end
+    @information :firms begin
+        channel = Shannon(capacity=kap_tot, units=:bits)
+        noise = :idiosyncratic
+        discount = beta
+        :agg  => track(q_agg[t], weight=1.0)
+        :sec  => track(q_sec[t], weight=1.0)
+        :idio => track(q_idi[t], weight=1.0)
+    end
+end
+sol_3 = solve(mmw3; strategic_complementarity=[0.55, 0.25, 0.0],
+              horizon=12, tol=1e-5)
 report(sol_3)
-```
 
-```@example eq_ri
 fv_3 = fevd(sol_3, 10; observables=:actions)
 report(fv_3)
 ```
 
+All three blocks receive strictly positive attention in order of increasing volatility and decreasing strategic complementarity (`:idio > :sec > :agg > 0`), so `MultiBlockRISolution` yields non-degenerate multi-shock impulse responses and forecast-error variance decompositions across every block.
+
 ### Coibion-Gorodnichenko Consensus Rigidity Test
 
-[`implied_cg_slope`](@ref) evaluates the exact population forecast-revision slope ``\beta_{\text{CG}}(h)`` for any block of a `MultiBlockRISolution` (or `SimsKalmanSolution`), while [`test_coibion_gorodnichenko`](@ref) runs the empirical Newey–West HAC regression on realized series and consensus survey forecasts:
+[`implied_cg_slope`](@ref) evaluates the exact population forecast-revision slope ``\beta_{\text{CG}}(h)`` for any block of a `MultiBlockRISolution` (or `SimsKalmanSolution`), while [`test_coibion_gorodnichenko`](@ref) runs the Newey–West HAC regression on realized outcomes and consensus forecasts:
 
 ```@example eq_ri
+rng = Xoshiro(202602)
 beta_agg = implied_cg_slope(sol_mw; block=:agg, horizon=1)
 G_agg = 1.0 / (1.0 + beta_agg)
 T_cg = 200
@@ -136,7 +174,7 @@ cg_res = test_coibion_gorodnichenko(q_s[21:end], 0.90 .* qb_s[20:end-1],
 report(cg_res)
 ```
 
-The estimated Coibion–Gorodnichenko slope recovers the model-implied rigidity of the aggregate block and strongly rejects the full-information null ``H_0 : \beta_{\text{CG}} = 0``.
+The estimated Coibion–Gorodnichenko slope recovers the model-implied rigidity of the aggregate block and rejects the full-information null ``H_0 : \beta_{\text{CG}} = 0``.
 
 ## Options
 
@@ -144,15 +182,17 @@ The estimated Coibion–Gorodnichenko slope recovers the model-implied rigidity 
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `capacity` | `Union{Nothing,Real}` | `nothing` | Total shared Shannon capacity ``\kappa > 0`` across all ``K`` blocks (exclusive with `omega` and `channel`). |
-| `omega` | `Union{Nothing,Real}` | `nothing` | Common marginal shadow attention cost ``\omega > 0`` across blocks. |
-| `channel` | `Union{Nothing,Shannon}` | `nothing` | Shared `Shannon` channel specification. |
-| `units` | `Union{Nothing,Symbol}` | `nothing` | Information units (`:bits` or `:nats`; inferred from blocks or channel when `nothing`). |
-| `strategic_complementarity` | `Union{Real,AbstractVector}` | `0.85` | Scalar or length-``K`` vector of block complementarities ``r_k \in [0, 1)``. |
+| `strategic_complementarity` | `Union{Real,AbstractVector}` | `0.85` | Scalar or length-``K`` vector of block complementarities ``r_k \in [0, 1)`` on `solve(::Economy)` and `RationalInattention`. |
 | `horizon` | `Int` | `40` | Impulse-response truncation horizon ``H`` for GE price feedback (`1` in `implied_cg_slope`). |
-| `block_names` | `Union{Nothing,AbstractVector}` | `nothing` | Optional labels for unnamed blocks (defaults to `:agg`, `:idio`, `:block_3`, ...). |
-| `tol` | `Real` | `1e-8` | Outer equilibrium fixed-point convergence tolerance in `solve_mw_attention`. |
-| `max_iter` | `Int` | `200` | Maximum outer fixed-point iterations in `solve_mw_attention`. |
+| `method` | `Symbol` | `:water_filling` | Inner RI Kalman solver in `RationalInattention` (`:water_filling` or `:logdet_barrier`). |
+| `ma_trunc` | `Int` | `40` | Moving-average truncation horizon ``L`` in `RationalInattention` for GE-RI economies. |
+| `tol` | `Real` | `1e-8` | Outer equilibrium fixed-point convergence tolerance in `RationalInattention` and `solve_mw_attention`. |
+| `max_iter` | `Int` | `200` | Maximum outer fixed-point iterations in `RationalInattention` and `solve_mw_attention`. |
+| `anderson_m` | `Int` | `5` | Anderson acceleration history depth in `RationalInattention`. |
+| `capacity` | `Union{Nothing,Real}` | `nothing` | Total shared Shannon capacity ``\kappa > 0`` in `MultiBlockRIProblem` (exclusive with `omega` and `channel`). |
+| `omega` | `Union{Nothing,Real}` | `nothing` | Common marginal shadow attention cost ``\omega > 0`` in `MultiBlockRIProblem`. |
+| `channel` | `Union{Nothing,Shannon}` | `nothing` | Shared `Shannon` channel specification in `MultiBlockRIProblem`. |
+| `units` | `Union{Nothing,Symbol}` | `nothing` | Information units (`:bits` or `:nats`; inferred from blocks or channel when `nothing`). |
 
 ### Forecast-Revision Diagnostic Keywords
 
@@ -174,7 +214,7 @@ The estimated Coibion–Gorodnichenko slope recovers the model-implied rigidity 
 
 ### Coupled Attention Allocation Fixed Point
 
-For any candidate consensus price impulse path ``\{\bar{p}_{k,h}\}_{h=1}^{H}`` on block ``k`` with ``r_k > 0``, [`solve_mw_attention`](@ref) augments block ``k``'s state vector with lag registers storing all ``m_k`` fundamental shocks up to horizon ``H`` so that the profit-maximizing target ``p_{k,t}^{*} = (1 - r_k) q_{k,t} + r_k \bar{p}_{k,t}`` remains an exact linear functional of the augmented state [mackowiak_wiederholt2009](@cite). An inner Brent root-finder solves for the unique common shadow price ``\omega`` satisfying ``\sum_{k=1}^{K} \kappa_k(\omega) = \kappa`` (or evaluates each block directly at fixed ``\omega``). The resulting individual Kalman gains imply updated consensus price IRFs ``\bar{p}_{k}^{\text{new}}``, and an outer Anderson-accelerated fixed-point iteration drives ``\max_k \|\bar{p}_k^{\text{new}} - \bar{p}_k\|_\infty < \text{tol}``.
+For any candidate consensus price impulse path ``\{\bar{p}_{k,h}\}_{h=1}^{H}`` on block ``k`` with ``r_k > 0``, [`solve_mw_attention`](@ref) augments block ``k``'s state vector with lag registers storing all ``m_k`` fundamental shocks up to horizon ``H`` so that the profit-maximizing target ``p_{k,t}^{*} = (1 - r_k) q_{k,t} + r_k \bar{p}_{k,t}`` remains an exact linear functional of the augmented state [mackowiak_wiederholt2009](@cite). An inner Brent root-finder solves for the unique common shadow price ``\omega`` satisfying ``\sum_{k=1}^{K} \kappa_k(\omega) = \kappa`` (or evaluates each block directly at fixed ``\omega``). The resulting individual Kalman gains imply updated consensus price IRFs ``\bar{p}_{k}^{\text{new}}``, and an outer Anderson-accelerated fixed point iterates until convergence across all ``K`` blocks simultaneously.
 
 ### Exact Population Rigidity Slope
 
@@ -182,7 +222,7 @@ For any candidate consensus price impulse path ``\{\bar{p}_{k,h}\}_{h=1}^{H}`` o
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown by `MultiBlockRIProblem` when fewer than 2 blocks are supplied, block names are duplicated, any `strategic_complementarity` lies outside `[0, 1)`, any block has non-scalar tracking action (`size(H, 2) != 1`) or endogenous feedback (`B_u !== nothing`), or `capacity`/`omega` is non-positive or non-finite.
+- `ArgumentError`: thrown by `solve(::Economy; strategic_complementarity=...)` or `MultiBlockRIProblem` when a vector `strategic_complementarity` length does not match ``K``, any entry lies outside `[0, 1)`, fewer than 2 blocks are supplied, block names are duplicated, any block has non-scalar tracking action or endogenous feedback (`B_u !== nothing`), or `capacity`/`omega` is non-positive or non-finite.
 - `DimensionMismatch`: thrown by `test_coibion_gorodnichenko` when `realized`, `forecast_now`, and `forecast_lag` have unequal lengths; `ArgumentError` is thrown when fewer than 4 complete observations remain or forecast revisions have near-zero variance.
 
 ## References

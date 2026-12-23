@@ -480,7 +480,10 @@ function bind_data(obs::ObservationModel, data::TimeSeriesData;
                                        observables=obs.obs_names,
                                        lambda=hp_lambda)
     end
-    return (data=mat, prefilter=pf_spec, dates=data.dates)
+    n_drop = pf_spec === nothing ? 0 : pf_spec.n_dropped
+    ts_dts = _ts_dates(data)
+    bound_dts = ts_dts === nothing ? nothing : ts_dts[(n_drop + 1):end]
+    return (data=mat, prefilter=pf_spec, dates=bound_dts)
 end
 
 function bind_data(obs::ObservationModel, data::AbstractMatrix;

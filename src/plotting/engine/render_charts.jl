@@ -31,23 +31,25 @@ function _xaxis_js(x_ticks_json::String, integer_x::Bool;
     if x_ticks_json != "null"
         return "const _xt = $(x_ticks_json);\n" *
                "    const _xtm = new Map(_xt.map(t => [t.v, t.label]));\n" *
-               "    const _xtv = _xt.map(t => t.v);\n" *
-               "    const _xtk = Math.max(1, Math.ceil(_xtv.length / 8));\n" *
-               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-               "        .call(d3.axisBottom(x).tickValues(_xtv.filter((_,i) => i % _xtk === 0)).tickFormat(v => { const l = _xtm.get(v); return l === undefined ? '' : l; }).tickSize($(tick_sz)).tickSizeOuter(0));"
+               "    const _xL = window.__mem_core.layoutXAxis(_xt, x, w, 10);\n" *
+               "    const _xAxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
+               "        .call(d3.axisBottom(x).tickValues(_xL.values).tickFormat(v => { const l = _xL.labelMap.get(v); return l === undefined ? '' : l; }).tickSize($(tick_sz)).tickSizeOuter(0));\n" *
+               "    window.__mem_core.applyXAxisLayout(_xAxG, _xL);"
     elseif integer_x
         return "const _xd = x.domain();\n" *
                "    const _ixv = [];\n" *
                "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
                "    const _ixs = Math.max(1, Math.ceil(_ixv.length / $(max_int_ticks)));\n" *
-               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-               "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')).tickSize($(tick_sz)).tickSizeOuter(0));"
+               "    const _xAxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
+               "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')).tickSize($(tick_sz)).tickSizeOuter(0));\n" *
+               "    window.__mem_core.clampAndSweepAxis(_xAxG, w, 10);"
     else
         return "const _xAxT = x.$(auto_expr);\n" *
                "    const _xFmt = (typeof _xAxT === 'object' && Array.isArray(_xAxT)) ? window.__mem_core.uniformTickFormat(_xAxT) : null;\n" *
                "    const _xAx = d3.axisBottom(x).$(auto_expr).tickSize($(tick_sz)).tickSizeOuter(0);\n" *
                "    if (_xFmt) _xAx.tickFormat(_xFmt);\n" *
-               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_xAx);"
+               "    const _xAxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_xAx);\n" *
+               "    window.__mem_core.clampAndSweepAxis(_xAxG, w, 10);"
     end
 end
 
@@ -412,12 +414,14 @@ Generate D3.js code for a stacked or grouped bar chart.
 function _render_bar_js(id::String, data_json::String, series_json::String;
                         mode::String="stacked", orientation::String="v",
                         logscale::Bool=false, frame::Symbol=:auto,
+                        regions_json::String="[]",
                         xlabel::String="", ylabel::String="")
     eff_frame = frame === :auto ? (orientation == "h" ? :open : :box) : frame
     js = """
 (function() {
     const data = $(data_json);
     const series = $(series_json);
+    const regions = $(regions_json);
     const mode = $(_json(mode));
     const orientation = $(_json(orientation));
     const logscale = $(logscale ? "true" : "false");
@@ -496,7 +500,8 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
 
         const _axBx = d3.axisBottom(x).ticks(6).tickSize(tickSz).tickSizeOuter(0);
         if(!logscale) _axBx.tickFormat(xFmt);
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_axBx);
+        const _axBxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_axBx);
+        window.__mem_core.clampAndSweepAxis(_axBxG, w, 10);
         g.append('g').attr('class','axis')
             .call(d3.axisLeft(y).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length > 20 ? d.slice(0,18)+'…' : d));
         window.__mem_core.drawBoxFrame(g, w, h, x, null, frame);
@@ -559,8 +564,22 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     const x = d3.scaleBand().domain(data.map(d=>d.x)).range([0,w]).padding(0.15);
     const y = (logscale ? d3.scaleLog().clamp(true) : d3.scaleLinear()).domain(yDomV).range([h, 0]);
 
+    g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
+
+    if(regions.length > 0 && data.length > 0) {
+        const _bdom = x.domain();
+        regions.forEach(rg => {
+            const i0 = Math.max(0, Math.min(_bdom.length - 1, Math.round(rg.x0) - 1));
+            const i1 = Math.max(i0, Math.min(_bdom.length - 1, Math.round(rg.x1) - 1));
+            const rx0 = x(_bdom[i0]);
+            const rx1 = x(_bdom[i1]) + x.bandwidth();
+            g.append('rect').attr('x', rx0).attr('y', 0)
+                .attr('width', Math.max(0, rx1 - rx0)).attr('height', h)
+                .attr('fill', seriesColor(rg.color || '#94A3B8')).attr('opacity', rg.alpha || 0.14);
+        });
+    }
+
     if(mode === 'stacked') {
-        g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
         g.selectAll('.layer').data(stacked).join('g').attr('class','layer')
             .attr('fill', (d,i) => seriesColor(series[i].color))
             .selectAll('rect').data(d => d).join('rect')
@@ -572,7 +591,6 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         const yBase = logscale ? y.range()[0] : y(0);
         const x1 = d3.scaleBand().domain(keys).range([0, x.bandwidth()]).padding(0.05);
 
-        g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
         g.selectAll('.group').data(data).join('g').attr('class','group')
             .attr('transform', d => 'translate('+x(d.x)+',0)')
             .selectAll('rect').data(d => keys.map(k => ({key:k, val:d[k]||0})))
@@ -590,21 +608,23 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             .attr('class','zero-line').attr('stroke-width',0.95);
     }
 
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-        .call(d3.axisBottom(x).tickValues(x.domain().filter((d,i) =>
-            i % Math.max(1,Math.floor(data.length/8)) === 0)).tickSize(tickSz).tickSizeOuter(0));
+    const _xExtraB = window.__mem_core.layoutBandXAxis(g, x.domain(), x, w, h, margin.left, tickSz);
     const _axLy = d3.axisLeft(y).ticks(6).tickSize(tickSz).tickSizeOuter(0);
     if(!logscale) _axLy.tickFormat(yFmtV);
     g.append('g').attr('class','axis').call(_axLy);
     window.__mem_core.drawBoxFrame(g, w, h, null, y, frame);
 
 $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
+    if(_xExtraB > 0) {
+        g.selectAll('text.axis-label').filter(function(){ return !d3.select(this).attr('transform'); }).attr('y', h + 32 + _xExtraB);
+        svg.attr('height', h + margin.top + margin.bottom + _xExtraB);
+    }
 
     // External bottom legend (shared width-aware engine, PLT-16)
     if(series.length > 1) {
-        const legY = h + ($(_json(xlabel)) ? 42 : 28);
+        const legY = h + ($(_json(xlabel)) ? 42 : 28) + _xExtraB;
         const legH = window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect'})), w, 0, legY);
-        svg.attr('height', h + margin.top + margin.bottom + legH + 4);
+        svg.attr('height', h + margin.top + margin.bottom + _xExtraB + legH + 4);
     }
 
     // Tooltip
@@ -632,7 +652,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         vals[i, j] = _pj_float(get(dvec[i], s_specs[j].key, 0.0), 0.0)
     end
     spec = _BarPanelSpec(id, cats, s_specs, vals, Symbol(mode), Symbol(orientation),
-                         logscale, xlabel, ylabel, eff_frame)
+                         logscale, xlabel, ylabel, eff_frame, _pj_regions(regions_json))
     return _RenderedJS(js, spec)
 end
 
@@ -760,13 +780,15 @@ function _render_heatmap_js(id::String, data_json::String,
     }
 
     // Axes
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-        .call(d3.axisBottom(x).tickValues(colLabels.filter((d,i) =>
-            i % Math.max(1, Math.floor(colLabels.length/10)) === 0)));
+    const _hmExtraB = window.__mem_core.layoutBandXAxis(g, colLabels, x, w, h, margin.left, 4);
     g.append('g').attr('class','axis')
         .call(d3.axisLeft(y).tickFormat(d => d.length > 20 ? d.slice(0,18)+'..' : d));
 
 $(_axis_labels_js(xlabel, ylabel; yl_y="-maxLabelW+10"))
+    if(_hmExtraB > 0) {
+        g.selectAll('text.axis-label').filter(function(){ return !d3.select(this).attr('transform'); }).attr('y', h + 32 + _hmExtraB);
+        svg.attr('height', h + margin.top + margin.bottom + _hmExtraB);
+    }
 
     // Color-scale legend: discrete swatches or vertical gradient bar + conditional missing swatch
     const legW = 12, legH = Math.max(Math.min(h, 150), 40);
@@ -1342,7 +1364,8 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
 
     // Axes
     const xFmt = window.__mem_core.uniformTickFormat(x.ticks(8));
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(x).ticks(8).tickFormat(xFmt).tickSize(tickSz).tickSizeOuter(0));
+    const _hAxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(x).ticks(8).tickFormat(xFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.clampAndSweepAxis(_hAxG, w, 10);
     g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
     window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
@@ -1452,7 +1475,8 @@ function _render_box_js(id::String, boxes_json::String;
             (b.outliers||[]).forEach(v => g.append('circle').attr('cx',val(v)).attr('cy',mid).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(val).ticks(6).tickFormat(vFmt).tickSize(tickSz).tickSizeOuter(0));
+        const _bxAxH = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(val).ticks(6).tickFormat(vFmt).tickSize(tickSz).tickSizeOuter(0));
+        window.__mem_core.clampAndSweepAxis(_bxAxH, w, 10);
         g.append('g').attr('class','axis').call(d3.axisLeft(band).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length>20 ? d.slice(0,18)+'…' : d));
         window.__mem_core.drawBoxFrame(g, w, h, val, null, frame);
 $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
@@ -1481,10 +1505,14 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             (b.outliers||[]).forEach(v => g.append('circle').attr('cx',mid).attr('cy',val(v)).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(band).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length>14 ? d.slice(0,12)+'…' : d));
+        const _bxExtraB = window.__mem_core.layoutBandXAxis(g, band.domain(), band, w, h, margin.left, tickSz);
         g.append('g').attr('class','axis').call(d3.axisLeft(val).ticks(6).tickFormat(vFmt).tickSize(tickSz).tickSizeOuter(0));
         window.__mem_core.drawBoxFrame(g, w, h, null, val, frame);
 $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
+        if(_bxExtraB > 0) {
+            g.selectAll('text.axis-label').filter(function(){ return !d3.select(this).attr('transform'); }).attr('y', h + 32 + _bxExtraB);
+            svg.attr('height', h + margin.top + margin.bottom + _bxExtraB);
+        }
     }
 })();
 """
@@ -1944,7 +1972,8 @@ function _render_coef_plot_js(id::String, data_json::String;
     const xFmt = window.__mem_core.uniformTickFormat(x.ticks(8));
     const _cAx = d3.axisBottom(x).ticks(8).tickSize(tickSz).tickSizeOuter(0);
     if(!logx) _cAx.tickFormat(xFmt);
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_cAx);
+    const _cAxG = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_cAx);
+    window.__mem_core.clampAndSweepAxis(_cAxG, w, 10);
     g.append('g').attr('class','axis').call(d3.axisLeft(y).tickSize(tickSz).tickSizeOuter(0));
     window.__mem_core.drawBoxFrame(g, w, h, x, null, frame);
 

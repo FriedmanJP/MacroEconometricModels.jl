@@ -608,7 +608,7 @@ end
 function Base.show(io::IO, ssk::SteadyStateKalman{T}) where {T}
     n_state, n_obs = size(ssk.K_gain)
     rho = isempty(ssk.closed_loop_eigs) ? zero(T) : maximum(abs, ssk.closed_loop_eigs)
-    print(io, "SteadyStateKalman{$T}(n_state=$(n_state), n_obs=$(n_obs), max|eig|=$(round(rho, digits=4)))")
+    print(io, "SteadyStateKalman{$T}(n_state=$(n_state), n_obs=$(n_obs), max|eig|=$(_fmt(rho; digits=4)))")
 end
 
 """
@@ -786,7 +786,6 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
         frozen = false
         freeze_streak = 0
         has_prev_pred = false
-        n_reg = 0
 
         if scalar
             Zv = Vector{T}(vec(Zm))
@@ -833,8 +832,6 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         mul!(PZv, P_pred, Zv)
                         f = dot(Zv, PZv) + h11
                         if f <= zero(T)
-                            n_reg += 1
-                            n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
                             f = max(f, T(eps_T))
                         end
                         inv_f = one(T) / f
@@ -965,8 +962,6 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         hi = h_diag[i]
                         fi = dot(zi, u_vec) + hi
                         if fi <= zero(T)
-                            n_reg += 1
-                            n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
                             fi = max(fi, T(eps_T))
                         end
                         inv_fi = one(T) / fi
@@ -1227,7 +1222,6 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
     frozen = false
     freeze_streak = 0
     has_prev_pred = false
-    n_reg_corr = 0
 
     if scalar
         Zv = Vector{T}(vec(Zm))
@@ -1269,8 +1263,6 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                     mul!(PZv, P_pred, Zv)
                     f = dot(Zv, PZv) + h11
                     if f <= zero(T)
-                        n_reg_corr += 1
-                        n_reg_corr == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
                         f = max(f, T(eps_T))
                     end
                     inv_f = one(T) / f

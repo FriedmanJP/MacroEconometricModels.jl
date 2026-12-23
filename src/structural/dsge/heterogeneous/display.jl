@@ -149,7 +149,7 @@ end
 function Base.show(io::IO, pd::ParametricDensity{T}) where {T}
     print(io, "ParametricDensity{$T}: n_moments=$(length(pd.lambda)), " *
               "mean=$(_fmt(pd.center)), sd=$(_fmt(pd.scale)), " *
-              "converged=$(pd.converged), residual=$(_fmt(pd.residual; digits=2))")
+              "converged=$(pd.converged), residual=$(_fmt_diag(pd.residual))")
 end
 
 function Base.show(io::IO, fam::WinberryFamily{T}) where {T}
@@ -157,7 +157,7 @@ function Base.show(io::IO, fam::WinberryFamily{T}) where {T}
     worst = isempty(fam.densities) ? zero(T) : maximum(pd.residual for pd in fam.densities)
     print(io, "WinberryFamily{$T}: $(n_e) income states × $(fam.n_moments) moments " *
               "($(n_e * fam.n_moments) distribution states), " *
-              "converged=$(fam.converged), max residual=$(_fmt(worst; digits=2))")
+              "converged=$(fam.converged), max residual=$(_fmt_diag(worst))")
 end
 
 function Base.show(io::IO, sol::HADSGESolution{T}) where {T}
@@ -210,7 +210,7 @@ function report(io::IO, ss::HASteadyState{T}) where {T}
     conv_data = Any[
         "Converged"       ss.converged ? "Yes" : "No";
         "Iterations"      ss.iterations;
-        "Excess demand"   _fmt(ss.excess_demand; digits=6);
+        "Excess demand"   _fmt_diag(ss.excess_demand);
         "Euler error (log10)"  _fmt(ss.euler_error; digits=4)
     ]
     # #508: name the convention and show the mean alongside the max, so the headline
@@ -274,7 +274,7 @@ function report(io::IO, ss::HASteadyState{T}) where {T}
             win_data[j, 2] = _fmt(fam.mass[j]; digits=4)
             win_data[j, 3] = _fmt(pd.center; digits=4)
             win_data[j, 4] = _fmt(pd.scale; digits=4)
-            win_data[j, 5] = _fmt(pd.residual; digits=2)
+            win_data[j, 5] = _fmt_diag(pd.residual)
         end
         _pretty_table(io, win_data;
             title="Winberry Parametric Family " *
@@ -298,8 +298,8 @@ function report(io::IO, ss::HASteadyState{T}) where {T}
             "Max a'"                   _fmt(gd.max_savings; digits=4);
             "∫a dμ  (holdings)"        _fmt(gd.assets_held; digits=6);
             "∫a' dμ (policy)"          _fmt(gd.assets_desired; digits=6);
-            "Residual"                 _fmt(gd.clearing_residual; digits=6);
-            "Relative residual"        _fmt(gd.relative_residual; digits=6);
+            "Residual"                 _fmt_diag(gd.clearing_residual);
+            "Relative residual"        _fmt_diag(gd.relative_residual);
             "Verdict"                  (gd.adequate ? "adequate" : "TRUNCATED — see ?ha_grid_diagnostics")
         ]
         _pretty_table(io, grid_data;

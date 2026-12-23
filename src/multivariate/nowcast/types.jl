@@ -48,6 +48,7 @@ using EM algorithm + Kalman smoother.
 
 `X_sm` and `data` both store the panel, so a serialized `NowcastDFM` duplicates it
 on disk; enable compression when persisting large vintages.
+- `varnames`: optional variable display names overriding default column labels.
 """
 struct NowcastDFM{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -72,7 +73,22 @@ struct NowcastDFM{T<:AbstractFloat} <: AbstractNowcastModel
     converged::Bool
     iterations::Int
     dates::Union{Nothing,Vector{String}}
+    varnames::Union{Nothing,Vector{String}}
 end
+
+NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
+              n_iter, nM, nQ, idio, data, converged, iterations,
+              dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
+                  n_iter, nM, nQ, idio, data, converged, iterations, dates, nothing)
+
+NowcastDFM(X_sm::Matrix{T}, F::Matrix{T}, C::Matrix{T}, A::Matrix{T}, Q::Matrix{T},
+           R::Matrix{T}, Mx::Vector{T}, Wx::Vector{T}, Z_0::Vector{T}, V_0::Matrix{T},
+           r::Int, p::Int, blocks::Matrix{Int}, loglik::T, n_iter::Int, nM::Int,
+           nQ::Int, idio::Symbol, data::Matrix{T}, converged::Bool, iterations::Int,
+           dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
+                  n_iter, nM, nQ, idio, data, converged, iterations, dates, nothing)
 
 # =============================================================================
 # Large BVAR Nowcasting Result
@@ -114,6 +130,7 @@ Two priors are available, selected by `prior`:
 - `data::Matrix{T}` — original data with NaN
 - `converged::Bool` — whether hyperparameter optimization reached an interior optimum
 - `dates::Union{Nothing,Vector{String}}` — optional observation date labels
+- `varnames`: optional variable display names overriding default column labels.
 """
 struct NowcastBVAR{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -132,7 +149,21 @@ struct NowcastBVAR{T<:AbstractFloat} <: AbstractNowcastModel
     theta_cross::T
     prior::Symbol
     dates::Union{Nothing,Vector{String}}
+    varnames::Union{Nothing,Vector{String}}
 end
+
+NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+               nM, nQ, data, converged, theta_cross, prior,
+               dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+                   nM, nQ, data, converged, theta_cross, prior, dates, nothing)
+
+NowcastBVAR(X_sm::Matrix{T}, beta::Matrix{T}, sigma::Matrix{T}, lambda::T, theta::T,
+            miu::T, alpha::T, lags::Int, loglik::T, nM::Int, nQ::Int, data::Matrix{T},
+            converged::Bool, theta_cross::T, prior::Symbol,
+            dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+                   nM, nQ, data, converged, theta_cross, prior, dates, nothing)
 
 # =============================================================================
 # Bridge Equation Nowcasting Result
@@ -159,6 +190,7 @@ indicators) via median combination.
 - `lagY::Int` — autoregressive lags
 - `data::Matrix{T}` — original data with NaN
 - `dates::Union{Nothing,Vector{String}}` — optional observation date labels
+- `varnames`: optional variable display names overriding default column labels.
 """
 struct NowcastBridge{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -173,7 +205,21 @@ struct NowcastBridge{T<:AbstractFloat} <: AbstractNowcastModel
     lagY::Int
     data::Matrix{T}
     dates::Union{Nothing,Vector{String}}
+    varnames::Union{Nothing,Vector{String}}
 end
+
+NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                 nM, nQ, lagM, lagQ, lagY, data,
+                 dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                     nM, nQ, lagM, lagQ, lagY, data, dates, nothing)
+
+NowcastBridge(X_sm::Matrix{T}, Y_nowcast::Vector{T}, Y_individual::Matrix{T},
+              n_equations::Int, coefficients::Vector{Vector{T}},
+              nM::Int, nQ::Int, lagM::Int, lagQ::Int, lagY::Int, data::Matrix{T},
+              dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                     nM, nQ, lagM, lagQ, lagY, data, dates, nothing)
 
 # =============================================================================
 # Unified Nowcast Result
@@ -273,13 +319,37 @@ while forwarding `size`, `length`, `getindex`, and `iterate` to `values`.
 - `h::Int`: Number of forecast horizons.
 - `target_var::Union{Int,Nothing}`: Target variable column index when forecasting a single series, else `nothing`.
 - `varnames::Union{Vector{String},Nothing}`: Optional variable names for multi-series display.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+- `frequency`: observation `Frequency` enum (`Monthly`, `Quarterly`, `Yearly`, `Daily`, `Weekly`, `SemiAnnual`, or `Other`).
 """
 struct NowcastForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     values::Union{Vector{T},Matrix{T}}
     h::Int
     target_var::Union{Int,Nothing}
     varnames::Union{Vector{String},Nothing}
+    dates::Union{Nothing,Vector{String}}
+    frequency::Frequency
 end
+
+NowcastForecast{T}(values, h, target_var, varnames) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
+NowcastForecast{T}(values, h, target_var, varnames,
+                   dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
+NowcastForecast(values::Vector{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
+NowcastForecast(values::Matrix{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
+NowcastForecast(values::Vector{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing},
+                dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
+NowcastForecast(values::Matrix{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing},
+                dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
 
 point_forecast(f::NowcastForecast) = f.values
 lower_bound(::NowcastForecast) = nothing

@@ -33,34 +33,27 @@ qfc    = forecast(qf_2s, h; space=:panel, rearrange=true)
 
 ## Quick Start
 
-```@setup fac_favar
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202631)
+Fit a two-step Bernanke–Boivin–Eliasz FAVAR(2) combining two purged latent macro factors with the federal funds rate (`FEDFUNDS`) on the 12-series `FRED-MD` panel (1999–2018), and compute panel-wide structural impulse responses to a Cholesky monetary policy shock across all 12 macroeconomic observables:
+
+```@example fac_favar
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 panel_cols = [
     "INDPRO", "IPFINAL", "CUMFNS", "PAYEMS", "MANEMP", "UNRATE",
     "RPI", "HOUST", "CPIAUCSL", "PCEPI", "WPSFD49207", "FEDFUNDS",
 ]
-md_sub = apply_tcode(md[481:720, panel_cols])
-X_fav = md_sub.data[3:end, :]
+md_sub = extract_balanced(apply_tcode(md[:, panel_cols])["1999-01" => "2018-12", :])
+X_fav = to_matrix(md_sub)
 key_idx = [length(panel_cols)]  # FEDFUNDS
 
-sim_qf = dgp_qfavar(rng; T=75, N=8, r=1, p=1, n_key=1, nu=4.0, burn=30)
-```
-
-Fit a two-step Bernanke–Boivin–Eliasz FAVAR(2) combining two purged latent macro factors with the federal funds rate (`FEDFUNDS`) on the 12-series `FRED-MD` panel (1999–2018):
-
-```@example fac_favar
 favar = estimate_favar(X_fav, key_idx, 2, 2;
                        method=:two_step, panel_varnames=panel_cols)
 report(favar)
-```
 
-Compute panel-wide structural impulse responses to a Cholesky monetary policy shock across all 12 macroeconomic observables:
-
-```@example fac_favar
 ir_panel = irf(favar, 12; method=:cholesky, space=:panel)
+fig_factors = plot_result(favar)
+fig_panel_irf = plot_result(ir_panel; shock="FEDFUNDS", ncols=3)
 report(ir_panel)
 ```
 
@@ -117,25 +110,26 @@ report(bfavar)
 
 ### Two-Step Quantile FAVAR
 
-To capture asymmetric tail transmission across the panel, [`estimate_qfavar`](@ref) with `method=:two_step` combines quantile factor extraction, BBE purging, and a recursive structural Quantile VAR [korobilis_schroder2025](@cite):
+To capture asymmetric tail transmission across the 12-series `FRED-MD` panel, [`estimate_qfavar`](@ref) with `method=:two_step` combines quantile factor extraction, BBE purging of `FEDFUNDS`, and a recursive structural Quantile VAR [korobilis_schroder2025](@cite):
 
 ```@example fac_favar
-qf_2s = estimate_qfavar(sim_qf.X_panel, [1], 1, 1, [0.10, 0.50, 0.90];
-                        method=:two_step, seed=44)
+qf_2s = estimate_qfavar(X_fav, key_idx, 1, 1, [0.10, 0.50, 0.90];
+                        method=:two_step, panel_varnames=panel_cols,
+                        key_names=["FEDFUNDS"], seed=44)
 report(qf_2s)
 ```
 
 ### Variational Bayes Quantile FAVAR
 
-Passing `method=:vb` estimates the joint Quantile FAVAR by Asymmetric Laplace normal-exponential Coordinate Ascent Variational Inference with Minnesota–Horseshoe shrinkage, supporting variational credible bands on panel-wide quantile impulse responses:
+Passing `method=:vb` estimates the joint Quantile FAVAR on `FRED-MD` by Asymmetric Laplace normal-exponential Coordinate Ascent Variational Inference with Minnesota–Horseshoe shrinkage, supporting variational credible bands on panel-wide quantile impulse responses:
 
 ```@example fac_favar
-qf_vb = estimate_qfavar(sim_qf.X_panel, [1], 1, 1, [0.10, 0.50, 0.90];
-                        method=:vb, vb_maxiter=80, vb_tol=1e-4, n_draws=40, seed=45)
+qf_vb = estimate_qfavar(X_fav, key_idx, 1, 1, [0.10, 0.50, 0.90];
+                        method=:vb, panel_varnames=panel_cols,
+                        key_names=["FEDFUNDS"], vb_maxiter=300, vb_tol=5e-3,
+                        n_draws=40, seed=45)
 report(qf_vb)
-```
 
-```@example fac_favar
 qir_lo = irf(qf_vb, 6; space=:panel, shock=2, tau_profile=0.10,
              ci_method=:credible, seed=46)
 report(qir_lo)

@@ -37,9 +37,11 @@ Visualise a fitted [`ThresholdModel`](@ref).
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
 function plot_result(m::ThresholdModel{T}; view::Symbol=:regimes, lags::Int=0,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :regimes
-        p = _plot_threshold_regimes(m; title=title)
+        p = _plot_threshold_regimes(m; title=title, dates=dates, shade=shade)
     elseif view === :ssr
         p = _plot_threshold_ssr(m; title=title)
     elseif view === :diagnostics
@@ -53,7 +55,9 @@ function plot_result(m::ThresholdModel{T}; view::Symbol=:regimes, lags::Int=0,
     p
 end
 
-function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="") where {T}
+function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="",
+                                 dates::Union{AbstractVector,Nothing}=nothing,
+                                 shade::Union{AbstractVector,Nothing}=nothing) where {T}
     n = m.n
     rows = Vector{Pair{String,String}}[]
     for t in 1:n
@@ -64,6 +68,11 @@ function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="") where {
         ])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "t" : "Date"
 
     id = _next_plot_id("thr_reg")
     s = _series_json(["Regime 1 ($(m.qname) ≤ $(_fmt(m.gamma)))",
@@ -72,7 +81,9 @@ function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="") where {
     refs = m.is_setar ?
         "[{\"value\":$(_json(m.gamma)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}]" :
         "[]"
-    js = _render_line_js(id, data_json, s; ref_lines_json=refs, integer_x=true, xlabel="t", ylabel="y")
+    js = _render_line_js(id, data_json, s; ref_lines_json=refs,
+                         x_ticks_json=x_ticks_json, regions_json=regions_json,
+                         integer_x=(dlabels === nothing), xlabel=xlab, ylabel="y")
     panel = _PanelSpec(id, "Series by Regime", js)
 
     ttl = isempty(title) ?
@@ -121,11 +132,13 @@ Visualise a fitted [`STARModel`](@ref).
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
 function plot_result(m::STARModel{T}; view::Symbol=:transition, lags::Int=0,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :transition
         p = _plot_star_transition(m; title=title)
     elseif view === :weights
-        p = _plot_star_weights(m; title=title)
+        p = _plot_star_weights(m; title=title, dates=dates, shade=shade)
     elseif view === :diagnostics
         panels = _nl_diag_panels(m; acf_lags=lags)
         isempty(title) && (title = "STAR Model Residual Diagnostics")
@@ -157,16 +170,25 @@ function _plot_star_transition(m::STARModel{T}; title::String="") where {T}
     _make_plot([panel]; title=ttl, ncols=1)
 end
 
-function _plot_star_weights(m::STARModel{T}; title::String="") where {T}
+function _plot_star_weights(m::STARModel{T}; title::String="",
+                            dates::Union{AbstractVector,Nothing}=nothing,
+                            shade::Union{AbstractVector,Nothing}=nothing) where {T}
     rows = Vector{Pair{String,String}}[]
     for t in 1:m.n
         push!(rows, ["x" => _json(t), "G" => _json(m.G[t])])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:m.n)
+    dlabels = _slice_plot_dates(dates, m.n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "t" : "Date"
 
     id = _next_plot_id("star_w")
     s = _series_json(["G(sₜ)"], [_PLOT_SERIES[2]]; keys=["G"])
-    js = _render_line_js(id, data_json, s; integer_x=true, xlabel="t", ylabel="G  (regime-2 weight)")
+    js = _render_line_js(id, data_json, s; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, regions_json=regions_json,
+                         xlabel=xlab, ylabel="G  (regime-2 weight)")
     panel = _PanelSpec(id, "Transition Weights over Time", js)
 
     ttl = isempty(title) ? "STAR($(m.p)) — Transition Weights" : title
@@ -189,11 +211,12 @@ Visualise a fitted [`MSModel`](@ref) (Markov-switching regression / MS-AR).
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
 function plot_result(m::MSModel{T}; view::Symbol=:probabilities, lags::Int=0,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :probabilities
-        p = _plot_ms_probs(m, m.smoothed_prob, "Smoothed"; title=title)
+        p = _plot_ms_probs(m, m.smoothed_prob, "Smoothed"; title=title, dates=dates)
     elseif view === :filtered
-        p = _plot_ms_probs(m, m.filtered_prob, "Filtered"; title=title)
+        p = _plot_ms_probs(m, m.filtered_prob, "Filtered"; title=title, dates=dates)
     elseif view === :diagnostics
         panels = _nl_diag_panels(m; acf_lags=lags)
         isempty(title) && (title = "Markov-Switching Residual Diagnostics")
@@ -206,7 +229,8 @@ function plot_result(m::MSModel{T}; view::Symbol=:probabilities, lags::Int=0,
 end
 
 function _plot_ms_probs(m::MSModel{T}, probs::Matrix{T}, kind::String;
-                        title::String="") where {T}
+                        title::String="",
+                        dates::Union{AbstractVector,Nothing}=nothing) where {T}
     K = m.k_regimes
     keys = ["r$k" for k in 1:K]
     rows = Vector{Pair{String,String}}[]
@@ -218,12 +242,17 @@ function _plot_ms_probs(m::MSModel{T}, probs::Matrix{T}, kind::String;
         push!(rows, row)
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:m.n)
+    dlabels = _slice_plot_dates(dates, m.n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    xlab = dlabels === nothing ? "t" : "Date"
 
     id = _next_plot_id("ms_prob")
     labels = ["Regime $k (μ=$(_fmt(m.mu[k])))" for k in 1:K]
     colors = [_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))] for k in 1:K]
     s = _series_json(labels, colors; keys=keys)
-    js = _render_area_js(id, data_json, s; integer_x=true, xlabel="t",
+    js = _render_area_js(id, data_json, s; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab,
                          ylabel="$kind Pr(regime)")
     panel = _PanelSpec(id, "$kind Regime Probabilities", js)
 

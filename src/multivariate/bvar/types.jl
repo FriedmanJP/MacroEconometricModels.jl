@@ -31,6 +31,10 @@ Normal-Inverse-Wishart posterior directly.
 - `sampler::Symbol`: Sampler used (:direct or :gibbs)
 - `varnames::Vector{String}`: Variable names
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_bvar` was called with `seed=`; `reproduce(post)` re-runs from that seed
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}       # n_draws × k × n
@@ -42,16 +46,21 @@ struct BVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     prior::Symbol
     sampler::Symbol
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
     # Reproducibility manifest (T246/#345): seed + environment used to draw this
     # posterior; `nothing` unless `estimate_bvar` was called with `seed=`.
     manifest::Union{ReproManifest,Nothing}
 end
 
-# Backward-compatible constructor: the 9-arg positional form defaults the manifest
+# Backward-compatible constructor: the 9-arg positional form defaults `dates` and `manifest`
 # to `nothing`, so every existing `BVARPosterior{T}(...)` call site is unchanged.
 BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varnames;
-                 manifest=nothing) where {T<:AbstractFloat} =
-    BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varnames, manifest)
+                 dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+    BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varnames, dates, manifest)
+
+BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varnames,
+                 manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varnames, nothing, manifest)
 
 """
     BVARForecast{T} <: AbstractForecastResult{T}
@@ -67,6 +76,7 @@ Bayesian VAR forecast with posterior credible intervals.
 - `point_estimate::Symbol`: Central tendency summary used (`:mean` or `:median`).
 - `varnames::Vector{String}`: Names of the forecasted variables.
 - `_draws::Union{Nothing,Array{T,3}}`: Optional raw posterior forecast draws (`n_draws × horizon × n`); populated when `forecast(...; store_draws=true)`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BVARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}
@@ -79,7 +89,13 @@ struct BVARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     # Optional raw posterior forecast draws (n_draws × h × n) for consumers that
     # need forecast uncertainty beyond quantiles (e.g. policy_forecast; CF-05/#385).
     _draws::Union{Nothing,Array{T,3}}
+    dates::Union{Nothing,Vector{String}}
 end
+
+BVARForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, point_estimate,
+                varnames, _draws) where {T<:AbstractFloat} =
+    BVARForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, point_estimate,
+                    varnames, _draws, nothing)
 
 function Base.show(io::IO, fc::BVARForecast{T}) where {T}
     n_vars = length(fc.varnames)

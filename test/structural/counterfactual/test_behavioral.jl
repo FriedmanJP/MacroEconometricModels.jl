@@ -105,20 +105,29 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
                                  source=:dsge)
         bc = apply_behavioral(ce; m=0.8, theta=0.3)
         @test bc isa PolicyCausalEffects{Float64}
-        @test bc.Theta_x[1] ≈ sticky_expectations(cognitive_discounting(Jx, 0.8), 0.3) atol = 1e-12
+        @test bc.Theta_x[1] ≈ sticky_expectations(cognitive_discounting(Jx / Jz, 0.8), 0.3) * Jz atol = 1e-12
+        @test bc.Theta_z[1] ≈ Jz atol = 1e-12
         @test bc.Theta_x_draws[1][:, :, 2] ≈
-              sticky_expectations(cognitive_discounting(2 .* Jx, 0.8), 0.3) atol = 1e-12
+              sticky_expectations(cognitive_discounting(Jx / Jz, 0.8), 0.3) * (2 .* Jz) atol = 1e-12
+        @test bc.Theta_z_draws[1][:, :, 2] == 2 .* Jz
         @test occursin("m=0.8", bc.shock_labels[1])
         @test occursin("0.3", bc.shock_labels[1])
         @test bc.source == :dsge
 
+        # decouple=false applies raw column operator directly while still keeping Theta_z undiscounted
+        ce_fwd_z = PolicyCausalEffects(outcomes=[:pi], instruments=[:i],
+                                       Theta_x=[Jx], Theta_z=[_fisher_J(H, 1.3)], source=:dsge)
+        bc_raw = apply_behavioral(ce_fwd_z; m=0.8, theta=0.3, decouple=false)
+        @test bc_raw.Theta_x[1] ≈ sticky_expectations(cognitive_discounting(Jx, 0.8), 0.3) atol = 1e-12
+        @test bc_raw.Theta_z[1] == ce_fwd_z.Theta_z[1]
+
         bc_ri = apply_behavioral(ce; m=0.8, theta=0.2, ri_gain=0.45, ri_rho=0.75)
         @test bc_ri isa PolicyCausalEffects{Float64}
         @test bc_ri.Theta_x[1] ≈ rational_inattention_jacobian(
-            sticky_expectations(cognitive_discounting(Jx, 0.8), 0.2), 0.45; mode=:gain, rho_news=0.75) atol = 1e-12
+            sticky_expectations(cognitive_discounting(Jx / Jz, 0.8), 0.2), 0.45; mode=:gain, rho_news=0.75) * Jz atol = 1e-12
         @test bc_ri.Theta_z[1] ≈ Jz atol = 1e-12
         @test bc_ri.Theta_x_draws[1][:, :, 2] ≈ rational_inattention_jacobian(
-            sticky_expectations(cognitive_discounting(2 .* Jx, 0.8), 0.2), 0.45; mode=:gain, rho_news=0.75) atol = 1e-12
+            sticky_expectations(cognitive_discounting(Jx / Jz, 0.8), 0.2), 0.45; mode=:gain, rho_news=0.75) * (2 .* Jz) atol = 1e-12
         @test occursin("G_RI=0.45", bc_ri.shock_labels[1])
         @test occursin("ρ_RI=0.75", bc_ri.shock_labels[1])
 
@@ -237,11 +246,13 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
             Theta_x=[JF], Theta_z=[JB], source=:dsge,
         )
         ce_sh = apply_behavioral(ce_info, ch_cap)
-        @test ce_sh.Theta_x[1] ≈ J_sh atol = 1e-12
-        @test ce_sh.Theta_z[1] ≈ apply_information(JB, ch_cap) atol = 1e-12
+        @test ce_sh.Theta_x[1] ≈ apply_information(JF / JB, ch_cap) * JB atol = 1e-12
+        @test ce_sh.Theta_z[1] == JB
+        @test apply_behavioral(ce_info, ch_cap; decouple=false).Theta_x[1] ≈ J_sh atol = 1e-12
 
         ce_mb = apply_behavioral(ce_info, mb_sol)
-        @test ce_mb.Theta_x[1] ≈ J_mb1 atol = 1e-12
+        @test ce_mb.Theta_x[1] ≈ apply_information(JF / JB, mb_sol; block=1) * JB atol = 1e-12
+        @test apply_behavioral(ce_info, mb_sol; decouple=false).Theta_x[1] ≈ J_mb1 atol = 1e-12
     end
 
     @testset "validation" begin

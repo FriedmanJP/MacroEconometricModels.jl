@@ -51,6 +51,7 @@ Generalized Dynamic Factor Model with frequency-dependent loadings: ``X_t = \\ch
 - `Z::Matrix{T}`: One-sided generalized principal-component weight matrix (`N(s + 1) × r`).
 - `factors_onesided::Matrix{T}`: One-sided static factor estimates (`T_obs × r`).
 - `common_component_onesided::Matrix{T}`: One-sided common component estimate (`T_obs × N`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GeneralizedDynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -73,7 +74,17 @@ struct GeneralizedDynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     Z::Matrix{T}
     factors_onesided::Matrix{T}
     common_component_onesided::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
+    spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies, q, r, bandwidth,
+    kernel, standardized, variance_explained, varnames, spectral, Z, factors_onesided,
+    common_component_onesided) where {T<:AbstractFloat} =
+    GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
+        spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies, q, r, bandwidth,
+        kernel, standardized, variance_explained, varnames, spectral, Z, factors_onesided,
+        common_component_onesided, nothing)
 
 # =============================================================================
 # GDFM Estimation
@@ -122,6 +133,7 @@ where:
   ``\\max |\\Delta \\hat{\\chi}_{\\text{missing}}|``
 - `n_lags_proj::Int=0`: Number of past lags `s` included in the stacked FHLR one-sided
   projection (`0` uses contemporaneous weights only)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`GeneralizedDynamicFactorModel`](@ref) with two-sided common/idiosyncratic components
@@ -145,6 +157,7 @@ function estimate_gdfm(X::AbstractMatrix{T}, q::Int;
     em_max_iter::Int=50,
     em_tol::Real=1e-4,
     n_lags_proj::Int=0,
+    dates::Union{Nothing,AbstractVector}=nothing,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X)
     if allow_missing
@@ -205,10 +218,11 @@ function estimate_gdfm(X::AbstractMatrix{T}, q::Int;
         chi_os = chi_os .* σ .+ μ
     end
     idiosyncratic = X_original - common
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     GeneralizedDynamicFactorModel{T}(X_original, factors, common, idiosyncratic, loadings,
         spectral_X, spectral_chi, eigenvalues, frequencies, q, r_static, bandwidth,
-        kernel, standardize, var_explained, vn, spectral, Z, F_os, chi_os)
+        kernel, standardize, var_explained, vn, spectral, Z, F_os, chi_os, dts)
 end
 
 @float_fallback estimate_gdfm X
@@ -563,8 +577,9 @@ function historical_decomposition(gdfm::GeneralizedDynamicFactorModel{T};
     contrib[:, :, q + 1] = gdfm.idiosyncratic
     initial = zeros(T, T_obs, N)
     names = [["Dynamic factor $j" for j in 1:q]; "Idiosyncratic"]
+    hd_dts = (gdfm.dates !== nothing && length(gdfm.dates) == T_obs) ? copy(gdfm.dates) : nothing
     HistoricalDecomposition{T}(contrib, initial, copy(X), gdfm.factors, T_obs,
-        copy(gdfm.varnames), names, :dynamic_pc)
+        copy(gdfm.varnames), names, :dynamic_pc; dates=hd_dts)
 end
 
 """Compute variance explained by first q factors (averaged across frequencies)."""
@@ -1224,7 +1239,7 @@ function Base.show(io::IO, r::HallinLiskaResult)
     data = Any[
         "q̂"                  r.q;
         "Penalty"             string(r.penalty);
-        "Stability interval"  "[$(round(r.stability_interval[1]; digits=3)), $(round(r.stability_interval[2]; digits=3))]";
+        "Stability interval"  "[$(_fmt(r.stability_interval[1]; digits=4)), $(_fmt(r.stability_interval[2]; digits=4))]";
         "Var(q̂(c))"           _fmt(r.variance_of_q_by_c);
         "c grid"              length(r.c_grid);
         "Subpanels"           size(r.q_subpanel, 1)
@@ -1760,7 +1775,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         model.standardized && _unstandardize_point!(X_fc, model.X)
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, q), zeros(T, h, q), zeros(T, h, N), zeros(T, h, N),
-            zeros(T, h, q), zeros(T, h, N), h, conf_T, :none)
+            zeros(T, h, q), zeros(T, h, N), h, conf_T, :none; dates=model.dates)
     end
 
     if ci_method == :theoretical
@@ -1790,7 +1805,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         if model.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, model.X)
         end
-        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical)
+        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=model.dates)
     end
 
     # Bootstrap: resample AR(1) residuals per factor
@@ -1830,7 +1845,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
     f_se = T[std(F_boot[:, hh, j]) for hh in 1:h, j in 1:q]
     o_se = T[std(X_boot[:, hh, j]) for hh in 1:h, j in 1:N]
 
-    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap)
+    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap; dates=model.dates)
 end
 
 """FHLR (2005) projection forecast from one-sided weights `Z` (supporting stacked `n_lags_proj`)."""
@@ -1957,7 +1972,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         model.standardized && _unstandardize_point!(X_fc, X)
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, r), zeros(T, h, r), zeros(T, h, N), zeros(T, h, N),
-            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none)
+            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none; dates=model.dates)
     end
 
     if ci_method === :theoretical
@@ -1978,7 +1993,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         if model.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, X)
         end
-        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical)
+        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=model.dates)
     end
 
     # Bootstrap: propagate VAR(1) factor innovations alongside resampled idiosyncratic rows
@@ -2016,7 +2031,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     o_hi = T[quantile(X_boot[:, hh, j], α_hi) for hh in 1:h, j in 1:N]
     f_se = T[std(F_boot[:, hh, j]) for hh in 1:h, j in 1:r]
     o_se = T[std(X_boot[:, hh, j]) for hh in 1:h, j in 1:N]
-    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap)
+    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap; dates=model.dates)
 end
 
 """Estimate stationary VAR(1) transition matrix on centered one-sided factors."""

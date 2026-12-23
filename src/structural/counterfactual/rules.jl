@@ -45,51 +45,74 @@ function _cf_single_instrument(instruments, fn::String)
     return nothing
 end
 
+function _cf_resolve_instrument(instrument::Union{Nothing,Symbol},
+                                instruments::AbstractVector{Symbol},
+                                fn::String)
+    isempty(instruments) && throw(ArgumentError(
+        "$fn: expected at least 1 instrument, got 0"))
+    if instrument === nothing
+        _cf_single_instrument(instruments, fn)
+        return 1
+    end
+    idx = findfirst(==(instrument), instruments)
+    idx === nothing && throw(ArgumentError(
+        "$fn: instrument = :$instrument not found in instruments = $instruments"))
+    return idx
+end
+
 """
-    rate_peg_rule([T=Float64,] H; outcomes=[:infl, :ygap], instruments=[:rate])
+    rate_peg_rule([T=Float64,] H; outcomes=[:infl, :ygap], instruments=[:rate],
+                  instrument=nothing)
 
-[`PolicyRule`](@ref) pegging the (single) policy instrument at its steady-state
-value: `z = 0` in gap space, i.e. `A_z = [I]`, all `A_x = 0`, `wedge = 0`.
+[`PolicyRule`](@ref) pegging a policy instrument at its steady-state value:
+`z_k = 0` in gap space (`A_z[k] = I`, all `A_x = 0`, `wedge = 0`).
 
-The rule convention is `Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge`. This template
-encodes a stabilization rule around a fixed steady state — a permanently
-different instrument *level* is out of scope.
+When `length(instruments) > 1`, pass `instrument=:sym` to select which instrument
+is pegged (or combine multiple rules with [`stack_rules`](@ref)).
 
 # Keyword Arguments
 - `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
-- `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol pegged to zero.
+- `instruments::AbstractVector{Symbol}=[:rate]`: policy instrument symbol(s) in the menu.
+- `instrument::Union{Nothing,Symbol}=nothing`: target instrument when `length(instruments) > 1`.
 """
 function rate_peg_rule(::Type{T}, H::Int;
                        outcomes::AbstractVector{Symbol}=[:infl, :ygap],
-                       instruments::AbstractVector{Symbol}=[:rate]) where {T<:AbstractFloat}
-    _cf_single_instrument(instruments, "rate_peg_rule")
+                       instruments::AbstractVector{Symbol}=[:rate],
+                       instrument::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
+    k = _cf_resolve_instrument(instrument, instruments, "rate_peg_rule")
+    A_z = [zeros(T, H, H) for _ in instruments]
+    A_z[k] = Matrix{T}(I, H, H)
     PolicyRule(outcomes=outcomes, instruments=instruments,
                A_x=[zeros(T, H, H) for _ in outcomes],
-               A_z=[Matrix{T}(I, H, H)],
+               A_z=A_z,
                wedge=zeros(T, H), name="rate peg")
 end
 rate_peg_rule(H::Int; kwargs...) = rate_peg_rule(Float64, H; kwargs...)
 
 """
-    rate_target_rule([T=Float64,] H, path; outcomes=[:infl, :ygap], instruments=[:rate])
+    rate_target_rule([T=Float64,] H, path; outcomes=[:infl, :ygap], instruments=[:rate],
+                     instrument=nothing)
 
-[`PolicyRule`](@ref) pegging the (single) policy instrument to an arbitrary
-length-`H` gap path: `A_z = [I]`, `wedge = path` (so the rule reads `z = path`).
-Stabilization-rule convention as in [`rate_peg_rule`](@ref).
+[`PolicyRule`](@ref) pegging a policy instrument to an arbitrary length-`H` gap
+path: `A_z[k] = I`, `wedge = path` (`z_k = path`).
 
 # Keyword Arguments
 - `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
-- `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol targeted to `path`.
+- `instruments::AbstractVector{Symbol}=[:rate]`: policy instrument symbol(s) in the menu.
+- `instrument::Union{Nothing,Symbol}=nothing`: target instrument when `length(instruments) > 1`.
 """
 function rate_target_rule(::Type{T}, H::Int, path::AbstractVector{<:Real};
                           outcomes::AbstractVector{Symbol}=[:infl, :ygap],
-                          instruments::AbstractVector{Symbol}=[:rate]) where {T<:AbstractFloat}
-    _cf_single_instrument(instruments, "rate_target_rule")
+                          instruments::AbstractVector{Symbol}=[:rate],
+                          instrument::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
+    k = _cf_resolve_instrument(instrument, instruments, "rate_target_rule")
     length(path) == H || throw(ArgumentError(
         "rate_target_rule: path: expected length H = $H, got $(length(path))"))
+    A_z = [zeros(T, H, H) for _ in instruments]
+    A_z[k] = Matrix{T}(I, H, H)
     PolicyRule(outcomes=outcomes, instruments=instruments,
                A_x=[zeros(T, H, H) for _ in outcomes],
-               A_z=[Matrix{T}(I, H, H)],
+               A_z=A_z,
                wedge=Vector{T}(path), name="rate target path")
 end
 rate_target_rule(H::Int, path::AbstractVector{<:Real}; kwargs...) =
@@ -202,24 +225,27 @@ in [`rate_peg_rule`](@ref).
 - `y_var::Symbol=:ygap`: outcome symbol representing the output gap (distinct from `pi_var`).
 - `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
 - `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol governed by the rule.
+- `instrument`: policy instrument `Symbol` name governed by the rule (default `:i`).
 """
 function taylor_rule(::Type{T}, H::Int; rho::Real=0.5, phi_pi::Real=1.5,
                      phi_y::Real=1.0, z_lag::Real=0.0,
                      pi_var::Symbol=:infl, y_var::Symbol=:ygap,
                      outcomes::AbstractVector{Symbol}=[:infl, :ygap],
-                     instruments::AbstractVector{Symbol}=[:rate]) where {T<:AbstractFloat}
-    _cf_single_instrument(instruments, "taylor_rule")
+                     instruments::AbstractVector{Symbol}=[:rate],
+                     instrument::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
+    k_ins = _cf_resolve_instrument(instrument, instruments, "taylor_rule")
     i_pi = _cf_require_var(pi_var, outcomes, "pi_var", "taylor_rule")
     i_y = _cf_require_var(y_var, outcomes, "y_var", "taylor_rule")
     i_pi == i_y && throw(ArgumentError("taylor_rule: pi_var and y_var must differ, both are :$pi_var"))
     A_x = [zeros(T, H, H) for _ in outcomes]
     A_x[i_pi] = Matrix{T}(-(1 - T(rho)) * T(phi_pi) * I, H, H)
     A_x[i_y] = Matrix{T}(-(1 - T(rho)) * T(phi_y) * I, H, H)
-    A_z = Matrix{T}(I, H, H) - T(rho) * _lag_shift(T, H)
+    A_z = [zeros(T, H, H) for _ in instruments]
+    A_z[k_ins] = Matrix{T}(I, H, H) - T(rho) * _lag_shift(T, H)
     wedge = zeros(T, H)
     wedge[1] = T(rho) * T(z_lag)
     PolicyRule(outcomes=outcomes, instruments=instruments,
-               A_x=A_x, A_z=[A_z], wedge=wedge,
+               A_x=A_x, A_z=A_z, wedge=wedge,
                name="taylor(ρ=$(rho), φπ=$(phi_pi), φy=$(phi_y))")
 end
 taylor_rule(H::Int; kwargs...) = taylor_rule(Float64, H; kwargs...)
@@ -227,16 +253,15 @@ taylor_rule(H::Int; kwargs...) = taylor_rule(Float64, H; kwargs...)
 """
     custom_rule(A_x, A_z; outcomes, instruments, wedge=nothing, name="custom")
 
-Raw-matrix escape hatch: build a [`PolicyRule`](@ref) directly from `H × H`
-coefficient matrices (one per outcome / instrument, validated by the
-`PolicyRule` constructor). Rule convention
-`Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge` as in [`rate_peg_rule`](@ref).
+Raw-matrix escape hatch: build a [`PolicyRule`](@ref) directly from `(n_r * H) × H`
+coefficient matrices (one per outcome / instrument, validated by the `PolicyRule`
+constructor). Rule convention `Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge`.
 
 # Keyword Arguments
-- `outcomes::AbstractVector{Symbol}`: outcome symbols matching `A_x`.
-- `instruments::AbstractVector{Symbol}`: policy instrument symbols matching `A_z`.
-- `wedge::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`H` right-hand-side wedge vector (`nothing` defaults to zeros).
-- `name::AbstractString="custom"`: descriptive label for the custom policy rule.
+- `instruments`: policy instrument variable selectors (`[:i => idx]` or `[:i]`).
+- `name`: human-readable display label for the policy rule.
+- `outcomes`: target outcome variable selectors (`[:π => idx, :y => idx]` or `[:π, :y]`).
+- `wedge`: optional additive `(H * n_r)` exogenous rule-intercept / wedge vector.
 """
 custom_rule(A_x::AbstractVector{<:AbstractMatrix}, A_z::AbstractVector{<:AbstractMatrix};
             outcomes::AbstractVector{Symbol}, instruments::AbstractVector{Symbol},
@@ -244,3 +269,59 @@ custom_rule(A_x::AbstractVector{<:AbstractMatrix}, A_z::AbstractVector{<:Abstrac
             name::AbstractString="custom") =
     PolicyRule(outcomes=outcomes, instruments=instruments, A_x=A_x, A_z=A_z,
                wedge=wedge, name=name)
+
+"""
+    stack_rules(r1::PolicyRule, rs::PolicyRule...; name=nothing) -> PolicyRule
+
+Vertically stack two or more [`PolicyRule`](@ref)s sharing the same horizon `H`
+into a joint multi-equation / multi-instrument policy rule with `(Σⱼ n_{r,j} · H)`
+rows. Outcome and instrument axes are merged in first-seen symbol order so rules
+defined on disjoint or overlapping instrument sets (e.g. a Taylor rule on `:rate`
+plus a balance-sheet rule on `:qe`) compose seamlessly.
+
+# Keyword Arguments
+- `name`: human-readable display label for the policy rule.
+"""
+function stack_rules(r1::PolicyRule, rs::PolicyRule...;
+                     name::Union{Nothing,AbstractString}=nothing)
+    rules = (r1, rs...)
+    H = _rule_horizon(r1)
+    T = eltype(r1)
+    all_out = Symbol[]
+    all_ins = Symbol[]
+    total_m = 0
+    for r in rules
+        _rule_horizon(r) == H || throw(ArgumentError(
+            "stack_rules: horizon mismatch ($(_rule_horizon(r)) vs $H)"))
+        T = promote_type(T, eltype(r))
+        total_m += _rule_nrows(r)
+        for s in r.outcomes
+            s in all_out || push!(all_out, s)
+        end
+        for s in r.instruments
+            s in all_ins || push!(all_ins, s)
+        end
+    end
+    A_x = [zeros(T, total_m, H) for _ in all_out]
+    A_z = [zeros(T, total_m, H) for _ in all_ins]
+    wedge = zeros(T, total_m)
+    row_off = 0
+    for r in rules
+        mr = _rule_nrows(r)
+        rows = (row_off + 1):(row_off + mr)
+        for (i_loc, s) in enumerate(r.outcomes)
+            i_g = findfirst(==(s), all_out)::Int
+            A_x[i_g][rows, :] .= T.(r.A_x[i_loc])
+        end
+        for (k_loc, s) in enumerate(r.instruments)
+            k_g = findfirst(==(s), all_ins)::Int
+            A_z[k_g][rows, :] .= T.(r.A_z[k_loc])
+        end
+        wedge[rows] .= T.(r.wedge)
+        row_off += mr
+    end
+    nm = name === nothing ? join((r.name for r in rules), " + ") : String(name)
+    return PolicyRule{T}(all_out, all_ins, A_x, A_z, wedge, nm)
+end
+
+Base.vcat(r1::PolicyRule, r2::PolicyRule, rs::PolicyRule...) = stack_rules(r1, r2, rs...)

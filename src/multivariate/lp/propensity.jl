@@ -159,6 +159,7 @@ to recover average treatment effect (ATE) impulse responses across horizons `0:h
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `PropensityLPModel{T}`: Estimated IPW local projection model with ATE responses, robust SEs, and weights.
@@ -169,7 +170,8 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
                                 trimming::Tuple{T,T}=(T(0.01), T(0.99)),
                                 lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                                 cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                                varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                                varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                                dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(covariates, "covariates")
     T_obs, n = size(Y)
@@ -268,9 +270,10 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         end
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
     PropensityLPModel{T}(Matrix{T}(Y), treatment, response_vars, Matrix{T}(covariates),
                          horizon, propensity, ipw_weights, B, residuals_store, vcov_vec,
-                         ate, ate_se, config, T_eff, cov_estimator, varnames, :ipw)
+                         ate, ate_se, config, T_eff, cov_estimator, varnames, :ipw, dts)
 end
 
 estimate_propensity_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates::AbstractMatrix,
@@ -302,6 +305,7 @@ weighting with separate treated and control outcome regressions (AIPW).
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator for influence-function HAC standard errors.
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `PropensityLPModel{T}`: Estimated doubly robust local projection model (`estimator == :doubly_robust`).
@@ -311,7 +315,8 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
                                    ps_method::Symbol=:logit, trimming::Tuple{T,T}=(T(0.01), T(0.99)),
                                    lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                                    cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                                   varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                                   varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(covariates, "covariates")
     T_obs, n = size(Y)
@@ -468,9 +473,10 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         vcov_vec[h + 1] = V_h
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
     PropensityLPModel{T}(Matrix{T}(Y), treatment, response_vars, Matrix{T}(covariates),
                          horizon, propensity, ipw_weights, B, residuals_store, vcov_vec,
-                         ate, ate_se, config, T_eff, cov_estimator, varnames, :doubly_robust)
+                         ate, ate_se, config, T_eff, cov_estimator, varnames, :doubly_robust, dts)
 end
 
 estimate_doubly_robust_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates::AbstractMatrix,

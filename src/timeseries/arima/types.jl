@@ -819,7 +819,7 @@ function Base.show(io::IO, m::ARFIMAModel)
     while length(se) < length(param_vals)
         push!(se, T(NaN))
     end
-    header = "ARFIMA($(m.p),$(round(m.d; digits=4)),$(m.q)) Model"
+    header = "ARFIMA($(m.p),$(_fmt(m.d; digits=4)),$(m.q)) Model"
     T_obs = length(m.y)
     n_eff = max(length(m.residuals) - _arima_css_offset(m), 0)
     offset = max(T_obs - n_eff, 0)

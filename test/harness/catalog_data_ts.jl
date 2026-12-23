@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-# Contract catalog for :data, :math, and :timeseries pillars (75 serializable types).
+# Contract catalog for :data, :math, and :timeseries pillars (84 serializable types).
 # Included inside `module TestFixtures`; lazy closures only (zero cost at include time).
 
 const _CAT_TS_Y = Base.OncePerProcess{Any}() do
@@ -81,7 +81,41 @@ const _CAT_TS_FCEVAL = Base.OncePerProcess{Any}() do
     (; actual, e1, e2, f1=actual .+ e1, f2=actual .+ e2)
 end
 
-# ── :data (6) ────────────────────────────────────────────────────────────────
+const _CAT_TS_TSD_MISS = Base.OncePerProcess{Any}() do
+    rng = Xoshiro(1119)
+    M = hcat(10.0 .+ cumsum(0.2 .+ 0.3 .* randn(rng, 40)),
+             5.0 .+ randn(rng, 40),
+             2.0 .+ randn(rng, 40))
+    M[1:3, 1] .= NaN
+    M[15:16, 1] .= NaN
+    M[10, 2] = NaN
+    M[38:40, 2] .= NaN
+    M[20, 3] = 25.0  # deterministic outlier for OutlierDiagnostic
+    dts = ["$(1990 + fld(i - 1, 4))Q$(mod(i - 1, 4) + 1)" for i in 1:40]
+    TimeSeriesData(M; varnames=["gdp", "cpi", "rate"], frequency=Quarterly,
+                   tcode=[5, 2, 1], dates=dts)
+end
+
+const _CAT_TS_CS_MISS = Base.OncePerProcess{Any}() do
+    rng = Xoshiro(1125)
+    x1 = randn(rng, 60)
+    x2 = 0.6 .* x1 .+ randn(rng, 60)
+    y = 1.0 .+ 1.5 .* x1 .- 0.8 .* x2 .+ 0.5 .* randn(rng, 60)
+    M = hcat(y, x1, x2)
+    M[1:6, 1] .= NaN
+    M[7:10, 3] .= NaN
+    CrossSectionData(M; varnames=["y", "x1", "x2"])
+end
+
+const _CAT_TS_MI = Base.OncePerProcess{Any}() do
+    impute_multiple(_CAT_TS_CS_MISS(); M=3, method=:pmm, seed=1125)
+end
+
+const _CAT_TS_MI_POOLED = Base.OncePerProcess{Any}() do
+    pool_mi(d -> estimate_reg(d.data[:, 1], hcat(ones(nobs(d)), d.data[:, 2:3])), _CAT_TS_MI())
+end
+
+# ── :data (15) ───────────────────────────────────────────────────────────────
 register_contract!(:data, "TimeSeriesData", _CAT_TS_TSD; serial_mode=:full)
 register_contract!(:data, "PanelData", _CAT_TS_PANEL; serial_mode=:full)
 register_contract!(:data, "CrossSectionData", () -> CrossSectionData(
@@ -89,6 +123,28 @@ register_contract!(:data, "CrossSectionData", () -> CrossSectionData(
 register_contract!(:data, "DataSummary", () -> describe_data(_CAT_TS_TSD()))
 register_contract!(:data, "DataDiagnostic", () -> diagnose(_CAT_TS_TSD()))
 register_contract!(:data, "PanelSummary", () -> panel_summary(_CAT_TS_PANEL()))
+register_contract!(:data, "DataTransform", () -> begin
+    d_dt, tr1 = detrend_data(_CAT_TS_TSD(); degree=1)
+    _, tr2 = scale_data(d_dt; method=:zscore)
+    compose_transforms(tr1, tr2)
+end; serial_mode=:full)
+register_contract!(:data, "RaggedEdgeSummary", () -> inspect_ragged_edge(_CAT_TS_TSD_MISS());
+                   serial_mode=:full)
+register_contract!(:data, "OutlierDiagnostic", () -> detect_outliers(
+    _CAT_TS_TSD_MISS(); method=:iqr, threshold=2.0); serial_mode=:full)
+register_contract!(:data, "MissingDiagnostic", () -> diagnose_missing(_CAT_TS_TSD_MISS());
+                   serial_mode=:full, plotting=true)
+register_contract!(:data, "MCARTestResult", () -> test_mcar(_CAT_TS_CS_MISS());
+                   serial_mode=:full)
+register_contract!(:data, "ImputationResult", () -> impute_data(
+    _CAT_TS_TSD_MISS(); method=:linear, fill_edges=false, return_result=true);
+    serial_mode=:full, plotting=true)
+register_contract!(:data, "MultipleImputationData", _CAT_TS_MI;
+                   serial_mode=:full, repro_sources=() -> (_CAT_TS_CS_MISS(),))
+register_contract!(:data, "MIPooledModel", _CAT_TS_MI_POOLED;
+                   serial_mode=:full)
+register_contract!(:data, "MIWaldTestResult", () -> test_wald_mi(
+    _CAT_TS_MI_POOLED(), [0.0 1.0 0.0; 0.0 0.0 1.0]); serial_mode=:full)
 
 # ── :timeseries — volatility (16) ────────────────────────────────────────────
 register_contract!(:timeseries, "ARCHModel", () -> estimate_arch(randn(Xoshiro(7), 250), 1))

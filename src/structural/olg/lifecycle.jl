@@ -1206,14 +1206,14 @@ function Base.show(io::IO, m::LifeCycleOLG{T}) where {T}
 end
 
 function Base.show(io::IO, ss::LifeCycleSteadyState{T}) where {T}
-    print(io, "LifeCycleSteadyState{$T}: r=", round(ss.r; digits=5),
-          ", K/Y=", round(ss.K / ss.Y; digits=3),
+    print(io, "LifeCycleSteadyState{$T}: r=", _fmt(ss.r; digits=4),
+          ", K/Y=", _fmt(ss.K / ss.Y; digits=4),
           ", converged=", ss.converged)
 end
 
 function Base.show(io::IO, tr::LifeCycleTransition{T}) where {T}
     print(io, "LifeCycleTransition{$T}: ", length(tr.K), " periods, K: ",
-          round(tr.K[1]; digits=4), " → ", round(tr.K[end]; digits=4),
+          _fmt(tr.K[1]; digits=4), " → ", _fmt(tr.K[end]; digits=4),
           ", converged=", tr.converged)
 end
 
@@ -1228,7 +1228,7 @@ function report(io::IO, ss::LifeCycleSteadyState{T}) where {T}
     head = Any[
         "Converged"              ss.converged ? "Yes" : "No";
         "Bisection iterations"   ss.iterations;
-        "Excess capital supply"  _fmt(ss.excess_demand; digits=8);
+        "Excess capital supply"  _fmt_diag(ss.excess_demand);
         "Ages J"                 m.J;
         "Retirement age"         m.J_retire;
         "Annuities"              m.annuities ? "Yes" : "No (bequests rebated)"

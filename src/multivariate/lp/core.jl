@@ -380,6 +380,7 @@ The LP regression for horizon ``h`` is
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `LPModel{T}`: Estimated local projection model across horizons `0:horizon`.
@@ -389,7 +390,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                      control_vars::Vector{Int}=collect(1:size(Y, 2)),
                      cov_type::Symbol=:newey_west, bandwidth::Int=0,
                      conf_level::Real=DEFAULT_CI_MACRO,
-                     varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                     varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                     dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     _validate_data(Y, "Y")
     T_obs, n = size(Y)
@@ -455,8 +457,9 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
         X_prev = X_h
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
     LPModel(Matrix{T}(Y), shock_var, response_vars, horizon, lags,
-            B, residuals, vcov, T_eff, cov_estimator, varnames)
+            B, residuals, vcov, T_eff, cov_estimator, varnames, dts)
 end
 
 # Float fallback
@@ -508,16 +511,20 @@ auxiliary `VAR(lags)` model.
 - `lags::Int=4`: Lag order for both the auxiliary VAR and LP control lags.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator forwarded to [`estimate_lp`](@ref).
 - `kwargs...`: Additional keyword arguments forwarded to [`estimate_lp`](@ref).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `Vector{LPModel{T}}`: Vector of length `n` containing one [`LPModel`](@ref) per orthogonalized shock.
 """
 function estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
                               lags::Int=4, cov_type::Symbol=:newey_west,
+                              dates::Union{Nothing,AbstractVector}=nothing,
                               kwargs...) where {T<:AbstractFloat}
     T_obs, n = size(Y)
+    dts_full = _coerce_model_dates(dates; len=T_obs)
+    dts_eff = dts_full === nothing ? nothing : dts_full[(lags+1):end]
 
-    var_model = estimate_var(Y, lags)
+    var_model = estimate_var(Y, lags; dates=dts_full)
     U = var_model.U
     L = cholesky_factor(var_model)
     eps = (inv(L) * U')'
@@ -533,7 +540,7 @@ function estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
         models[shock] = estimate_lp(Y_aug, 1, horizon; lags=lags,
                                      response_vars=resp_cols,
                                      control_vars=resp_cols,
-                                     cov_type=cov_type, kwargs...)
+                                     cov_type=cov_type, dates=dts_eff, kwargs...)
     end
     models
 end
@@ -581,6 +588,7 @@ Algorithm:
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional names for the identified structural shocks.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible identification and bootstrap inference.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Methods
 `:cholesky`, `:sign`, `:narrative`, `:long_run`,
@@ -610,6 +618,7 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                 regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
                                 varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
                                 shock_names::Union{Nothing,Vector{String}}=nothing,
+                                dates::Union{Nothing,AbstractVector}=nothing,
                                 seed::Union{Integer,Nothing}=nothing,
                                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -635,7 +644,9 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     end
 
     # Step 1: Estimate VAR for identification
-    var_model = estimate_var(Y, p; varnames=varnames)
+    dts_full = _coerce_model_dates(dates; len=T_obs)
+    dts_eff = dts_full === nothing ? nothing : dts_full[(p+1):end]
+    var_model = estimate_var(Y, p; varnames=varnames, dates=dts_full)
 
     # Step 2: Compute identification matrix Q
     Q = compute_Q(var_model, method; horizon=horizon, check_func=check_func,
@@ -665,7 +676,7 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                             response_vars=response_vars_aug,
                                             control_vars=response_vars_aug,
                                             cov_type=cov_type, conf_level=conf_level,
-                                            varnames=aug_varnames)
+                                            varnames=aug_varnames, dates=dts_eff)
     end
     # Determine element type from first model (may differ from T due to promotions)
     ET = eltype(lp_models_raw[1].Y)
@@ -701,7 +712,8 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                       var_model.varnames, snames, ci_sym)
 
     result = StructuralLP{ET}(irf_result, Matrix{ET}(eps), var_model, Matrix{ET}(Q), method,
-                              lags, cov_type, se_arr, lp_models, n_req, n_req - n_fail, n_fail)
+                              lags, cov_type, se_arr, lp_models, n_req, n_req - n_fail, n_fail;
+                              dates=dts_full)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => String(method), "lags" => lags,
                                   "ci_method" => String(ci_method), "n_boot" => n_boot)))

@@ -219,6 +219,7 @@ Standard errors use the Bollerslev–Wooldridge (1992) QML sandwich with a
 delta-method back-transform. Non-negativity of the truncated λ-weights (the BBM
 inequality conditions) is checked after fitting; a violation is **warned** (never
 thrown) and the count stored in `m.n_neg_lambda`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -229,13 +230,15 @@ m.d            # long-memory parameter
 """
 function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4,
                           trunc_lag::Int=1000, dist::Symbol=:normal,
-                          max_iter::Int=1000) where {T<:AbstractFloat}
+                          max_iter::Int=1000,
+                          dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(r, "r")
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
     length(r) > max(p, q) + (3 + q + p) || throw(ArgumentError(
         "Need more than max(p,q) + dof = $(max(p, q) + 3 + q + p) observations for FIGARCH($p,d,$q), got n=$(length(r))"))
+    dts = _coerce_model_dates(dates; len=length(r))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_figarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
@@ -303,7 +306,7 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
 
     FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, h, z, resid, fill(mu, n),
                     loglik, aic_val, bic_val, K, n_neg, :qmle, converged,
-                    iters, param_vcov)
+                    iters, param_vcov, dts)
 end
 
 estimate_figarch(r::AbstractVector, p::Int=1, q::Int=1; kwargs...) =
@@ -503,6 +506,7 @@ logit-transformed (`d = 0.5 * logistic(ξ)`) for covariance stationarity
 - `trunc_lag::Int=1000`: MA(∞) truncation lag `K`.
 - `dist::Symbol=:normal`: Innovation distribution — only `:normal` (Gaussian QMLE) is supported.
 - `max_iter::Int=1000`: Maximum optimizer iterations.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -513,13 +517,15 @@ m.gamma        # magnitude / leverage coefficient
 """
 function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4,
                            trunc_lag::Int=1000, dist::Symbol=:normal,
-                           max_iter::Int=1000) where {T<:AbstractFloat}
+                           max_iter::Int=1000,
+                           dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(r, "r")
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
     length(r) > max(p, q) + (5 + q + p) || throw(ArgumentError(
         "Need more than max(p,q) + dof = $(max(p, q) + 5 + q + p) observations for FIEGARCH($p,d,$q), got n=$(length(r))"))
+    dts = _coerce_model_dates(dates; len=length(r))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_fiegarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
@@ -578,7 +584,7 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
 
     FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi, h, z, resid,
                      fill(mu, n), loglik, aic_val, bic_val, K, :qmle, converged,
-                     iters, param_vcov)
+                     iters, param_vcov, dts)
 end
 
 estimate_fiegarch(r::AbstractVector, p::Int=1, q::Int=1; kwargs...) =
@@ -680,7 +686,7 @@ function forecast(m::FIGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
             push!(buf, ht * randn(local_rng, T)^2)
         end
     end
-    _build_volatility_forecast(paths, h, conf_level, :figarch)
+    _build_volatility_forecast(paths, h, conf_level, :figarch, m.dates)
 end
 
 """
@@ -720,7 +726,7 @@ function forecast(m::FIEGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
             push!(gbuf, m.theta * zt + m.gamma * (abs(zt) - E_abs_z))
         end
     end
-    _build_volatility_forecast(paths, h, conf_level, :fiegarch)
+    _build_volatility_forecast(paths, h, conf_level, :fiegarch, m.dates)
 end
 
 StatsAPI.predict(m::FIGARCHModel, h::Int; kwargs...) = forecast(m, h; kwargs...).forecast

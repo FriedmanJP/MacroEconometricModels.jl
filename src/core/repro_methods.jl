@@ -147,7 +147,33 @@ end
 reproduce(::MSForecast) =
     _needs_source_report("MSForecast", "reproduce(fc, ms_model) or reproduce(fc, ms_model, X_new)")
 
-function reproduce(r::OPPResult, fc::PolicyForecast, ce::PolicyCausalEffects, loss::PolicyLoss)
+function _opp_repro_zw_rw(s::AbstractDict, H::Int, z_wedge, ridge_weights)
+    zw = if z_wedge !== nothing
+        z_wedge
+    elseif haskey(s, "z_wedge_flat") && haskey(s, "z_wedge_n")
+        fl = Float64.(s["z_wedge_flat"])
+        nz = Int(s["z_wedge_n"])
+        [fl[((j - 1) * H + 1):(j * H)] for j in 1:nz]
+    else
+        nothing
+    end
+    rw = if ridge_weights !== nothing
+        ridge_weights
+    elseif haskey(s, "ridge_weights_scalar")
+        Float64(s["ridge_weights_scalar"])
+    elseif haskey(s, "ridge_weights_vec")
+        Float64.(s["ridge_weights_vec"])
+    elseif haskey(s, "ridge_weights_flat") && haskey(s, "ridge_weights_dim")
+        dm = Int(s["ridge_weights_dim"])
+        reshape(Float64.(s["ridge_weights_flat"]), dm, dm)
+    else
+        nothing
+    end
+    return zw, rw
+end
+
+function reproduce(r::OPPResult, fc::PolicyForecast, ce::PolicyCausalEffects, loss::PolicyLoss;
+                   z_wedge=nothing, ridge_weights=nothing)
     man = _reproduce_or_decline(r, "estimate_opp(fc, ce, loss; seed=N)")
     man isa ReproReport && return man
     hchk = _verify_repro_source_hash(man, (fc, ce, loss), "(PolicyForecast, PolicyCausalEffects, PolicyLoss)")
@@ -155,7 +181,14 @@ function reproduce(r::OPPResult, fc::PolicyForecast, ce::PolicyCausalEffects, lo
     s = man.settings
     lv = get(s, "levels", [0.60, 0.75, 0.90])
     levels = lv isa AbstractVector ? Tuple(Float64.(lv)) : Tuple(lv)
+    ip = r.P_base === nothing ? nothing :
+         [r.instruments[k] => r.P_base[k] for k in eachindex(r.instruments)]
+    zw, rw = _opp_repro_zw_rw(s, r.H, z_wedge, ridge_weights)
     fresh = estimate_opp(fc, ce, loss;
+                         instrument_path=ip,
+                         z_wedge=zw,
+                         ridge=Float64(get(s, "ridge", 0.0)),
+                         ridge_weights=rw,
                          n_sim=Int(get(s, "n_sim", 2000)),
                          independent=Bool(get(s, "independent", true)),
                          levels=levels,
@@ -167,6 +200,55 @@ end
 
 reproduce(::OPPResult) =
     _needs_source_report("OPPResult", "reproduce(res, fc, ce, loss)")
+
+function reproduce(cr::ConstrainedOPPResult, fc::PolicyForecast, ce::PolicyCausalEffects,
+                   loss::PolicyLoss, constraints=nothing; z_wedge=nothing)
+    man = _reproduce_or_decline(cr, "constrained_opp(fc, ce, loss, constraints; seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, (fc, ce, loss), "(PolicyForecast, PolicyCausalEffects, PolicyLoss)")
+    hchk !== nothing && return hchk
+    s = man.settings
+    lv = get(s, "levels", [0.60, 0.75, 0.90])
+    levels = lv isa AbstractVector ? Tuple(Float64.(lv)) : Tuple(lv)
+    r = cr.result
+    ip = r.P_base === nothing ?
+         throw(ArgumentError("reproduce(::ConstrainedOPPResult) requires P_base on cr.result")) :
+         [r.instruments[k] => r.P_base[k] for k in eachindex(r.instruments)]
+    cons_use = if constraints !== nothing
+        constraints
+    elseif haskey(s, "floor_instruments")
+        fi = s["floor_instruments"]
+        fv = s["floor_values"]
+        h1 = s["floor_h_first"]
+        h2 = s["floor_h_last"]
+        OPPConstraint[PathFloorConstraint(Symbol(fi[i]), Float64(fv[i]), Int(h1[i]):Int(h2[i]))
+                      for i in eachindex(fi)]
+    else
+        throw(ArgumentError(
+            "reproduce(::ConstrainedOPPResult) requires `constraints` argument when custom FunctionConstraint objects were used"))
+    end
+    zw, _ = _opp_repro_zw_rw(s, r.H, z_wedge, nothing)
+    d0 = haskey(s, "delta0") ? Float64.(s["delta0"]) : nothing
+    fresh = constrained_opp(fc, ce, loss, cons_use;
+                            instrument_path=ip,
+                            z_wedge=zw,
+                            method=Symbol(get(s, "method", "auto")),
+                            delta0=d0,
+                            multistart=Int(get(s, "multistart", 8)),
+                            n_sim=Int(get(s, "n_sim", 0)),
+                            independent=Bool(get(s, "independent", true)),
+                            levels=levels,
+                            seed=man.seed)
+    diffs = [_repro_field_diff("delta", cr.result.delta, fresh.result.delta),
+             _repro_field_diff("kkt_residual", cr.kkt_residual, fresh.kkt_residual)]
+    if cr.result.delta_draws !== nothing && fresh.result.delta_draws !== nothing
+        push!(diffs, _repro_field_diff("delta_draws", cr.result.delta_draws, fresh.result.delta_draws))
+    end
+    return _finalize_repro(diffs, man)
+end
+
+reproduce(::ConstrainedOPPResult) =
+    _needs_source_report("ConstrainedOPPResult", "reproduce(res, fc, ce, loss[, constraints])")
 
 function reproduce(post::MFVARPosterior)
     man = _reproduce_or_decline(post, "estimate_mfvar(data, p; seed=N)")
@@ -547,8 +629,61 @@ function reproduce(::OPPSequence)
     _needs_source_report("OPPSequence", "opp_sequence(forecasts, ce, loss; seed=N)")
 end
 
+function reproduce(ce::PolicyCausalEffects, source)
+    man = _reproduce_or_decline(ce, "policy_causal_effects(source, ...; seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, (source,), "(source,)")
+    hchk !== nothing && return hchk
+    s = man.settings
+    H = Int(s["H"])
+    norm_sym = Symbol(get(s, "normalize", "none"))
+    nd = Int(get(s, "n_draws", 500))
+    os = s["outcome_syms"]; oi = s["outcome_idx"]
+    is = s["instrument_syms"]; ii = s["instrument_idx"]
+    outcomes = Pair{Symbol,Int}[Symbol(os[i]) => Int(oi[i]) for i in eachindex(os)]
+    instruments = Pair{Symbol,Int}[Symbol(is[i]) => Int(ii[i]) for i in eachindex(is)]
+    shocks = Int.(s["shock_idx"])
+    fresh = if source isa Union{AriasSVARResult,BayesianSetIdentifiedSVAR,StructuralLP}
+        policy_causal_effects(source, shocks, outcomes, instruments;
+                              H=H, normalize=norm_sym, n_draws=nd, seed=man.seed)
+    elseif source isa StateLPModel
+        reg = Symbol(get(s, "regime", "expansion"))
+        policy_causal_effects(source, outcomes, instruments;
+                              regime=reg, H=H, normalize=norm_sym, n_draws=nd, seed=man.seed)
+    else
+        policy_causal_effects(source, outcomes, instruments;
+                              H=H, normalize=norm_sym, n_draws=nd, seed=man.seed)
+    end
+    diffs = [_repro_field_diff("Theta_x", ce.Theta_x, fresh.Theta_x)]
+    if ce.Theta_x_draws !== nothing && fresh.Theta_x_draws !== nothing
+        push!(diffs, _repro_field_diff("Theta_x_draws", ce.Theta_x_draws, fresh.Theta_x_draws))
+    end
+    return _finalize_repro(diffs, man)
+end
+
+function reproduce(ce::PolicyCausalEffects,
+                   members::AbstractVector{<:ModelBankMember},
+                   probs::AbstractVector{<:Real})
+    man = _reproduce_or_decline(ce, "model_average(members, probs; seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, (members, probs), "(members, probs)")
+    hchk !== nothing && return hchk
+    s = man.settings
+    sub_raw = get(s, "subset", nothing)
+    sub = sub_raw === nothing ? nothing : Int.(sub_raw)
+    fresh = model_average(members, probs;
+                          n_pool=Int(get(s, "n_pool", 1000)),
+                          subset=sub,
+                          seed=man.seed)
+    diffs = [_repro_field_diff("Theta_x", ce.Theta_x, fresh.Theta_x)]
+    if ce.Theta_x_draws !== nothing && fresh.Theta_x_draws !== nothing
+        push!(diffs, _repro_field_diff("Theta_x_draws", ce.Theta_x_draws, fresh.Theta_x_draws))
+    end
+    return _finalize_repro(diffs, man)
+end
+
 function reproduce(::PolicyCausalEffects)
-    _needs_source_report("PolicyCausalEffects", "policy_causal_effects(...; seed=N)")
+    _needs_source_report("PolicyCausalEffects", "reproduce(ce, source) or reproduce(ce, members, probs)")
 end
 
 function reproduce(::PolicyForecast)
@@ -1120,6 +1255,11 @@ _repro_script_body(::OPPResult, ::ReproManifest, path::AbstractString) =
     "fc, ce, loss = load_model(\"source_opp_inputs.jld2\")  # (PolicyForecast, PolicyCausalEffects, PolicyLoss)\n" *
     "rep = reproduce(res, fc, ce, loss)"
 
+_repro_script_body(::ConstrainedOPPResult, ::ReproManifest, path::AbstractString) =
+    "res = load_model($(repr(String(path))))\n" *
+    "fc, ce, loss = load_model(\"source_opp_inputs.jld2\")  # (PolicyForecast, PolicyCausalEffects, PolicyLoss)\n" *
+    "rep = reproduce(res, fc, ce, loss)"
+
 _repro_script_body(::BayesianDSGESimulation, ::ReproManifest, path::AbstractString) =
     "res = load_model($(repr(String(path))))\n" *
     "post = load_model(\"source_bayesian_dsge.jld2\")  # source BayesianDSGE\n" *
@@ -1153,4 +1293,85 @@ function _repro_script_body(::FHLZModel, m::ReproManifest, path::AbstractString)
                "rep = reproduce(res, X_raw)"
     end
     return "res = load_model($p_repr)\nrep = reproduce(res)"
+end
+
+# --- Wave Batch 2 (#1125): MultipleImputationData ---
+
+function reproduce(mi::MultipleImputationData, d::AbstractMacroData)
+    man = _reproduce_or_decline(mi, "impute_multiple(d; M=$(mi.m), method=$(repr(mi.method)), seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, d, string(nameof(typeof(d))))
+    hchk !== nothing && return hchk
+    s = man.settings
+    vars_kw = haskey(s, "vars") ? String[string(v) for v in s["vars"]] : nothing
+    r_kw = haskey(s, "r") ? Int(s["r"]) : nothing
+    p_kw = haskey(s, "p") ? Int(s["p"]) : nothing
+    lam_kw = haskey(s, "lambda") ? Float64(s["lambda"]) : nothing
+    mg_kw = haskey(s, "max_gap") ? Int(s["max_gap"]) : nothing
+    s_kw = haskey(s, "s") ? Int(s["s"]) : nothing
+    fresh = impute_multiple(
+        d;
+        M=Int(get(s, "M", mi.m)),
+        method=Symbol(get(s, "method", string(mi.method))),
+        vars=vars_kw,
+        max_cycles=Int(get(s, "max_cycles", 10)),
+        k_donors=Int(get(s, "k_donors", 5)),
+        continuous_method=Symbol(get(s, "continuous_method", "pmm")),
+        preserve_domain=Bool(get(s, "preserve_domain", true)),
+        r=r_kw,
+        p=p_kw,
+        lambda=lam_kw,
+        tcode_transform=Bool(get(s, "tcode_transform", true)),
+        fill_edges=Bool(get(s, "fill_edges", true)),
+        max_gap=mg_kw,
+        s=s_kw,
+        seasonal=Symbol(get(s, "seasonal", "dummy")),
+        p_ar=Int(get(s, "p_ar", 1)),
+        d_ar=Int(get(s, "d_ar", 1)),
+        q_ar=Int(get(s, "q_ar", 0)),
+        seed=man.seed,
+    )
+    same_len = length(mi.datasets) == length(fresh.datasets)
+    all_eq = same_len
+    max_diff = same_len ? 0.0 : Inf
+    if same_len
+        for m in eachindex(mi.datasets, fresh.datasets)
+            a = mi.datasets[m].data
+            b = fresh.datasets[m].data
+            if !isequal(a, b)
+                all_eq = false
+            end
+            if size(a) == size(b)
+                @inbounds for idx in eachindex(a, b)
+                    av = Float64(a[idx])
+                    bv = Float64(b[idx])
+                    if isnan(av) && isnan(bv)
+                        continue
+                    elseif isnan(av) || isnan(bv)
+                        max_diff = Inf
+                    else
+                        dv = abs(av - bv)
+                        dv > max_diff && (max_diff = dv)
+                    end
+                end
+            else
+                max_diff = Inf
+            end
+        end
+    end
+    diffs = [
+        ReproFieldDiff("datasets", all_eq, max_diff),
+        _repro_field_diff("imputed_mask", mi.imputed_mask, fresh.imputed_mask),
+        _repro_field_diff("converged", mi.converged, fresh.converged),
+    ]
+    return _finalize_repro(diffs, man)
+end
+
+function reproduce(mi::MultipleImputationData)
+    man = _reproduce_or_decline(mi, "impute_multiple(d; M=$(mi.m), method=$(repr(mi.method)), seed=N)")
+    man isa ReproReport && return man
+    isempty(mi.datasets) && return _needs_source_report(
+        "MultipleImputationData", "reproduce(mi, data)")
+    d_orig = _mi_rebuild_container(mi.datasets[1], copy(mi.original_data))
+    return reproduce(mi, d_orig)
 end

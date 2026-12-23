@@ -51,7 +51,7 @@ result.pvalue < 0.05  # should reject H0
 """
 function test_andrews(y::AbstractVector{T}, X::AbstractMatrix{T};
                       test::Symbol=:supwald, trimming::Real=0.15,
-                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                      dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
 
     # --- Validate inputs ---
     valid_tests = (:supwald, :suplr, :suplm, :expwald, :explr, :explm,
@@ -119,7 +119,7 @@ function test_andrews(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     AndrewsResult{T}(statistic, pval, break_index, break_fraction, test,
                      cv, stat_seq, trimming_T, n, k,
-                     dates === nothing ? nothing : copy(dates))
+                     dates === nothing ? nothing : String[string(dt) for dt in dates])
 end
 
 # Float64 fallback for non-float inputs
@@ -425,7 +425,7 @@ function Base.show(io::IO, r::AndrewsResult{T}) where {T}
         "H₁"                "Single structural break at unknown date";
         "Test type"          label;
         "Parameters tested"  r.n_params;
-        "Trimming fraction"  round(r.trimming, digits=2);
+        "Trimming fraction"  _fmt(r.trimming; digits=2);
         "Observations"       r.nobs
     ]
     _pretty_table(io, spec_data;
@@ -435,11 +435,15 @@ function Base.show(io::IO, r::AndrewsResult{T}) where {T}
     )
 
     stars = _significance_stars(r.pvalue)
+    stat_s = _fmt(r.statistic; digits=4)
+    idx = r.break_index
+    has_cal = r.dates !== nothing && 1 <= idx <= length(r.dates)
+    bd_str = has_cal ? "$(r.dates[idx]) (obs $idx)" : string(idx)
     results_data = Any[
-        "Test statistic" string(round(r.statistic, digits=4), " ", stars);
+        "Test statistic" isempty(stars) ? stat_s : string(stat_s, " ", stars);
         "P-value" _format_pvalue(r.pvalue);
-        "Break date (index)" r.break_index;
-        "Break fraction" round(r.break_fraction, digits=3)
+        "Break date (index)" bd_str;
+        "Break fraction" _fmt(r.break_fraction; digits=4)
     ]
     _pretty_table(io, results_data;
         title = "Results",
@@ -448,9 +452,9 @@ function Base.show(io::IO, r::AndrewsResult{T}) where {T}
     )
 
     cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
+    cv_data[1, :] = [_fmt(r.critical_values[1]; digits=4),
+                     _fmt(r.critical_values[5]; digits=4),
+                     _fmt(r.critical_values[10]; digits=4)]
     _pretty_table(io, cv_data;
         title = "Critical Values",
         column_labels = ["1%", "5%", "10%"],
@@ -458,9 +462,13 @@ function Base.show(io::IO, r::AndrewsResult{T}) where {T}
     )
 
     reject = r.pvalue < 0.05
-    conclusion = reject ?
-        "Reject H₀ at 5% level: evidence of a structural break at observation $(r.break_index)" :
+    conclusion = if reject
+        has_cal ?
+            "Reject H₀ at 5% level: evidence of a structural break at $(r.dates[idx]) (obs $idx)" :
+            "Reject H₀ at 5% level: evidence of a structural break at observation $idx"
+    else
         "Fail to reject H₀: no significant structural break detected"
+    end
     conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
     _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end

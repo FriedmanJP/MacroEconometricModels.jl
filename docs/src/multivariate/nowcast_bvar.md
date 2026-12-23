@@ -19,36 +19,30 @@ fc     = forecast(m_bvar, h; target_var=nothing)
 
 ## Quick Start
 
-```@setup nc_bvar
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202633)
-
-# Construct a demean-standardized persistent macro growth panel (4 monthly indicators + 1 target)
-# with spectral radius 0.95 and a realistic two-quarter real-time ragged edge
-Y_mf = let T_m = 120
-    B1 = 0.55 * Matrix{Float64}(I, 5, 5) .+ 0.08 * ones(5, 5)
-    Y_obs = zeros(T_m, 5)
-    for t in 2:T_m
-        Y_obs[t, :] = B1 * Y_obs[t - 1, :] + 0.20 * randn(rng, 5)
-    end
-    Y_obs[(end - 5):end, end] .= NaN
-    Y_obs[(end - 1):end, 4] .= NaN
-    Y_obs[end, 3] = NaN
-    Y_obs
-end
-```
-
-Estimate a mixed-frequency Large BVAR on demean-standardized growth indicators and target GDP growth with empirical-Bayes GLP conjugate prior optimization across 4 monthly indicators and 1 quarterly target:
+Estimate a mixed-frequency Large BVAR with empirical-Bayes GLP conjugate prior optimization across 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned via [`align_data`](@ref), and extract the current-quarter nowcast and next-quarter forecast from the smoothed companion state:
 
 ```@example nc_bvar
-m_bvar = estimate_nowcast_bvar(Y_mf, 4, 1; lags=2, prior=:conjugate,
-                               max_iter=1000, tol=1e-4)
+using MacroEconometricModels
+
+md = load_example(:fred_md)
+qd = load_example(:fred_qd)
+m_cols = ["INDPRO", "PAYEMS", "MANEMP", "UNRATE", "RPI", "RETAILx"]
+md_tr = apply_tcode(md[:, m_cols])["1990-01" => "2019-12", :]
+qd_tr = apply_tcode(qd[:, ["GDPC1"]])["1990Q1" => "2019Q4", :]
+panel_ts = align_data(md_tr, qd_tr; join=:left, target_frequency=Monthly, low_freq_anchor=:end)
+
+# Annualized % growth units matching 400*dlog(GDPC1), with Dec 2019 ragged edge
+Y_mf = copy(to_matrix(panel_ts))
+Y_mf[:, [1, 2, 3, 5, 6]] .*= 1200.0
+Y_mf[:, 7] .*= 400.0
+Y_mf[end, 7] = NaN      # 2019Q4 real GDP not yet published
+Y_mf[end, 5:6] .= NaN   # Dec 2019 RPI and RETAILx publication lag
+
+m_bvar = estimate_nowcast_bvar(Y_mf, 6, 1; lags=2, prior=:conjugate,
+                               max_iter=1000, tol=1e-4,
+                               varnames=panel_ts.varnames, dates=panel_ts.dates)
 report(m_bvar)
-```
 
-Extract the current-quarter nowcast and next-quarter forecast from the smoothed companion state:
-
-```@example nc_bvar
 nc_bvar = nowcast(m_bvar)
 report(nc_bvar)
 ```
@@ -77,7 +71,7 @@ Once the posterior mode ``(\hat{B}, \hat{\Sigma})`` is obtained at the optimal h
 Under `prior=:conjugate`, Nelder–Mead optimization over ``\log \psi \in [-5, 5]^4`` maximizes the closed-form log marginal likelihood. Because dummy-observation conjugacy implies ``\mathrm{Var}(\operatorname{vec}(B)) = \Sigma \otimes (X_d' X_d)^{-1}``, own-versus-cross prior standard deviation ratios are tied to ``\sqrt{\Sigma_{mm} / \Sigma_{jj}}`` and `theta_cross0` is excluded by design.
 
 ```@example nc_bvar
-fc_bvar = forecast(m_bvar, 6; target_var=5)
+fc_bvar = forecast(m_bvar, 6; target_var=7)
 report(fc_bvar)
 ```
 
@@ -86,13 +80,11 @@ report(fc_bvar)
 When panel cross-dynamics are weaker than own-lag persistence, switching to `prior=:litterman` unlocks a fifth hyperparameter `theta_cross0` governing relative cross-variable tightness. Because `:conjugate` integrates out ``\Sigma`` while `:litterman` holds ``\Sigma`` fixed, marginal log-likelihood values (`loglik`) are comparable across lag orders within the same prior family rather than across priors [kadiyala_karlsson1997](@cite).
 
 ```@example nc_bvar
-m_lit = estimate_nowcast_bvar(Y_mf, 4, 1;
+m_lit = estimate_nowcast_bvar(Y_mf, 6, 1;
                               lags=2, prior=:litterman, theta_cross0=0.5,
-                              max_iter=2000, tol=1e-4)
+                              max_iter=2000, tol=1e-4,
+                              varnames=panel_ts.varnames, dates=panel_ts.dates)
 report(m_lit)
-```
-
-```@example nc_bvar
 report(nowcast(m_lit))
 ```
 

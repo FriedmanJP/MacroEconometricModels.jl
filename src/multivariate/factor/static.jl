@@ -35,6 +35,7 @@ Static factor model estimated via PCA or block-restricted EM: ``X_t = \\Lambda F
 - `standardized::Bool`: Whether panel columns were standardized prior to estimation.
 - `block_names::Union{Vector{Symbol},Nothing}`: Block factor names when estimated with block restrictions, otherwise `nothing`.
 - `varnames::Vector{String}`: Names of the `N` panel variables.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -47,7 +48,13 @@ struct FactorModel{T<:AbstractFloat} <: AbstractFactorModel
     standardized::Bool
     block_names::Union{Vector{Symbol}, Nothing}
     varnames::Vector{String}
+    dates::Union{Nothing, Vector{String}}
 end
+
+FactorModel{T}(X, factors, loadings, eigenvalues, explained_variance, cumulative_variance,
+               r, standardized, block_names, varnames) where {T<:AbstractFloat} =
+    FactorModel{T}(X, factors, loadings, eigenvalues, explained_variance, cumulative_variance,
+                   r, standardized, block_names, varnames, nothing)
 
 # =============================================================================
 # Static Factor Model Estimation
@@ -71,6 +78,7 @@ or via block-restricted EM when `blocks` is provided.
   factor. The number of blocks must equal `r`.
 - `varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables
   (defaults to `"Var 1"`, …). Used by `report` / loadings tables.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `FactorModel` containing factors, loadings, eigenvalues, and explained variance.
@@ -91,17 +99,19 @@ fm_restricted = estimate_factors(X, 2; blocks=blocks)
 function estimate_factors(X::AbstractMatrix{T}, r::Int;
         standardize::Bool=true,
         blocks::Union{Nothing, AbstractDict{Symbol, <:AbstractVector{Int}}}=nothing,
-        varnames::Union{Nothing, Vector{String}}=nothing) where {T<:AbstractFloat}
+        varnames::Union{Nothing, Vector{String}}=nothing,
+        dates::Union{Nothing, AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(X, "X")
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
     vn = something(varnames, ["Var $i" for i in 1:N])
     length(vn) == N || throw(ArgumentError(
         "varnames has $(length(vn)) entries but X has $N columns"))
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     # Route to block-restricted EM if blocks provided
     if blocks !== nothing
-        return _estimate_restricted_em(X, r, blocks, standardize, vn)
+        return _estimate_restricted_em(X, r, blocks, standardize, vn; dates=dts)
     end
 
     X_orig = copy(X)
@@ -127,7 +137,7 @@ function estimate_factors(X::AbstractMatrix{T}, r::Int;
     expl = λ / total
     cumul = cumsum(expl)
 
-    FactorModel{T}(X_orig, factors, loadings, λ, expl, cumul, r, standardize, nothing, vn)
+    FactorModel{T}(X_orig, factors, loadings, λ, expl, cumul, r, standardize, nothing, vn, dts)
 end
 
 @float_fallback estimate_factors X
@@ -160,7 +170,8 @@ The stored `explained_variance` retains the full-panel PC eigenvalue spectrum
 function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
         blocks::AbstractDict{Symbol, <:AbstractVector{Int}}, standardize::Bool,
         varnames::Vector{String}=String[];
-        max_iter::Int=500, tol::T=T(1e-6)) where {T<:AbstractFloat}
+        max_iter::Int=500, tol::T=T(1e-6),
+        dates::Union{Nothing, Vector{String}}=nothing) where {T<:AbstractFloat}
     T_obs, N = size(X)
 
     # --- Validate blocks ---
@@ -270,7 +281,7 @@ function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
     cumul = cumsum(expl)
 
     vn = isempty(varnames) ? ["Var $i" for i in 1:N] : varnames
-    FactorModel{T}(X_orig, factors, Λ, λ_all, expl, cumul, r, standardize, block_names, vn)
+    FactorModel{T}(X_orig, factors, Λ, λ_all, expl, cumul, r, standardize, block_names, vn, dates)
 end
 
 """Per-block variance share: fraction of block-i variance fit by its restricted factor (#526)."""
@@ -540,7 +551,7 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
         m.standardized && _unstandardize_point!(X_fc, m.X)
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, r), zeros(T, h, r), zeros(T, h, N), zeros(T, h, N),
-            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none)
+            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none; dates=m.dates)
     end
 
     if ci_method == :theoretical
@@ -561,7 +572,7 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
         if m.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, m.X)
         end
-        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical)
+        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=m.dates)
     end
 
     # Bootstrap
@@ -572,5 +583,5 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     if m.standardized
         _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)
     end
-    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap)
+    _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap; dates=m.dates)
 end

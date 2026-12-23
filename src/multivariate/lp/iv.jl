@@ -100,6 +100,7 @@ Estimate Local Projections with Instrumental Variables (Stock & Watson 2018) via
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `LPIVModel{T}`: Estimated LP-IV model containing 2SLS coefficients, robust covariances, and first-stage F-statistics.
@@ -108,7 +109,8 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
                         horizon::Int; lags::Int=4,
                         response_vars::Vector{Int}=collect(1:size(Y, 2)),
                         cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                        varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                        varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                        dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(instruments, "instruments")
     T_obs, n = size(Y)
@@ -188,9 +190,10 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         @warn "estimate_lp_iv: weak instruments detected ($h_range; min first-stage F = $(round(min_f, digits=2)) < 10; Stock & Yogo 2005 / Montiel Olea & Pflueger 2013). Consider `montiel_olea_pflueger_f` and `lp_iv_ar_band`."
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
     LPIVModel{T}(Matrix{T}(Y), shock_var, response_vars, Matrix{T}(instruments),
                  horizon, lags, B, residuals_store, vcov, first_stage_F,
-                 first_stage_coef, T_eff, cov_estimator, varnames)
+                 first_stage_coef, T_eff, cov_estimator, varnames, dts)
 end
 
 estimate_lp_iv(Y::AbstractMatrix, shock_var::Int, instruments::AbstractMatrix,

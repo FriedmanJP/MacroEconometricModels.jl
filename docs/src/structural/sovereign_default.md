@@ -1,16 +1,11 @@
 # [Sovereign Default Pricing](@id sovereign_default)
 
-Endogenous default-risk bond pricing models explain countercyclical emerging-market sovereign spreads, procyclical borrowing, sudden stops, and the debt-dilution tradeoffs of long-maturity sovereign bonds [eaton_gersovitz1981, arellano2008, hatchondo_martinez2009, chatterjee_eyigungor2012](@cite). **MacroEconometricModels.jl** implements Markov-perfect sovereign default equilibria as a pure open-world `AbstractBlock` plug-in (`EndogenousPricingBlock`) with modular default output costs (`AbstractDefaultCost`), modular international lender pricing kernels (`AbstractLenderKernel`), four convergence-certified numerical backends (`:discrete`, `:interpolated`, `:chatterjee_eyigungor`, `:taste_shocks`), thread-count-invariant simulation (`simulate`), and ergodic macro-finance diagnostics (`sovereign_moments`, `debt_laffer_curve`, `default_event_study`).
-
-```@setup sov_doc
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
+Endogenous default-risk bond pricing models explain countercyclical emerging-market sovereign spreads, procyclical borrowing, sudden stops, and the debt-dilution tradeoffs of long-maturity sovereign bonds [eaton_gersovitz1981, arellano2008, hatchondo_martinez2009, chatterjee_eyigungor2012](@cite). **MacroEconometricModels.jl** implements Markov-perfect sovereign default equilibria as an open-world `AbstractBlock` plug-in (`EndogenousPricingBlock`) with modular default output costs (`AbstractDefaultCost`), modular international lender pricing kernels (`AbstractLenderKernel`), four numerical backends (`:discrete`, `:interpolated`, `:chatterjee_eyigungor`, `:taste_shocks`), thread-count-invariant simulation (`simulate`), and ergodic macro diagnostics (`Presets.arellano_2008`, `Presets.chatterjee_eyigungor_2012`, and `Presets.hatchondo_martinez_2009` offer pre-packaged convenience equivalents).
 
 ## Syntax
 
 ```julia
-# Open-world EndogenousPricingBlock constructor (composes directly into Economy)
+# Open-world EndogenousPricingBlock composed directly into Economy
 blk = EndogenousPricingBlock(; name=:sovereign, b_min=-0.45, b_max=0.05, n_b=101,
                              n_y=21, rho_y=0.945, sigma_y=0.025, beta=0.953,
                              gamma=2.0, theta_reentry=0.282, delta=1.0,
@@ -28,39 +23,33 @@ c_fn   = CallableDefaultCost(y -> 0.94 * y)
 l_rn   = RiskNeutralLender(; r_f=0.01)
 l_ra   = RiskAverseLender(; r_f=0.01, kappa_y=5.0)
 
-# Solve MPE directly on block or via Economy / HowardVFI
-sol = solve(blk; mode=blk.mode, max_iter=blk.max_iter, tol=blk.tol,
-            damping=blk.damping, howard_steps=blk.howard_steps,
-            init_horizon=blk.init_horizon, threaded=true)
+# Solve MPE on Economy or block and compute sovereign diagnostics
 sol = solve(econ::Economy)
 sol = solve(econ::Economy, HowardVFI(; max_iter=500, tol=1e-6, howard_steps=10))
-
-# Thread-invariant simulation and sovereign diagnostics
 sim = simulate(sol; T_sim=10_000, burnin=1_000, n_paths=1, rng=nothing, seed=nothing)
 mom = sovereign_moments(sol; T_sim=20_000, burnin=1_000, n_paths=4, seed=42)
 lc  = debt_laffer_curve(sol, y_idx)
 ev  = default_event_study(sol; pre_window=12, post_window=8, T_sim=50_000,
                           burnin=1_000, seed=42)
-
-# Canonical sovereign default presets
-e_ar = Presets.arellano_2008(; n_b=151, n_y=21, mode=:discrete)
-e_ce = Presets.chatterjee_eyigungor_2012(; n_b=121, n_y=21, mode=:chatterjee_eyigungor)
-e_hm = Presets.hatchondo_martinez_2009(; n_b=51, n_y=15, mode=:interpolated)
 ```
 
 ## Quick Start
 
-Solve the Arellano (2008) one-period sovereign default economy and display the equilibrium summary table:
+Declare the Arellano (2008) one-period sovereign default economy [arellano2008](@cite) transparently with `EndogenousPricingBlock`, `ArellanoCost`, `RiskNeutralLender`, and `Economy`, report the equilibrium table, and compute simulated ergodic moments—annualized default frequency, spread mean and volatility, debt-to-GDP ratio, and countercyclical spread and trade-balance correlations:
 
 ```@example sov_doc
-e_ar = Presets.arellano_2008(; n_b=71, n_y=15, tol=1e-6)
-sol_ar = solve(e_ar)
+using MacroEconometricModels
+raw_y = tauchen(0.945, 0.025, 15; m=3.0, sigma_is=:innovation)
+mean_y = sum(raw_y.stationary_dist .* exp.(raw_y.states))
+sov_ar = EndogenousPricingBlock(;
+    name=:arellano_2008, b_min=-0.45, b_max=0.05, n_b=71,
+    n_y=15, rho_y=0.945, sigma_y=0.025, beta=0.953, gamma=2.0,
+    theta_reentry=0.282, delta=1.0, coupon=0.0, recovery=0.0,
+    default_cost=ArellanoCost(; y_hat_fraction=0.969, mean_y=mean_y),
+    lender=RiskNeutralLender(0.017), mode=:discrete, tol=1e-6, max_iter=500)
+econ_ar = Economy(sov_ar; name=:arellano_2008, exogenous=(r_f=0.017,))
+sol_ar = solve(econ_ar)
 report(sol_ar)
-```
-
-Compute simulated ergodic moments—annualized default frequency, spread mean and volatility, debt-to-GDP ratio, and countercyclical spread and trade-balance correlations:
-
-```@example sov_doc
 mom_ar = sovereign_moments(sol_ar; T_sim=5_000, burnin=500, n_paths=2, seed=42)
 report(mom_ar)
 ```
@@ -100,25 +89,56 @@ The sovereign issuance revenue schedule ``R(b', y) = -q(b', y) b'`` peaks at the
 ```@example sov_doc
 lc_ar = debt_laffer_curve(sol_ar)
 report(lc_ar)
-```
-
-```@example sov_doc
 ev_ar = default_event_study(sol_ar; pre_window=8, post_window=4,
                             T_sim=15_000, burnin=500, seed=42)
 report(ev_ar)
 ```
 
-### Continuous-State Long-Duration Debt Equilibrium
+### Multi-Block Sovereign and Banking Economy
 
-Discretizing ``(b, y)`` on coarse grids introduces spurious sawtooth jumps in ``q(b', y)`` as the default cutoff hops across discrete income nodes [hatchondo_martinez_sapriza2010](@cite). [`Presets.hatchondo_martinez_2009`](@ref) pairs PCHIP cubic-Hermite interpolation in ``b'`` with exact Gauss–Legendre integration above the continuous default income threshold ``y^*(b')`` (`mode=:interpolated`) and finite-horizon backward warm-starting (`init_horizon`):
+Because `EndogenousPricingBlock` implements the standard `AbstractBlock` port protocol (`inputs = [:r_f]`, `outputs = [:spread, :default_prob, :debt_to_gdp, :q_mean]`), it composes directly with downstream `@block` banking blocks inside a multi-block `Economy` graph and propagates global risk-free rate shocks via `transition`:
 
 ```@example sov_doc
-e_hm = Presets.hatchondo_martinez_2009(; n_b=35, n_y=9, mode=:interpolated, tol=1e-5)
-sol_hm = solve(e_hm)
-report(sol_hm)
+sov_open = EndogenousPricingBlock(;
+    name=:sov_open, b_min=-0.40, b_max=0.05, n_b=41, n_y=9,
+    howard_steps=5, max_iter=150, tol=1e-5)
+bank_blk = @block DomesticBank begin
+    @inputs spread, q_mean
+    @outputs funding_cost
+    @parameters begin
+        pass_through = 0.6
+    end
+    @equations begin
+        :pass => funding_cost[t] = pass_through * spread[t] + 0.01 * (1.0 - q_mean[t])
+    end
+end
+econ_bank = Economy(sov_open, bank_blk; name=:sovereign_bank,
+    exogenous=(r_f=0.017,))
+ss_bank = steady_state(econ_bank)
+rf_shock = [0.017 + 0.008 * 0.7^(t - 1) for t in 1:8]
+tr_bank = transition(econ_bank, Dict(:r_f => rf_shock); ss=ss_bank, n_periods=8)
+report(tr_bank)
 ```
 
-For multi-period exclusion with long-maturity debt (`delta = 0.05, theta_reentry = 0.0385`), [`Presets.chatterjee_eyigungor_2012`](@ref) uses `mode=:chatterjee_eyigungor` (analytical upper-envelope integration over bounded i.i.d. transitory shocks ``m \sim U[-\bar{m}, \bar{m}]``) to guarantee monotone limit-cycle-free convergence, while `mode=:taste_shocks` implements extreme-value Logit smoothing across borrowing and default choices [dvorkin_etal2021](@cite).
+### Long-Duration Sovereign Debt Equilibrium
+
+Long-maturity sovereign debt introduces debt dilution and multi-period exclusion (`delta = 0.05`, 20-quarter average duration; `theta_reentry = 0.0385`) [hatchondo_martinez2009, chatterjee_eyigungor2012](@cite). Pair the Chatterjee–Eyigungor (2012) calibration and convex quadratic default losses (`QuadraticCost(-0.18819, 0.24558)`) with `mode=:taste_shocks` (extreme-value Logit smoothing across borrowing and default choices, `sigma_b = sigma_d = 0.008`) [dvorkin_etal2021](@cite) to converge rapidly to a positive-debt equilibrium with elevated sovereign spreads:
+
+```@example sov_doc
+sov_ce = EndogenousPricingBlock(;
+    name=:chatterjee_eyigungor_2012, b_min=-1.0, b_max=0.05, n_b=51, n_y=11,
+    rho_y=0.9485, sigma_y=0.0271, beta=0.954, gamma=2.0, theta_reentry=0.0385,
+    delta=0.05, coupon=0.03, recovery=0.0,
+    default_cost=QuadraticCost(-0.18819, 0.24558), lender=RiskNeutralLender(0.01),
+    mode=:taste_shocks, sigma_b=0.008, sigma_d=0.008, damping=0.50,
+    max_iter=500, tol=1e-5)
+econ_ce = Economy(sov_ce; name=:chatterjee_eyigungor_2012,
+    exogenous=(r_f=0.01,))
+sol_ce = solve(econ_ce)
+report(sol_ce)
+```
+
+For analytical upper-envelope integration over bounded i.i.d. transitory shocks ``m \sim U[-\bar{m}, \bar{m}]``, select `mode=:chatterjee_eyigungor` [chatterjee_eyigungor2012](@cite); to eliminate discrete sawtooth jumps on coarser grids via PCHIP cubic-Hermite interpolation in ``b'`` and Gauss–Legendre integration above the continuous default income threshold ``y^*(b')``, select `mode=:interpolated` with finite-horizon warm-starting (`init_horizon`) [hatchondo_martinez_sapriza2010](@cite).
 
 ## Options
 
@@ -130,17 +150,17 @@ For multi-period exclusion with long-maturity debt (`delta = 0.05, theta_reentry
 | `b_max` | `Real` | `0.05` | Upper bound of the net-foreign-asset grid (`>= 0`). |
 | `n_b` | `Int` | `101` | Number of net-foreign-asset grid points (`>= 5`). |
 | `n_y` | `Int` | `21` | Number of Tauchen discrete income states (`>= 3`). |
-| `beta` | `Real` | `0.953` | Sovereign subjective discount factor in `(0, 1)`. |
+| `beta` | `Real` | `0.953` | Sovereign subjective discount factor in ``(0, 1)``. |
 | `gamma` | `Real` | `2.0` | CRRA relative risk aversion (`> 0`). |
-| `theta_reentry` | `Real` | `0.282` | Quarterly market re-entry probability after default in `(0, 1]`. |
-| `delta` | `Real` | `1.0` | Geometric debt maturation fraction per quarter in `(0, 1]`. |
+| `theta_reentry` | `Real` | `0.282` | Quarterly market re-entry probability after default in ``(0, 1]``. |
+| `delta` | `Real` | `1.0` | Geometric debt maturation fraction per quarter in ``(0, 1]``. |
 | `coupon` | `Real` | `0.0` | Per-quarter coupon on non-maturing long-term debt (`>= 0`). |
-| `recovery` | `Real` | `0.0` | Lender recovery fraction upon sovereign default in `[0, 1)`. |
+| `recovery` | `Real` | `0.0` | Lender recovery fraction upon sovereign default in ``[0, 1)``. |
 | `mode` | `Symbol` | `:discrete` | Solver backend: `:discrete`, `:interpolated`, `:chatterjee_eyigungor`, or `:taste_shocks`. |
 | `m_bar` | `Real` | `0.006` | Half-width of bounded i.i.d. transitory shock ``m`` for `:chatterjee_eyigungor`. |
 | `sigma_b` | `Real` | `0.005` | Borrowing-choice Logit taste-shock scale for `:taste_shocks`. |
 | `sigma_d` | `Real` | `0.005` | Default-choice Logit taste-shock scale for `:taste_shocks`. |
-| `damping` | `Real` | `0.5` | Bond-price fixed-point relaxation weight in `(0, 1]`. |
+| `damping` | `Real` | `0.5` | Bond-price fixed-point relaxation weight in ``(0, 1]``. |
 | `howard_steps` | `Int` | `10` | Howard acceleration steps per Bellman iteration (`:discrete` and `:chatterjee_eyigungor`). |
 | `init_horizon` | `Int` | `0` | Finite-horizon backward warm-start periods (`>= 0`). |
 | `max_iter` | `Int` | `500` | Maximum outer fixed-point iterations (`>= 1`). |
@@ -154,6 +174,7 @@ For multi-period exclusion with long-maturity debt (`delta = 0.05, theta_reentry
 | `SovereignMoments{T}` | `default_rate_ann`, `mean_spread_bps`, `std_spread_bps`, `mean_debt_to_gdp`, `mean_debt_to_annual_gdp`, `corr_spread_y`, `corr_tby_y`, `rel_std_c_y`, `exclusion_share`, `T_sim`, `n_paths`, `manifest` | `report(m; repro=false)`, `refs(m)` |
 | `DebtLafferCurve{T}` | `y_idx`, `y_val`, `b_grid`, `q_schedule`, `revenue`, `peak_b`, `peak_revenue`, `laffer_region` | `report(lc)`, `refs(lc)` |
 | `SovereignEventStudy{T}` | `horizons`, `n_events`, `output`, `consumption`, `debt_to_gdp`, `spread_bps`, `trade_balance_gdp`, `manifest` | `report(ev; repro=false)`, `refs(ev)` |
+| `EconomyTransition{T,E}` | `economy`, `steady_state`, `paths`, `shocks`, `T_periods`, `max_residual`, `converged` | `report(tr)` |
 
 ## Methodology
 
@@ -166,7 +187,7 @@ For multi-period exclusion with long-maturity debt (`delta = 0.05, theta_reentry
 
 ### Open-World Economy Composition
 
-`EndogenousPricingBlock <: AbstractBlock` implements the standard six-method `AbstractBlock` protocol (`block_name`, `block_ports`, `block_parameters`, `block_capabilities`, `block_steady_state`, `block_transition`) with default ports `inputs = [:r_f]` and `outputs = [:spread, :default_prob, :debt_to_gdp, :q_mean]`. It therefore composes seamlessly with downstream `@block` banking or fiscal blocks inside multi-block `Economy` graphs and supports deterministic `transition` paths to global risk-free rate shocks without modifying core DSL parser or IR files.
+`EndogenousPricingBlock <: AbstractBlock` implements the six-method `AbstractBlock` protocol (`block_name`, `block_ports`, `block_parameters`, `block_capabilities`, `block_steady_state`, `block_transition`) with default ports `inputs = [:r_f]` and `outputs = [:spread, :default_prob, :debt_to_gdp, :q_mean]`. It composes seamlessly with downstream `@block` banking or fiscal blocks inside multi-block `Economy` graphs and supports deterministic `transition` paths to global risk-free rate shocks without modifying core DSL parser or IR code.
 
 ### Error Diagnostics
 

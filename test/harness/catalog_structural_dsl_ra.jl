@@ -347,6 +347,14 @@ const _CAT_CF = Base.OncePerProcess{Any}() do
     ce_pt = PolicyCausalEffects(outcomes=[:u, :infl], instruments=[:rate], Theta_x=Tx, Theta_z=Tz, source=:var)
     fc_pt = PolicyForecast{Float64}([:u, :infl], [randn(rng, H), randn(rng, H)], nothing, H, "2021Q2")
     opp_r = opp(fc_pt, ce_pt, policy_loss([:u, :infl], H; lambda=[2.0, 1.0], beta=0.97))
+    copp_r = constrained_opp(fc_pt, ce_pt, policy_loss([:u, :infl], H; lambda=[2.0, 1.0], beta=0.97),
+                             [zlb_constraint(; floor=-5.0, instrument=:rate, horizons=1:4)];
+                             instrument_path=[:rate => fill(0.02, H)], seed=42)
+    mod_r = test_modesty(pc, ones(H, 1))
+    lwd_r = lucas_wedge_decomposition(base, PolicyCausalEffects(outcomes=[:u, :infl], instruments=[:rate],
+                                      Theta_x=[randn(rng, H, H), randn(rng, H, H)],
+                                      Theta_z=[Matrix{Float64}(I, H, H) .+ 0.1 .* randn(rng, H, H)],
+                                      source=:dsge), rule)
     fcs = [PolicyForecast{Float64}([:u], [randn(rng, H)], nothing, H, "d$q") for q in 1:3]
     sq = opp_sequence(fcs, PolicyCausalEffects(outcomes=[:u], Theta_x=[Tx[1]]),
                       policy_loss([:u], H; lambda=[1.0]))
@@ -372,11 +380,14 @@ const _CAT_CF = Base.OncePerProcess{Any}() do
         "PolicyCounterfactual" => pc,
         "CounterfactualMoments" => cm,
         "OPPResult" => opp_r,
+        "ConstrainedOPPResult" => copp_r,
         "OPPSequence" => sq,
         "ModelBankMember" => mb,
         "CounterfactualHistory" => ch,
         "SpanningDiagnostic" => sd,
         "ForecastSufficiency" => forecast_sufficiency(_CAT_AR1_SOL(), [:y]; H=10),
+        "ModestyDiagnostic" => mod_r,
+        "LucasWedgeDecomposition" => lwd_r,
         "PathFloorConstraint" => zlb_constraint(; floor=0.0, instrument=:rate, horizons=1:4),
         "FunctionConstraint" => FunctionConstraint(_cat_fcon_g, 1, "pledge"),
     )
@@ -384,9 +395,10 @@ end
 
 for _nm in ("PolicyCausalEffects", "PolicyRule", "PolicyLoss", "BaselinePath", "PolicyForecast",
             "WoldRepresentation", "PolicyCounterfactual", "CounterfactualMoments", "OPPResult",
-            "OPPSequence", "ModelBankMember", "CounterfactualHistory", "SpanningDiagnostic",
-            "ForecastSufficiency", "PathFloorConstraint", "FunctionConstraint")
-    let nm = _nm, sm = (_nm == "OPPResult" ? :full : :standard)
+            "ConstrainedOPPResult", "OPPSequence", "ModelBankMember", "CounterfactualHistory",
+            "SpanningDiagnostic", "ForecastSufficiency", "ModestyDiagnostic",
+            "LucasWedgeDecomposition", "PathFloorConstraint", "FunctionConstraint")
+    let nm = _nm, sm = (_nm in ("OPPResult", "ConstrainedOPPResult") ? :full : :standard)
         register_contract!(:structural_dsl_ra, nm, () -> _CAT_CF()[nm]; serial_mode=sm)
     end
 end

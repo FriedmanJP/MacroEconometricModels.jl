@@ -156,6 +156,8 @@ function xtset(df::DataFrame, group_col::Union{Symbol,AbstractString},
             tlabels = Dates.Date[Dates.Date(t) for t in raw_times]
         elseif et_t <: Dates.DateTime && !any(ismissing, raw_times)
             tlabels = Dates.DateTime[Dates.DateTime(t) for t in raw_times]
+        elseif et_t <: Real && !(et_t <: Bool) && !any(ismissing, raw_times)
+            tlabels = _format_period_vector(Float64[Float64(t) for t in raw_times], frequency)
         else
             tlabels = String[string(t) for t in raw_times]
         end
@@ -315,7 +317,13 @@ function group_data(d::PanelData{T}, g::Int) where {T}
     1 <= g <= d.n_groups || throw(ArgumentError("Group index $g out of range 1:$(d.n_groups)"))
     mask = d.group_id .== g
     ti = d.time_id[mask]
-    dt = d.time_labels === nothing ? nothing : d.time_labels[mask]
+    dt = if d.time_labels !== nothing
+        d.time_labels[mask]
+    elseif !isempty(ti) && ((all(y -> 1000 <= y <= 3000, ti)) || (d.frequency == Yearly && minimum(ti) >= 100))
+        String[string(y) for y in ti]
+    else
+        nothing
+    end
     TimeSeriesData(d.data[mask, :];
                    varnames=copy(d.varnames),
                    frequency=d.frequency,
@@ -426,108 +434,463 @@ end
 # balance_panel — Fill missing data using DFM-based nowcasting
 # =============================================================================
 
-"""
-    balance_panel(pd::PanelData; method=:dfm, r=3, p=2) -> PanelData
-
-Balance a panel dataset by:
-1. Aligning entities onto a common set of time periods — intersecting the time-period
-   sets of all entities (or, when disjoint spans leave the global intersection empty,
-   dropping disjoint/incomplete entities to keep the largest overlapping entity set;
-   throws [`DataValidationError`](@ref) if no two entities share any period).
-2. Filling any missing (`NaN`) or non-finite (`±Inf`) values within each entity via
-   DFM-based Kalman smoothing (`estimate_nowcast_dfm`, falling back to global column
-   mean / chronological linear interpolation on short or all-`NaN` entity columns).
-
-Guarantees `isbalanced(balance_panel(pd)) == true` whenever it returns.
-
-# Arguments
-- `pd::PanelData` — input panel data (may be unbalanced or have `NaN`/`Inf`)
-
-# Keyword Arguments
-- `method::Symbol=:dfm` — fill method (currently only `:dfm`)
-- `r::Int=3` — number of factors for DFM
-- `p::Int=2` — VAR lags in DFM factor dynamics
-
-# Returns
-New balanced `PanelData` with `isbalanced(pd_bal) == true` and all finite entries.
-
-# Examples
-```julia
-pd = xtset(df, :id, :t)
-pd_bal = balance_panel(pd; r=2, p=1)
-isbalanced(pd_bal)  # true
-```
-"""
-function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
-                       r::Int=3, p::Int=2) where {T}
-    method == :dfm || throw(ArgumentError("method must be :dfm, got :$method"))
-    (pd.n_groups == 0 || pd.T_obs == 0) &&
-        throw(DataValidationError("balance_panel: panel has no observations"))
-
-    # Step 1: Align entities onto a common time-period set so the returned panel is
-    # genuinely balanced (all surviving entities share the exact same time_id set).
-    pd_aligned = if isbalanced(pd)
-        pd
-    else
-        group_tsets = [Set{Int}() for _ in 1:pd.n_groups]
-        @inbounds for i in 1:pd.T_obs
-            push!(group_tsets[pd.group_id[i]], pd.time_id[i])
+# Internal helper: detect strictly binary {0, 1} observed values in a vector/view
+function _panel_is_binary_col(col::AbstractVector{T}) where {T<:AbstractFloat}
+    seen_any = false
+    @inbounds for x in col
+        if isfinite(x)
+            seen_any = true
+            (x == zero(T) || x == one(T)) || return false
         end
-        nonempty_groups = findall(!isempty, group_tsets)
-        isempty(nonempty_groups) &&
-            throw(DataValidationError("balance_panel: panel has no observations"))
+    end
+    return seen_any
+end
 
-        common = reduce(intersect, group_tsets[nonempty_groups])
-        if !isempty(common)
-            keep_groups = Set(nonempty_groups)
-            keep_rows = Bool[(pd.group_id[i] ∈ keep_groups) && (pd.time_id[i] ∈ common)
-                             for i in 1:pd.T_obs]
-            _panel_subset_rows(pd, keep_rows)
-        elseif length(nonempty_groups) == 1
-            keep_rows = Bool[pd.group_id[i] == nonempty_groups[1] for i in 1:pd.T_obs]
-            _panel_subset_rows(pd, keep_rows)
+# Internal helper: match a string/Date/DateTime window endpoint against a panel time label
+function _panel_label_key(lbl, freq::Frequency)
+    return lbl isa Dates.Date ? _format_date(lbl, freq) :
+           lbl isa Dates.DateTime ? _format_date(lbl, freq) :
+           String(lbl)
+end
+
+function _panel_window_mask(pd::PanelData, window)::Vector{Bool}
+    window === nothing && return trues(pd.T_obs)
+    if window isa AbstractVector{<:Integer} && !(window isa AbstractVector{Bool})
+        wset = Set{Int}(Int(x) for x in window)
+        return Bool[pd.time_id[i] in wset for i in 1:pd.T_obs]
+    elseif window isa Pair
+        lo, hi = window
+        if lo isa Bool || hi isa Bool
+            throw(ArgumentError("window endpoints cannot be Bool"))
+        elseif lo isa Integer && hi isa Integer
+            lo <= hi || throw(ArgumentError("window start ($lo) must be <= end ($hi)"))
+            return Bool[Int(lo) <= pd.time_id[i] <= Int(hi) for i in 1:pd.T_obs]
+        elseif (lo isa Union{AbstractString,Dates.Date,Dates.DateTime}) &&
+               (hi isa Union{AbstractString,Dates.Date,Dates.DateTime})
+            t_unique = sort(unique(pd.time_id))
+            lbl_map = Dict{Int,Any}()
+            if pd.time_labels !== nothing
+                @inbounds for i in 1:pd.T_obs
+                    haskey(lbl_map, pd.time_id[i]) || (lbl_map[pd.time_id[i]] = pd.time_labels[i])
+                end
+            end
+            use_date = (lo isa Union{Dates.Date,Dates.DateTime}) && (hi isa Union{Dates.Date,Dates.DateTime}) &&
+                       pd.time_labels !== nothing && eltype(pd.time_labels) <: Union{Dates.Date,Dates.DateTime}
+            if use_date
+                lo_dt = Dates.Date(lo)
+                hi_dt = Dates.Date(hi)
+                lo_dt <= hi_dt || throw(ArgumentError("window start ($lo) must be <= end ($hi)"))
+                keep_t = Set{Int}(t for t in t_unique if lo_dt <= Dates.Date(lbl_map[t]) <= hi_dt)
+            else
+                lo_s = lo isa AbstractString ? String(lo) : _format_date(lo, pd.frequency)
+                hi_s = hi isa AbstractString ? String(hi) : _format_date(hi, pd.frequency)
+                t_strs = String[haskey(lbl_map, t) ? _panel_label_key(lbl_map[t], pd.frequency) : string(t)
+                                for t in t_unique]
+                lo_idx = findfirst(==(lo_s), t_strs)
+                hi_idx = findlast(==(hi_s), t_strs)
+                if lo_idx !== nothing && hi_idx !== nothing
+                    lo_idx <= hi_idx || throw(ArgumentError("window start ($lo) must be <= end ($hi)"))
+                    keep_t = Set{Int}(t_unique[lo_idx:hi_idx])
+                else
+                    lo_s <= hi_s || throw(ArgumentError("window start ($lo) must be <= end ($hi)"))
+                    keep_t = Set{Int}(t_unique[j] for j in eachindex(t_unique) if lo_s <= t_strs[j] <= hi_s)
+                end
+            end
+            return Bool[pd.time_id[i] in keep_t for i in 1:pd.T_obs]
         else
-            # Disjoint entity spans: drop incomplete/disjoint entities by finding the
-            # maximum-coverage common period set across at least 2 entities.
-            period_groups = Dict{Int,Vector{Int}}()
-            for g in nonempty_groups
-                for t in group_tsets[g]
-                    push!(get!(period_groups, t, Int[]), g)
-                end
-            end
-            max_cov = maximum(length, values(period_groups))
-            max_cov < 2 && throw(DataValidationError(
-                "balance_panel: entities have no overlapping time periods to form a balanced panel"))
+            throw(ArgumentError("Unsupported window Pair endpoint types: ($(typeof(lo)), $(typeof(hi)))"))
+        end
+    else
+        throw(ArgumentError("window must be nothing, a Pair, or an integer range/vector; got $(typeof(window))"))
+    end
+end
 
-            best_groups = Int[]
-            best_common = Set{Int}()
-            for (_, gs) in period_groups
-                length(gs) == max_cov || continue
-                csub = reduce(intersect, group_tsets[gs])
-                if length(csub) > length(best_common)
-                    best_groups = gs
-                    best_common = csub
-                end
+# Internal helper: align panel onto common periods across entities (non-imputing)
+function _panel_align_intersect(pd::PanelData{T}; min_periods::Int=1) where {T}
+    group_tsets = [Set{Int}() for _ in 1:pd.n_groups]
+    @inbounds for i in 1:pd.T_obs
+        push!(group_tsets[pd.group_id[i]], pd.time_id[i])
+    end
+    nonempty_groups = Int[g for g in 1:pd.n_groups if length(group_tsets[g]) >= min_periods && !isempty(group_tsets[g])]
+    isempty(nonempty_groups) &&
+        throw(DataValidationError("balance_panel: no entities satisfy min_periods=$min_periods"))
+
+    if isbalanced(pd) && length(nonempty_groups) == pd.n_groups
+        return pd
+    end
+
+    common = reduce(intersect, group_tsets[nonempty_groups])
+    if !isempty(common)
+        length(common) >= min_periods ||
+            throw(DataValidationError("balance_panel: common period overlap ($(length(common))) < min_periods ($min_periods)"))
+        keep_groups = Set(nonempty_groups)
+        keep_rows = Bool[(pd.group_id[i] ∈ keep_groups) && (pd.time_id[i] ∈ common)
+                         for i in 1:pd.T_obs]
+        return _panel_subset_rows(pd, keep_rows)
+    elseif length(nonempty_groups) == 1
+        keep_rows = Bool[pd.group_id[i] == nonempty_groups[1] for i in 1:pd.T_obs]
+        return _panel_subset_rows(pd, keep_rows)
+    else
+        # Disjoint entity spans: drop incomplete/disjoint entities by finding the
+        # maximum-coverage common period set across at least 2 entities.
+        period_groups = Dict{Int,Vector{Int}}()
+        for g in nonempty_groups
+            for t in group_tsets[g]
+                push!(get!(period_groups, t, Int[]), g)
             end
-            dropped = setdiff(nonempty_groups, best_groups)
-            if !isempty(dropped)
-                @warn "balance_panel: dropping $(length(dropped)) entity/entities with disjoint " *
-                      "time periods to form a balanced panel over $(length(best_common)) common periods."
+        end
+        max_cov = maximum(length, values(period_groups))
+        max_cov < 2 && throw(DataValidationError(
+            "balance_panel: entities have no overlapping time periods to form a balanced panel"))
+
+        best_groups = Int[]
+        best_common = Set{Int}()
+        for (_, gs) in period_groups
+            length(gs) == max_cov || continue
+            csub = reduce(intersect, group_tsets[gs])
+            if length(csub) > length(best_common)
+                best_groups = gs
+                best_common = csub
             end
-            keep_gset = Set(best_groups)
-            keep_rows = Bool[(pd.group_id[i] ∈ keep_gset) && (pd.time_id[i] ∈ best_common)
-                             for i in 1:pd.T_obs]
-            _panel_subset_rows(pd, keep_rows)
+        end
+        length(best_common) >= min_periods ||
+            throw(DataValidationError("balance_panel: maximum overlapping period span ($(length(best_common))) < min_periods ($min_periods)"))
+        dropped = setdiff(nonempty_groups, best_groups)
+        if !isempty(dropped)
+            @warn "balance_panel: dropping $(length(dropped)) entity/entities with disjoint " *
+                  "time periods to form a balanced panel over $(length(best_common)) common periods."
+        end
+        keep_gset = Set(best_groups)
+        keep_rows = Bool[(pd.group_id[i] ∈ keep_gset) && (pd.time_id[i] ∈ best_common)
+                         for i in 1:pd.T_obs]
+        return _panel_subset_rows(pd, keep_rows)
+    end
+end
+
+# Internal helper: expand panel onto full sorted G × T Cartesian grid with NaN padding
+function _panel_pad_nan(pd::PanelData{T}; min_periods::Int=1) where {T}
+    group_counts = zeros(Int, pd.n_groups)
+    @inbounds for i in 1:pd.T_obs
+        group_counts[pd.group_id[i]] += 1
+    end
+    kept_orig = Int[g for g in 1:pd.n_groups if group_counts[g] >= min_periods && group_counts[g] > 0]
+    isempty(kept_orig) &&
+        throw(DataValidationError("balance_panel: no entities satisfy min_periods=$min_periods"))
+    gid_map = Dict{Int,Int}(g => j for (j, g) in enumerate(kept_orig))
+    kept_gset = Set(kept_orig)
+
+    all_times = sort!(unique(Int[pd.time_id[i] for i in 1:pd.T_obs if pd.group_id[i] in kept_gset]))
+    isempty(all_times) && throw(DataValidationError("balance_panel: panel has no time periods"))
+    tid_map = Dict{Int,Int}(t => j for (j, t) in enumerate(all_times))
+
+    G = length(kept_orig)
+    T_grid = length(all_times)
+    N_out = G * T_grid
+    new_data = fill(T(NaN), N_out, pd.n_vars)
+    new_gid = Vector{Int}(undef, N_out)
+    new_tid = Vector{Int}(undef, N_out)
+    @inbounds for gi in 1:G, ti in 1:T_grid
+        row = (gi - 1) * T_grid + ti
+        new_gid[row] = gi
+        new_tid[row] = all_times[ti]
+    end
+
+    cohort_by_g = pd.cohort_id === nothing ? nothing : fill(0, G)
+    cohort_seen = pd.cohort_id === nothing ? nothing : falses(G)
+    tlabel_map = if pd.time_labels === nothing
+        nothing
+    else
+        Dict{Int,eltype(pd.time_labels)}()
+    end
+
+    @inbounds for i in 1:pd.T_obs
+        og = pd.group_id[i]
+        og in kept_gset || continue
+        gi = gid_map[og]
+        ti = tid_map[pd.time_id[i]]
+        row = (gi - 1) * T_grid + ti
+        for j in 1:pd.n_vars
+            new_data[row, j] = pd.data[i, j]
+        end
+        if cohort_by_g !== nothing && !cohort_seen[gi]
+            cohort_by_g[gi] = pd.cohort_id[i]
+            cohort_seen[gi] = true
+        end
+        if tlabel_map !== nothing && !haskey(tlabel_map, pd.time_id[i])
+            tlabel_map[pd.time_id[i]] = pd.time_labels[i]
         end
     end
 
-    # Step 2: Replace ±Inf with NaN and fill missing values per entity
-    new_data = copy(pd_aligned.data)
-    @inbounds for i in eachindex(new_data)
-        isinf(new_data[i]) && (new_data[i] = T(NaN))
+    new_cid = cohort_by_g === nothing ? nothing : Int[cohort_by_g[new_gid[r]] for r in 1:N_out]
+    new_gnames = String[1 <= g <= length(pd.group_names) ? pd.group_names[g] : string(g) for g in kept_orig]
+    new_tl = if tlabel_map === nothing
+        nothing
+    else
+        eltype(pd.time_labels)[tlabel_map[new_tid[r]] for r in 1:N_out]
     end
 
+    return PanelData{T}(new_data, copy(pd.varnames), pd.frequency, copy(pd.tcode),
+                        new_gid, new_tid, new_cid, new_gnames,
+                        G, pd.n_vars, N_out, true,
+                        pd.desc, copy(pd.vardesc), copy(pd.source_refs), new_tl)
+end
+
+# Internal helper: univariate Kalman local-linear-trend smoother with non-unit time-gap awareness
+function _balance_univariate_kalman(col::AbstractVector{T},
+                                    times::Union{Nothing,AbstractVector{<:Integer}}=nothing;
+                                    preserve_binary::Bool=true,
+                                    is_binary::Bool=false) where {T<:AbstractFloat}
+    n = length(col)
+    work = T[isfinite(x) ? x : T(NaN) for x in col]
+    obs = findall(isfinite, work)
+    isempty(obs) && throw(DataValidationError("balance_series: series is entirely missing"))
+    if length(obs) == 1
+        val = work[obs[1]]
+        out = fill(val, n)
+        if preserve_binary && is_binary
+            out .= val >= T(0.5) ? one(T) : zero(T)
+        end
+        return out
+    end
+    first_val = work[obs[1]]
+    if all(i -> work[i] == first_val, obs)
+        return fill(first_val, n)
+    end
+    out = copy(work)
+    if length(obs) >= 3 && n >= 4
+        use_grid = times !== nothing && length(times) == n &&
+                   issorted(times) && allunique(times) &&
+                   any(>(1), diff(times)) &&
+                   (times[end] - times[1] + 1) <= max(10 * n, 50) &&
+                   (times[end] - times[1] + 1) <= 5000
+        if use_grid
+            t0 = times[1]
+            span = times[end] - t0 + 1
+            grid = fill(T(NaN), span)
+            @inbounds for i in 1:n
+                grid[times[i] - t0 + 1] = work[i]
+            end
+            ssm = estimate_local_linear_trend(grid)
+            @inbounds for i in 1:n
+                if isnan(out[i])
+                    v = ssm.smoothed_state[times[i] - t0 + 1, 1]
+                    isfinite(v) && (out[i] = T(v))
+                end
+            end
+        else
+            ssm = estimate_local_linear_trend(work)
+            @inbounds for i in 1:n
+                if isnan(out[i])
+                    v = ssm.smoothed_state[i, 1]
+                    isfinite(v) && (out[i] = T(v))
+                end
+            end
+        end
+    end
+    if any(isnan, out)
+        _interpolate_column!(out, times)
+    end
+    if preserve_binary && is_binary
+        @inbounds for i in 1:n
+            if isnan(work[i])
+                out[i] = out[i] >= T(0.5) ? one(T) : zero(T)
+            end
+        end
+    end
+    return out
+end
+
+# Internal helper: two-way FE + rank-r EM-PCA on a single variable's G × T_p matrix
+function _panel_twoway_em_pca!(Y_mat::Matrix{T}, r::Int;
+                               tol::T=T(1e-12), max_iter::Int=500,
+                               times::Union{Nothing,AbstractVector{<:Integer}}=nothing) where {T<:AbstractFloat}
+    G, Tp = size(Y_mat)
+    obs_mask = isfinite.(Y_mat)
+    any(obs_mask) || return Y_mat
+    all(obs_mask) && return Y_mat
+
+    obs_vals = Y_mat[obs_mask]
+    gmean = mean(obs_vals)
+    gscale = std(obs_vals)
+    if !isfinite(gscale) || gscale <= T(1e-10)
+        @inbounds for idx in eachindex(Y_mat)
+            obs_mask[idx] || (Y_mat[idx] = gmean)
+        end
+        return Y_mat
+    end
+
+    obs_rows = findall(i -> any(@view obs_mask[i, :]), 1:G)
+    obs_cols = findall(j -> any(@view obs_mask[:, j]), 1:Tp)
+    Gr = length(obs_rows)
+    Tc = length(obs_cols)
+
+    Y_sub = Matrix{T}(Y_mat[obs_rows, obs_cols])
+    M_sub = obs_mask[obs_rows, obs_cols]
+    miss_idx = findall(!, M_sub)
+
+    # Seed missing entries with period means (falling back to global mean)
+    col_means = Vector{T}(undef, Tc)
+    for j in 1:Tc
+        cvals = T[Y_sub[i, j] for i in 1:Gr if M_sub[i, j]]
+        col_means[j] = isempty(cvals) ? gmean : mean(cvals)
+    end
+    @inbounds for idx in miss_idx
+        Y_sub[idx] = col_means[idx[2]]
+    end
+
+    r_eff = min(Gr, Tc) <= 2 ? 0 : clamp(r, 1, min(Gr, Tc) - 2)
+    mu = zero(T)
+    alpha = zeros(T, Gr)
+    gamma = zeros(T, Tc)
+    Y_hat = copy(Y_sub)
+    tol_scaled = max(tol, T(10) * eps(T)) * max(one(T), gscale)
+
+    for _ in 1:max_iter
+        mu = mean(Y_sub)
+        @inbounds for i in 1:Gr
+            alpha[i] = mean(@view Y_sub[i, :]) - mu
+        end
+        @inbounds for j in 1:Tc
+            gamma[j] = mean(@view Y_sub[:, j]) - mu
+        end
+        if r_eff >= 1
+            R_mat = Matrix{T}(undef, Gr, Tc)
+            @inbounds for j in 1:Tc, i in 1:Gr
+                R_mat[i, j] = Y_sub[i, j] - mu - alpha[i] - gamma[j]
+            end
+            sv = svd(R_mat)
+            k = min(r_eff, length(sv.S))
+            L_mat = (@view sv.U[:, 1:k]) * Diagonal(@view sv.S[1:k]) * (@view sv.Vt[1:k, :])
+            @inbounds for j in 1:Tc, i in 1:Gr
+                Y_hat[i, j] = mu + alpha[i] + gamma[j] + L_mat[i, j]
+            end
+        else
+            @inbounds for j in 1:Tc, i in 1:Gr
+                Y_hat[i, j] = mu + alpha[i] + gamma[j]
+            end
+        end
+
+        max_diff = zero(T)
+        @inbounds for idx in miss_idx
+            d = abs(Y_hat[idx] - Y_sub[idx])
+            d > max_diff && (max_diff = d)
+            Y_sub[idx] = Y_hat[idx]
+        end
+        max_diff <= tol_scaled && break
+    end
+
+    # Write observed-row/observed-col completion back (keeping observed entries bit-exact)
+    @inbounds for (jj, j) in enumerate(obs_cols), (ii, i) in enumerate(obs_rows)
+        if !obs_mask[i, j]
+            Y_mat[i, j] = Y_sub[ii, jj]
+        end
+    end
+
+    # Fill completely missing entities with common time profile (mu + gamma_t)
+    full_gamma = fill(mu, Tp)
+    @inbounds for (jj, j) in enumerate(obs_cols)
+        full_gamma[j] = mu + gamma[jj]
+    end
+    if length(obs_cols) < Tp
+        miss_cols = setdiff(1:Tp, obs_cols)
+        if length(obs_cols) >= 2
+            tmp = fill(T(NaN), Tp)
+            @inbounds for j in obs_cols
+                tmp[j] = full_gamma[j]
+            end
+            _interpolate_column!(tmp, times)
+            full_gamma .= tmp
+        end
+        @inbounds for j in miss_cols, i in 1:G
+            obs_mask[i, j] || (Y_mat[i, j] = full_gamma[j])
+        end
+    end
+    @inbounds for i in 1:G
+        if !any(@view obs_mask[i, :])
+            for j in 1:Tp
+                Y_mat[i, j] = full_gamma[j]
+            end
+        end
+    end
+    return Y_mat
+end
+
+# Internal helper: global cross-entity DFM/EM-PCA imputation on aligned balanced panel
+function _panel_global_dfm_impute!(new_data::Matrix{T}, pd_aligned::PanelData{T},
+                                   r::Int, p::Int;
+                                   preserve_binary::Bool=true,
+                                   tol::T=T(1e-12),
+                                   max_iter::Int=500) where {T<:AbstractFloat}
+    G = pd_aligned.n_groups
     n_vars = pd_aligned.n_vars
+    t_unique = sort!(unique(pd_aligned.time_id))
+    Tp = length(t_unique)
+    tid_map = Dict{Int,Int}(t => j for (j, t) in enumerate(t_unique))
+
+    # Build group × time row index lookup (G × Tp)
+    row_grid = zeros(Int, G, Tp)
+    @inbounds for i in 1:pd_aligned.T_obs
+        row_grid[pd_aligned.group_id[i], tid_map[pd_aligned.time_id[i]]] = i
+    end
+
+    binary_cols = Bool[preserve_binary && _panel_is_binary_col(@view new_data[:, j]) for j in 1:n_vars]
+
+    for j in 1:n_vars
+        col_view = @view new_data[:, j]
+        any(isnan, col_view) || continue
+
+        Y_v = Matrix{T}(undef, G, Tp)
+        @inbounds for ti in 1:Tp, gi in 1:G
+            Y_v[gi, ti] = new_data[row_grid[gi, ti], j]
+        end
+        obs_mask = isfinite.(Y_v)
+        any(obs_mask) || throw(DataValidationError(
+            "balance_panel: variable '$(pd_aligned.varnames[j])' is entirely missing across all entities"))
+
+        obs_vals = Y_v[obs_mask]
+        if all(==(obs_vals[1]), obs_vals)
+            c = obs_vals[1]
+            @inbounds for ti in 1:Tp, gi in 1:G
+                obs_mask[gi, ti] || (new_data[row_grid[gi, ti], j] = c)
+            end
+            continue
+        end
+
+        if G >= 2 && Tp >= 2
+            _panel_twoway_em_pca!(Y_v, r; tol=tol, max_iter=max_iter, times=t_unique)
+        elseif G == 1
+            # Single-entity panel: route to univariate Kalman trend smoother
+            Y_v[1, :] = _balance_univariate_kalman(@view(Y_v[1, :]), t_unique;
+                                                   preserve_binary=preserve_binary,
+                                                   is_binary=binary_cols[j])
+        else
+            # Tp == 1 cross-section: fill missing with cross-entity mean
+            gm = mean(obs_vals)
+            @inbounds for gi in 1:G
+                obs_mask[gi, 1] || (Y_v[gi, 1] = gm)
+            end
+        end
+
+        # Write back only originally missing entries (keeping observed entries bit-exact)
+        @inbounds for ti in 1:Tp, gi in 1:G
+            if !obs_mask[gi, ti]
+                val = Y_v[gi, ti]
+                if binary_cols[j]
+                    val = val >= T(0.5) ? one(T) : zero(T)
+                end
+                new_data[row_grid[gi, ti], j] = val
+            end
+        end
+    end
+    return new_data
+end
+
+# Internal helper: within-entity DFM imputation with constant/binary/rank guards
+function _panel_within_dfm_impute!(new_data::Matrix{T}, pd_aligned::PanelData{T},
+                                   r::Int, p::Int;
+                                   preserve_binary::Bool=true) where {T<:AbstractFloat}
+    n_vars = pd_aligned.n_vars
+    binary_cols = Bool[preserve_binary && _panel_is_binary_col(@view new_data[:, j]) for j in 1:n_vars]
     global_means = Union{Nothing,T}[
         let fv = filter(isfinite, @view(new_data[:, j]))
             isempty(fv) ? nothing : T(mean(fv))
@@ -540,36 +903,196 @@ function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
         perm = sortperm(@view pd_aligned.time_id[gidx])
         gidx_s = gidx[perm]
         gdata = new_data[gidx_s, :]
+        any(isnan, gdata) || continue
 
-        if any(isnan, gdata)
-            # Fill any entity column that is 100% missing with the global column mean
-            for j in 1:n_vars
-                if all(isnan, @view(gdata[:, j]))
-                    gm = global_means[j]
-                    gm === nothing && throw(DataValidationError(
-                        "balance_panel: variable '$(pd_aligned.varnames[j])' is entirely missing across all entities"))
-                    gdata[:, j] .= gm
-                end
-            end
+        gtimes = @view pd_aligned.time_id[gidx_s]
+        miss_mask = isnan.(gdata)
+        active_cols = Int[]
 
-            if any(isnan, gdata)
-                T_g = size(gdata, 1)
-                if T_g >= 4 && n_vars >= 2
-                    r_use = max(min(r, n_vars - 1, T_g - 1), 1)
-                    p_use = max(min(p, T_g ÷ 3), 1)
-                    dfm_result = estimate_nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
-                                                      max_iter=50, tol=T(1e-3))
-                    gdata = Matrix{T}(dfm_result.X_sm)
-                end
-                # Guard any residual NaN (e.g., short T_g < 4 or univariate n_vars == 1)
-                if any(isnan, gdata)
-                    gtimes = @view pd_aligned.time_id[gidx_s]
-                    for j in 1:n_vars
-                        _interpolate_column!(view(gdata, :, j), gtimes)
+        for j in 1:n_vars
+            col = @view gdata[:, j]
+            if all(isnan, col)
+                gm = global_means[j]
+                gm === nothing && throw(DataValidationError(
+                    "balance_panel: variable '$(pd_aligned.varnames[j])' is entirely missing across all entities"))
+                col .= binary_cols[j] ? (gm >= T(0.5) ? one(T) : zero(T)) : gm
+            else
+                obs_v = filter(isfinite, col)
+                if length(obs_v) >= 2 && std(obs_v) > T(1e-10)
+                    push!(active_cols, j)
+                elseif any(isnan, col)
+                    # Constant or single-observation column: fill with observed constant
+                    fill_v = obs_v[1]
+                    @inbounds for i in eachindex(col)
+                        isnan(col[i]) && (col[i] = fill_v)
                     end
                 end
             end
-            new_data[gidx_s, :] = gdata
+        end
+
+        if !isempty(active_cols) && any(isnan, @view gdata[:, active_cols])
+            T_g = size(gdata, 1)
+            n_act = length(active_cols)
+            if T_g >= 4 && n_act >= 2
+                sub = gdata[:, active_cols]
+                # Determine numerical rank on mean-centered active columns
+                sub_fill = copy(sub)
+                for jj in 1:n_act
+                    cv = filter(isfinite, @view sub_fill[:, jj])
+                    m_jj = isempty(cv) ? zero(T) : mean(cv)
+                    @inbounds for ii in 1:T_g
+                        isnan(sub_fill[ii, jj]) && (sub_fill[ii, jj] = m_jj)
+                    end
+                    sub_fill[:, jj] .-= m_jj
+                end
+                sv = svdvals(sub_fill)
+                rank_eff = isempty(sv) || sv[1] == zero(T) ? 0 :
+                           count(s -> s > T(1e-8) * sv[1], sv)
+                p_use = max(min(p, T_g ÷ 3), 1)
+                if rank_eff >= 1 && T_g > p_use + 1
+                    r_use = clamp(min(r, rank_eff, n_act - 1, T_g - 1), 1, n_act - 1)
+                    dfm_res = _estimate_nowcast_dfm_core(sub, n_act, 0; r=r_use, p=p_use,
+                                                         max_iter=50, tol=T(1e-3),
+                                                         strict_init=false,
+                                                         warn_nonconvergence=false)
+                    gdata[:, active_cols] = Matrix{T}(dfm_res.X_sm)
+                end
+            elseif T_g >= 4 && n_act == 1
+                j = active_cols[1]
+                gdata[:, j] = _balance_univariate_kalman(@view(gdata[:, j]), gtimes;
+                                                         preserve_binary=preserve_binary,
+                                                         is_binary=binary_cols[j])
+            end
+            # Guard any residual NaN
+            if any(isnan, @view gdata[:, active_cols])
+                for j in active_cols
+                    any(isnan, @view gdata[:, j]) && _interpolate_column!(view(gdata, :, j), gtimes)
+                end
+            end
+        end
+
+        @inbounds for j in 1:n_vars, i in 1:size(gdata, 1)
+            if miss_mask[i, j]
+                val = gdata[i, j]
+                if binary_cols[j]
+                    val = val >= T(0.5) ? one(T) : zero(T)
+                end
+                new_data[gidx_s[i], j] = val
+            end
+        end
+    end
+    return new_data
+end
+
+"""
+    balance_panel(pd::PanelData; method=:dfm, scope=:global, window=nothing,
+                  min_periods=1, r=3, p=2, preserve_binary=true,
+                  tol=1e-12, max_iter=500) -> PanelData
+
+Balance a [`PanelData`](@ref) container using either imputation (`:dfm`) or
+non-imputing structural alignment (`:intersect`, `:inner`, `:complete_groups`, `:pad_nan`).
+
+# Arguments
+- `pd::PanelData`: input panel data (may be unbalanced or contain `NaN`/`Inf`).
+
+# Keyword Arguments
+- `method::Symbol=:dfm`: balancing mode:
+  - `:dfm`: align onto common periods and impute missing cells using either
+    cross-entity two-way FE + common-factor EM-PCA (`scope=:global`, default)
+    or within-entity dynamic factor smoothing (`scope=:within_entity`).
+  - `:intersect` / `:inner`: non-imputing intersection of observed periods across
+    surviving entities (dropping disjoint entities only when global overlap is empty).
+  - `:complete_groups`: non-imputing filter retaining only entities observed across
+    every period in `window` (or full sample time grid when `window === nothing`).
+  - `:pad_nan`: non-imputing expansion onto the full sorted `G × T` Cartesian grid,
+    inserting `NaN` rows for missing `(group, time)` pairs and propagating `group_names`,
+    `time_labels`, and entity-level `cohort_id`.
+- `scope::Symbol=:global`: imputation scope for `method=:dfm` (`:global` or `:within_entity`).
+- `window=nothing`: optional inclusive period filter (`Pair`, integer range/vector, or `nothing`).
+- `min_periods::Int=1`: minimum period count required for an entity to be retained.
+- `r::Int=3`: number of common factors for `method=:dfm`.
+- `p::Int=2`: factor VAR lag order for `method=:dfm` (`scope=:within_entity`).
+- `preserve_binary::Bool=true`: keep imputed cells of binary `{0, 1}` columns strictly in `{0, 1}`.
+- `tol::Real=1e-12`: convergence tolerance for `scope=:global` EM-PCA.
+- `max_iter::Int=500`: maximum EM-PCA iterations for `scope=:global`.
+
+# Returns
+New balanced `PanelData` with `isbalanced(pd_bal) == true`.
+
+# Examples
+```julia
+pd = xtset(df, :id, :t)
+pd_bal = balance_panel(pd; r=2, p=1)
+pd_sub = balance_panel(pd; method=:intersect)
+pd_pad = balance_panel(pd; method=:pad_nan)
+```
+"""
+function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
+                       scope::Symbol=:global,
+                       window=nothing,
+                       min_periods::Int=1,
+                       r::Int=3, p::Int=2,
+                       preserve_binary::Bool=true,
+                       tol::Real=1e-12,
+                       max_iter::Int=500) where {T}
+    method in (:dfm, :intersect, :inner, :complete_groups, :pad_nan) ||
+        throw(ArgumentError("method must be :dfm, :intersect, :inner, :complete_groups, or :pad_nan, got :$method"))
+    scope in (:global, :within_entity) ||
+        throw(ArgumentError("scope must be :global or :within_entity, got :$scope"))
+    min_periods >= 1 || throw(ArgumentError("min_periods must be >= 1, got $min_periods"))
+    if method == :dfm
+        r >= 1 || throw(ArgumentError("r must be >= 1, got $r"))
+        p >= 1 || throw(ArgumentError("p must be >= 1, got $p"))
+        (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be finite and > 0, got $tol"))
+        max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+    end
+    (pd.n_groups == 0 || pd.T_obs == 0) &&
+        throw(DataValidationError("balance_panel: panel has no observations"))
+
+    pd_w = if window === nothing
+        pd
+    else
+        wmask = _panel_window_mask(pd, window)
+        any(wmask) || throw(DataValidationError("balance_panel: no observations fall inside window=$window"))
+        _panel_subset_rows(pd, wmask)
+    end
+
+    if method == :intersect || method == :inner
+        return _panel_align_intersect(pd_w; min_periods=min_periods)
+    elseif method == :complete_groups
+        target_times = Set{Int}(unique(pd_w.time_id))
+        length(target_times) >= min_periods ||
+            throw(DataValidationError("balance_panel: window has $(length(target_times)) period(s) < min_periods ($min_periods)"))
+        group_tsets = [Set{Int}() for _ in 1:pd_w.n_groups]
+        @inbounds for i in 1:pd_w.T_obs
+            push!(group_tsets[pd_w.group_id[i]], pd_w.time_id[i])
+        end
+        keep_g = Set{Int}(g for g in 1:pd_w.n_groups if issubset(target_times, group_tsets[g]))
+        isempty(keep_g) &&
+            throw(DataValidationError("balance_panel: no entities are observed across all $(length(target_times)) target period(s)"))
+        keep_rows = Bool[pd_w.group_id[i] in keep_g for i in 1:pd_w.T_obs]
+        return _panel_subset_rows(pd_w, keep_rows)
+    elseif method == :pad_nan
+        return _panel_pad_nan(pd_w; min_periods=min_periods)
+    end
+
+    # Step 1: Align entities onto a common time-period set
+    pd_aligned = _panel_align_intersect(pd_w; min_periods=min_periods)
+
+    # Step 2: Replace ±Inf with NaN and impute if needed
+    new_data = copy(pd_aligned.data)
+    @inbounds for i in eachindex(new_data)
+        isinf(new_data[i]) && (new_data[i] = T(NaN))
+    end
+
+    if any(isnan, new_data)
+        if scope == :global
+            _panel_global_dfm_impute!(new_data, pd_aligned, r, p;
+                                      preserve_binary=preserve_binary,
+                                      tol=T(tol), max_iter=max_iter)
+        else
+            _panel_within_dfm_impute!(new_data, pd_aligned, r, p;
+                                      preserve_binary=preserve_binary)
         end
     end
 
@@ -593,12 +1116,23 @@ function _panel_varindex(pd::PanelData, var::Union{Int,Symbol,AbstractString})
 end
 
 """
-    panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> Vector{T}
+    panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+              step::Symbol=:unit) -> Vector{T}
 
-Compute within-group lag of variable `var` by `k` periods.
+Compute within-group lag of variable `var` by `k` periods, returning a vector of
+length `T_obs` with `NaN` where the lag is unavailable.
 
-Returns a vector of length `T_obs` with NaN where the lag is unavailable
-(first `k` observations per group, or when there is a time gap).
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lag.
+- `k::Int=1`: non-negative lag order.
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` matches exact `time_id - k`; `:auto`
+  delegates to [`lag_data`](@ref) for multi-year cadence and `time_labels` gap awareness).
+
+# Returns
+- `Vector{T}`: within-entity lagged values aligned to `pd`'s rows.
 
 # Examples
 ```julia
@@ -607,9 +1141,14 @@ lag1_y = panel_lag(pd, :y, 1)    # L.y
 lag4_y = panel_lag(pd, :y, 4)    # L4.y
 ```
 """
-function panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+function panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                   step::Symbol=:unit) where {T<:AbstractFloat}
     k >= 0 || throw(ArgumentError("Lag order k must be non-negative, got $k"))
+    step in (:unit, :auto) || throw(ArgumentError("step must be :unit or :auto, got :$step"))
     col = _panel_varindex(pd, var)
+    if step == :auto
+        return vec(lag_data(pd, k; vars=[col], step=:auto, drop_na=false, keep_original=false).data)
+    end
     result = fill(T(NaN), pd.T_obs)
 
     group_times = Dict{Int, Vector{Tuple{Int,Int}}}()
@@ -637,10 +1176,23 @@ function panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::I
 end
 
 """
-    panel_lead(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) -> Vector{T}
+    panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+               step::Symbol=:unit) -> Vector{T}
 
-Compute within-group lead of variable `var` by `k` periods.
-NaN where the lead is unavailable.
+Compute within-group lead of variable `var` by `k` periods, returning a vector of
+length `T_obs` with `NaN` where the lead is unavailable.
+
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lead.
+- `k::Int=1`: non-negative lead order.
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` matches exact `time_id + k`; `:auto`
+  delegates to [`lead_data`](@ref) for multi-year cadence and `time_labels` gap awareness).
+
+# Returns
+- `Vector{T}`: within-entity lead values aligned to `pd`'s rows.
 
 # Examples
 ```julia
@@ -648,9 +1200,14 @@ pd = load_example(:ddcg)
 lead1_y = panel_lead(pd, :y, 1)  # F.y
 ```
 """
-function panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+function panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                    step::Symbol=:unit) where {T<:AbstractFloat}
     k >= 0 || throw(ArgumentError("Lead order k must be non-negative, got $k"))
+    step in (:unit, :auto) || throw(ArgumentError("step must be :unit or :auto, got :$step"))
     col = _panel_varindex(pd, var)
+    if step == :auto
+        return vec(lead_data(pd, k; vars=[col], step=:auto, drop_na=false, keep_original=false).data)
+    end
     result = fill(T(NaN), pd.T_obs)
 
     group_times = Dict{Int, Vector{Tuple{Int,Int}}}()
@@ -678,20 +1235,40 @@ function panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::
 end
 
 """
-    panel_diff(pd::PanelData{T}, var::Union{String,Symbol}) -> Vector{T}
+    panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+               step::Symbol=:unit) -> Vector{T}
 
-Compute within-group first difference: `D.var = var_t - var_{t-1}`.
-NaN at the first observation of each group or when there is a time gap.
+Compute within-group `k`-period difference `var_t - var_{t-k}` with `NaN` at
+missing lags or calendar gaps.
+
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to difference.
+- `k::Int=1`: positive lag span for differencing.
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` matches exact `time_id - k`; `:auto`
+  delegates to [`diff_data`](@ref) for multi-year cadence and `time_labels` gap awareness).
+
+# Returns
+- `Vector{T}`: within-entity differenced values aligned to `pd`'s rows.
 
 # Examples
 ```julia
 pd = load_example(:ddcg)
-d_dem = panel_diff(pd, :dem)  # D.dem (switching indicator)
+d_dem = panel_diff(pd, :dem)      # D.dem (switching indicator)
+d4_y = panel_diff(pd, :y, 4)      # 4-period difference
 ```
 """
-function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) where {T<:AbstractFloat}
+function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                    step::Symbol=:unit) where {T<:AbstractFloat}
+    k >= 1 || throw(ArgumentError("Difference lag k must be >= 1, got $k"))
+    step in (:unit, :auto) || throw(ArgumentError("step must be :unit or :auto, got :$step"))
     col = _panel_varindex(pd, var)
-    lag_vals = panel_lag(pd, var, 1)
+    if step == :auto
+        return vec(diff_data(pd; k=k, order=1, vars=[col], step=:auto, drop_na=false).data)
+    end
+    lag_vals = panel_lag(pd, col, k; step=:unit)
     result = fill(T(NaN), pd.T_obs)
     for i in 1:pd.T_obs
         if isfinite(lag_vals[i]) && isfinite(pd.data[i, col])
@@ -702,92 +1279,134 @@ function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) whe
 end
 
 """
-    add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> PanelData{T}
+    add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                  step::Symbol=:unit) -> PanelData{T}
 
 Return a new [`PanelData`](@ref) container with a within-entity `k`-period lagged column
-named `"lag{k}_{var}"` appended.
+named `"lag{k}_{var}"` appended and its `vardesc` populated.
 
 # Arguments
 - `pd::PanelData{T}`: input panel data container.
 - `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lag.
-- `k::Int=1`: lag order (positive integer; missing periods are filled with `NaN`).
+- `k::Int=1`: non-negative lag order (missing periods are filled with `NaN`).
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` or `:auto`; see [`panel_lag`](@ref)).
 
 # Returns
 - `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
-function add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+function add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                       step::Symbol=:unit) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
-    lag_col = panel_lag(pd, col, k)
-    varname = "lag$(k)_$(pd.varnames[col])"
-    _append_panel_column(pd, lag_col, varname)
+    lag_col = panel_lag(pd, col, k; step=step)
+    orig = pd.varnames[col]
+    varname = "lag$(k)_$(orig)"
+    base_desc = get(pd.vardesc, orig, orig)
+    col_desc = step == :auto ? "Lag $(k) (auto step) of $(base_desc)" : "Lag $(k) of $(base_desc)"
+    _append_panel_column(pd, lag_col, varname, col_desc)
 end
 
 """
-    add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> PanelData{T}
+    add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                   step::Symbol=:unit) -> PanelData{T}
 
 Return a new [`PanelData`](@ref) container with a within-entity `k`-period lead column
-named `"lead{k}_{var}"` appended.
+named `"lead{k}_{var}"` appended and its `vardesc` populated.
 
 # Arguments
 - `pd::PanelData{T}`: input panel data container.
 - `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lead.
-- `k::Int=1`: lead order (positive integer; out-of-range periods are filled with `NaN`).
+- `k::Int=1`: non-negative lead order (out-of-range periods are filled with `NaN`).
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` or `:auto`; see [`panel_lead`](@ref)).
 
 # Returns
 - `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
-function add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+function add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                        step::Symbol=:unit) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
-    lead_col = panel_lead(pd, col, k)
-    varname = "lead$(k)_$(pd.varnames[col])"
-    _append_panel_column(pd, lead_col, varname)
+    lead_col = panel_lead(pd, col, k; step=step)
+    orig = pd.varnames[col]
+    varname = "lead$(k)_$(orig)"
+    base_desc = get(pd.vardesc, orig, orig)
+    col_desc = step == :auto ? "Lead $(k) (auto step) of $(base_desc)" : "Lead $(k) of $(base_desc)"
+    _append_panel_column(pd, lead_col, varname, col_desc)
 end
 
 """
-    add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) -> PanelData{T}
+    add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                   step::Symbol=:unit) -> PanelData{T}
 
-Return a new [`PanelData`](@ref) container with a within-entity first-differenced column
-named `"d_{var}"` appended.
+Return a new [`PanelData`](@ref) container with a within-entity `k`-period differenced
+column named `"d_{var}"` (for `k == 1`) or `"d{k}_{var}"` (for `k > 1`) appended and
+its `vardesc` populated.
 
 # Arguments
 - `pd::PanelData{T}`: input panel data container.
 - `var::Union{Int,Symbol,AbstractString}`: column index or variable name to difference.
+- `k::Int=1`: positive lag span for differencing.
+
+# Keyword Arguments
+- `step::Symbol=:unit`: cadence mode (`:unit` or `:auto`; see [`panel_diff`](@ref)).
 
 # Returns
 - `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
-function add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) where {T<:AbstractFloat}
+function add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1;
+                        step::Symbol=:unit) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
-    diff_col = panel_diff(pd, col)
-    varname = "d_$(pd.varnames[col])"
-    _append_panel_column(pd, diff_col, varname)
+    diff_col = panel_diff(pd, col, k; step=step)
+    orig = pd.varnames[col]
+    varname = k == 1 ? "d_$(orig)" : "d$(k)_$(orig)"
+    base_desc = get(pd.vardesc, orig, orig)
+    col_desc = step == :auto ? "Difference lag $(k) (auto step) of $(base_desc)" : "Difference lag $(k) of $(base_desc)"
+    _append_panel_column(pd, diff_col, varname, col_desc)
 end
 
-function _append_panel_column(pd::PanelData{T}, col::Vector{T}, name::String) where {T<:AbstractFloat}
+function _append_panel_column(pd::PanelData{T}, col::Vector{T}, name::String,
+                              desc::Union{Nothing,String}=nothing) where {T<:AbstractFloat}
+    name in pd.varnames && throw(ArgumentError(
+        "Column '$name' already exists in PanelData; duplicate panel column names are not allowed"))
     new_data = hcat(pd.data, col)
     new_varnames = [pd.varnames; name]
     new_tcode = [pd.tcode; 1]
+    new_vd = copy(pd.vardesc)
+    desc !== nothing && (new_vd[name] = desc)
     PanelData{T}(new_data, new_varnames, pd.frequency, new_tcode,
                  copy(pd.group_id), copy(pd.time_id),
                  pd.cohort_id === nothing ? nothing : copy(pd.cohort_id),
                  copy(pd.group_names),
                  pd.n_groups, pd.n_vars + 1, pd.T_obs, isbalanced(pd),
-                 pd.desc, copy(pd.vardesc), copy(pd.source_refs),
+                 pd.desc, new_vd, copy(pd.source_refs),
                  pd.time_labels === nothing ? nothing : copy(pd.time_labels))
 end
 
 """
-    balance_series(ts::TimeSeriesData; method=:dfm, r=3, p=2) -> TimeSeriesData
+    balance_series(ts::TimeSeriesData; method=:dfm, r=3, p=2, preserve_binary=true) -> TimeSeriesData
 
-Fill missing values (`NaN`) in a [`TimeSeriesData`](@ref) container using DFM nowcasting.
+Fill missing values (`NaN` or `±Inf`) in a [`TimeSeriesData`](@ref) container.
+
+For univariate series (`n_vars == 1`), routes through the local-linear-trend
+Kalman smoother ([`estimate_local_linear_trend`](@ref)) so trending series are
+recovered without zero-mean stationary pull. For multivariate series (`n_vars >= 2`),
+uses dynamic factor model Kalman smoothing ([`estimate_nowcast_dfm`](@ref)) on
+non-constant columns while preserving binary `{0, 1}` columns when
+`preserve_binary=true`.
 
 # Arguments
-- `ts::TimeSeriesData`: input multivariate time-series container (returned unchanged if no `NaN` values exist).
+- `ts::TimeSeriesData`: input time-series container (returned unchanged if all entries are finite).
 
 # Keyword Arguments
-- `method::Symbol=:dfm`: balancing method (currently `:dfm` dynamic factor model smoother).
-- `r::Int=3`: number of latent dynamic factors (clamped to `1:min(n_vars-1, T_obs-1)`).
+- `method::Symbol=:dfm`: balancing method (`:dfm`).
+- `r::Int=3`: number of latent dynamic factors (clamped to available rank).
 - `p::Int=2`: VAR lag order for factor dynamics (clamped to `1:(T_obs ÷ 3)`).
+- `preserve_binary::Bool=true`: keep imputed cells of binary `{0, 1}` columns strictly in `{0, 1}`.
+
+# Returns
+- `TimeSeriesData{T}`: balanced time-series container with finite entries.
 
 # Examples
 ```julia
@@ -797,7 +1416,8 @@ ts_bal = balance_series(ts; r=2)
 ```
 """
 function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
-                        r::Int=3, p::Int=2) where {T}
+                        r::Int=3, p::Int=2,
+                        preserve_binary::Bool=true) where {T}
     method == :dfm || throw(ArgumentError("method must be :dfm, got :$method"))
 
     if !any(!isfinite, ts.data)
@@ -808,17 +1428,67 @@ function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
     @inbounds for i in eachindex(work)
         isinf(work[i]) && (work[i] = T(NaN))
     end
-
+    miss_mask = isnan.(work)
     n_vars = ts.n_vars
-    r_use = min(r, n_vars - 1, ts.T_obs - 1)
-    r_use = max(r_use, 1)
-    p_use = min(p, ts.T_obs ÷ 3)
-    p_use = max(p_use, 1)
+    binary_cols = Bool[preserve_binary && _panel_is_binary_col(@view work[:, j]) for j in 1:n_vars]
 
-    dfm_result = estimate_nowcast_dfm(work, n_vars, 0; r=r_use, p=p_use,
-                              max_iter=50, tol=T(1e-3))
+    for j in 1:n_vars
+        any(isfinite, @view work[:, j]) || throw(DataValidationError(
+            "balance_series: variable '$(ts.varnames[j])' is entirely missing"))
+    end
 
-    TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,
+    if n_vars == 1
+        work[:, 1] = _balance_univariate_kalman(@view(work[:, 1]), ts.time_index;
+                                                preserve_binary=preserve_binary,
+                                                is_binary=binary_cols[1])
+        return TimeSeriesData{T}(work, copy(ts.varnames), ts.frequency,
+                                 copy(ts.tcode), copy(ts.time_index), ts.T_obs, ts.n_vars,
+                                 ts.desc, copy(ts.vardesc), copy(ts.source_refs), copy(ts.dates))
+    end
+
+    # Multivariate path: separate constant/single-obs columns from varying columns
+    active_cols = Int[]
+    for j in 1:n_vars
+        obs_v = filter(isfinite, @view work[:, j])
+        if length(obs_v) >= 2 && std(obs_v) > T(1e-10)
+            push!(active_cols, j)
+        elseif any(isnan, @view work[:, j])
+            fill_v = obs_v[1]
+            @inbounds for i in 1:ts.T_obs
+                isnan(work[i, j]) && (work[i, j] = fill_v)
+            end
+        end
+    end
+
+    if length(active_cols) >= 2 && ts.T_obs >= 4
+        sub = work[:, active_cols]
+        n_act = length(active_cols)
+        p_use = max(min(p, ts.T_obs ÷ 3), 1)
+        r_use = clamp(min(r, n_act - 1, ts.T_obs - 1), 1, n_act - 1)
+        dfm_result = _estimate_nowcast_dfm_core(sub, n_act, 0; r=r_use, p=p_use,
+                                                max_iter=50, tol=T(1e-3),
+                                                strict_init=false,
+                                                warn_nonconvergence=false)
+        work[:, active_cols] = Matrix{T}(dfm_result.X_sm)
+    elseif length(active_cols) == 1
+        j = active_cols[1]
+        work[:, j] = _balance_univariate_kalman(@view(work[:, j]), ts.time_index;
+                                                preserve_binary=preserve_binary,
+                                                is_binary=binary_cols[j])
+    end
+
+    for j in 1:n_vars
+        any(isnan, @view work[:, j]) && _interpolate_column!(view(work, :, j), ts.time_index)
+        if binary_cols[j]
+            @inbounds for i in 1:ts.T_obs
+                if miss_mask[i, j]
+                    work[i, j] = work[i, j] >= T(0.5) ? one(T) : zero(T)
+                end
+            end
+        end
+    end
+
+    TimeSeriesData{T}(work, copy(ts.varnames), ts.frequency,
                       copy(ts.tcode), copy(ts.time_index), ts.T_obs, ts.n_vars,
                       ts.desc, copy(ts.vardesc), copy(ts.source_refs), copy(ts.dates))
 end

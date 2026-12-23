@@ -2,22 +2,6 @@
 
 Cross-spectral analysis measures frequency-by-frequency comovement, phase lead-lag timing, and amplitude gain between two stationary time series, alongside the exact frequency response of linear macroeconomic filters. This page documents [`cross_spectrum`](@ref), its convenience extractors ([`coherence`](@ref), [`phase`](@ref), [`gain`](@ref)), and analytical filter transfer functions ([`transfer_function`](@ref)).
 
-```@setup xspec_ana
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-sub = dropna(qd[:, ["GDPC1", "UNRATE", "CPIAUCSL"]])
-mat = to_matrix(sub)
-gdp_g   = 100.0 .* diff(log.(mat[:, 1]))
-d_unemp = diff(mat[:, 2])
-cpi_inf = 100.0 .* diff(log.(mat[:, 3]))
-
-# Known bivariate lag benchmark: y_t = 1.5 x_{t-2} + noise (gain 1.5, phase -2ω)
-pair_sim = dgp_lagged_pair(rng; d=2, gain=1.5, T=256)
-x_lead, y_lag = pair_sim.x, pair_sim.y
-```
-
 ## Syntax
 
 ```julia
@@ -37,16 +21,22 @@ r_tf          = transfer_function(filter::Symbol; lambda=1600, K=12, h=8, n_freq
 
 ## Quick Start
 
-Estimate the cross-spectrum between quarterly U.S. real GDP growth (`GDPC1`) and quarterly unemployment changes (`UNRATE`) from `:fred_qd`:
+Estimate cross-spectra from `:fred_qd` pairing quarterly U.S. real GDP growth (`GDPC1`) with quarterly unemployment changes (`UNRATE`) and with quarterly CPI inflation (`CPIAUCSL`):
 
 ```@example xspec_ana
+using MacroEconometricModels, Random
+
+qd = load_example(:fred_qd)
+sub = dropna(qd[:, ["GDPC1", "UNRATE", "CPIAUCSL"]])
+mat = to_matrix(sub)
+gdp_g   = 100.0 .* diff(log.(mat[:, 1]))
+d_unemp = diff(mat[:, 2])
+cpi_inf = 100.0 .* diff(log.(mat[:, 3]))
+
 cs_okun = cross_spectrum(gdp_g, d_unemp; window=:hann, segment_length=64, overlap=0.5)
+fig_cross = plot_result(cs_okun)
 report(cs_okun)
-```
 
-Compute the cross-spectrum between real GDP growth and quarterly CPI inflation (`CPIAUCSL`) over the same postwar U.S. sample:
-
-```@example xspec_ana
 cs_inf = cross_spectrum(gdp_g, cpi_inf; window=:hann, segment_length=64, overlap=0.5)
 report(cs_inf)
 ```
@@ -90,6 +80,12 @@ In `cs_okun` above, real GDP growth and unemployment changes exhibit strong squa
 On the calibrated two-period lagged system ``y_t = 1.5 x_{t-2} + \varepsilon_t`` (`pair_sim`), Welch cross-spectral estimation recovers high coherence, amplitude gain near `1.5`, and a linear phase slope of ``-2\omega`` across the signal band. The convenience extractors [`coherence`](@ref), [`phase`](@ref), and [`gain`](@ref) return `(freq, values)` tuples directly for custom frequency-band calculations:
 
 ```@example xspec_ana
+rng = Xoshiro(2026)
+
+# Known bivariate lag benchmark: y_t = 1.5 x_{t-2} + noise (gain 1.5, phase -2ω)
+pair_sim = dgp_lagged_pair(rng; d=2, gain=1.5, T=256)
+x_lead, y_lag = pair_sim.x, pair_sim.y
+
 cs_pair = cross_spectrum(x_lead, y_lag; window=:hann, segment_length=64, overlap=0.5)
 freqs, coh_v = coherence(x_lead, y_lag; window=:hann, segment_length=64, overlap=0.5)
 _, phs_v     = phase(x_lead, y_lag; window=:hann, segment_length=64, overlap=0.5)
@@ -103,6 +99,7 @@ Comparing the frequency responses of `:hp`, `:baxter_king`, and `:hamilton` clar
 
 ```@example xspec_ana
 tf_hp = transfer_function(:hp; lambda=1600)
+fig_tf = plot_result(tf_hp)
 report(tf_hp)
 ```
 

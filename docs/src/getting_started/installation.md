@@ -126,7 +126,7 @@ warranty()
 conditions()
 ```
 
-Provenance and license terms for all 13 bundled example datasets are documented in `DATA_LICENSES.md` and summarized in [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets) and [Panel Benchmark Datasets](@ref panel_datasets).
+Provenance and license terms for all bundled example datasets are documented in `DATA_LICENSES.md` and summarized in [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets) and [Panel Benchmark Datasets](@ref panel_datasets).
 
 ## Next Steps
 

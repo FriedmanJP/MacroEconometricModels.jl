@@ -111,11 +111,14 @@ nc       = nowcast_gdfm(gdfm_fit, X_ragged)
 
 **After (`v2.0.0`)**:
 
-```julia
-ir_lp    = irf(lp_fit)
-ir_pvar  = irf(pvar_fit, 12; method=:oirf)
-ir_favar = irf(favar_fit, 20; space=:panel)
-nc       = nowcast(gdfm_fit, X_ragged)
+```@example migv2
+using MacroEconometricModels
+qd     = load_example(:fred_qd)
+raw    = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
+d      = apply_tcode(raw)
+lp_fit = estimate_lp(to_matrix(d), 3, 8; varnames=varnames(d))
+ir_lp  = irf(lp_fit)
+report(ir_lp)
 ```
 
 ## Canonical Cross-Pillar Keywords
@@ -161,23 +164,15 @@ check      = reproduce(ir, m)   # ReproReport verifying bit-for-bit match
 
 Run this self-contained empirical check on quarterly US FRED-QD data to confirm verb-first naming (`filter_hp`, `test_adf`, `estimate_var`), pure generic `irf` with `n_boot` and `seed`, `StatsAPI.coeftable`, and `ReproManifest` v2 capture:
 
-```@setup migv2
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-```
-
 ```@example migv2
-qd  = load_example(:fred_qd)
-raw = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
-d   = apply_tcode(raw)
 hp  = filter_hp(log.(to_vector(raw, :GDPC1)); lambda=1600.0)
 adf = test_adf(to_vector(d, :GDPC1); trend=:constant)
 report(adf)
 ```
 
 ```@example migv2
-m  = estimate_var(d, 2)
-ir = irf(m, 12; method=:cholesky, ci_method=:bootstrap, n_boot=50, seed=2026)
+m   = estimate_var(d, 2)
+ir  = irf(m, 12; method=:cholesky, ci_method=:bootstrap, n_boot=50, seed=2026)
 report(ir)
 ```
 

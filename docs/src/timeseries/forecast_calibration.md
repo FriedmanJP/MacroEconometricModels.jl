@@ -2,9 +2,22 @@
 
 Regression-based forecast calibration diagnostics test whether point forecasts are unbiased, weakly efficient, and informationally complete relative to competing forecasts. This page covers the Mincer–Zarnowitz efficiency regression (`test_mincer_zarnowitz`) and the Harvey–Leybourne–Newbold forecast encompassing test (`test_encompassing`) with heteroskedasticity- and autocorrelation-consistent inference; probabilistic density calibration (CRPS and PIT histograms) is provided via `growth_at_risk` in [Quantile Factor Models](@ref quantile_factors).
 
-```@setup fccal
+## Syntax
+
+```julia
+# Mincer-Zarnowitz unbiasedness and weak-efficiency regression
+mz  = test_mincer_zarnowitz(actual, fc; lags=0, kernel=:bartlett)
+
+# Harvey-Leybourne-Newbold regression-based forecast encompassing test
+enc = test_encompassing(actual, fc1, fc2; lags=0, kernel=:bartlett)
+```
+
+## Quick Start
+
+Run the Mincer–Zarnowitz efficiency regression on expanding-window `AR(2)` forecasts of U.S. real GDP growth [mccracken_ng2020](@cite), and test whether `AR(2)` encompasses all predictive information contained in the no-change random walk using `test_encompassing`:
+
+```@example fccal
 using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
 
 # Quarterly US real GDP growth (FRED-QD GDPC1, percent log-diff through 2019Q4)
 qd  = load_example(:fred_qd)
@@ -21,33 +34,9 @@ for t in (length(gdp) - 79):length(gdp)
 end
 actual = gdp[end - 79:end]
 
-# Synthetic biased and noisy benchmark illustrating Mincer-Zarnowitz rejection
-y_syn  = randn(rng, 100)
-fc_syn = 0.25 .+ 0.75 .* y_syn .+ 0.40 .* randn(rng, 100)
-```
-
-## Syntax
-
-```julia
-# Mincer-Zarnowitz unbiasedness and weak-efficiency regression
-mz  = test_mincer_zarnowitz(actual, fc; lags=0, kernel=:bartlett)
-
-# Harvey-Leybourne-Newbold regression-based forecast encompassing test
-enc = test_encompassing(actual, fc1, fc2; lags=0, kernel=:bartlett)
-```
-
-## Quick Start
-
-Run the Mincer–Zarnowitz efficiency regression on the expanding-window `AR(2)` forecasts of U.S. real GDP growth [mccracken_ng2020](@cite):
-
-```@example fccal
 mz_ar = test_mincer_zarnowitz(actual, f_ar2; lags=0)
 report(mz_ar)
-```
 
-Test whether the `AR(2)` forecast encompasses all predictive information contained in the no-change random walk using `test_encompassing`:
-
-```@example fccal
 enc_ar_rw = test_encompassing(actual, f_ar2, f_rw; lags=0)
 report(enc_ar_rw)
 ```
@@ -87,6 +76,12 @@ where:
 When a forecast carries both a constant level bias and attenuation slope (``a \ne 0, b \ne 1``), `test_mincer_zarnowitz` strongly rejects weak efficiency:
 
 ```@example fccal
+rng = Xoshiro(2026)
+
+# Synthetic biased and noisy benchmark illustrating Mincer-Zarnowitz rejection
+y_syn  = randn(rng, 100)
+fc_syn = 0.25 .+ 0.75 .* y_syn .+ 0.40 .* randn(rng, 100)
+
 mz_syn = test_mincer_zarnowitz(y_syn, fc_syn; lags=0)
 report(mz_syn)
 ```
@@ -104,16 +99,13 @@ Reversing the order of forecasts checks whether the simpler historical mean enco
 
 ```@example fccal
 enc_mean_ar = test_encompassing(actual, f_mean, f_ar2; lags=0)
+fig = plot_result(mz_ar)
 report(enc_mean_ar)
 ```
 
 Whereas `AR(2)` encompasses the random walk (`enc_ar_rw` fails to reject ``b_2 = 0``), the historical mean decisively fails to encompass `AR(2)` (`enc_mean_ar` rejects ``b_2 = 0``), confirming that autoregressive dynamics contribute statistically significant predictive content beyond the expanding mean.
 
-Visualizing the Mincer–Zarnowitz regression line against the 45-degree perfect-calibration benchmark:
-
-```julia
-plot_result(mz_ar, actual, f_ar2)
-```
+The figure below plots the Mincer–Zarnowitz regression line against the 45-degree perfect-calibration benchmark.
 
 ![Mincer-Zarnowitz forecast efficiency regression diagnostic](../assets/plots/mincer_zarnowitz.svg)
 ![Mincer-Zarnowitz forecast efficiency regression diagnostic (dark)](../assets/plots/mincer_zarnowitz_dark.svg)

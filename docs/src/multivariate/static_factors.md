@@ -21,9 +21,10 @@ sc  = scree_plot_data(fm)
 
 ## Quick Start
 
-```@setup fac_static
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202627)
+Select the number of static factors on the 20-series `FRED-MD` panel using the eigenvalue-ratio and growth-ratio criteria of [ahn_horenstein2013](@citet), then estimate a three-factor static PCA model:
+
+```@example fac_static
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 panel_cols = [
@@ -35,16 +36,10 @@ panel_cols = [
 # Balanced pre-pandemic monthly window (1989-01 to 2018-12) after FRED tcode transforms
 md_sub = apply_tcode(md[361:720, panel_cols])
 X_md = md_sub.data[3:end, :]
-```
 
-Select the number of static factors on the 20-series `FRED-MD` panel using the eigenvalue-ratio and growth-ratio criteria of [ahn_horenstein2013](@citet), then estimate a three-factor static PCA model:
-
-```@example fac_static
 ah = select_factors(X_md, 8; method=:ahn_horenstein)
 report(ah)
-```
 
-```@example fac_static
 fm = estimate_factors(X_md, 3; standardize=true, varnames=panel_cols)
 report(fm)
 ```
@@ -73,6 +68,7 @@ Determining the static rank ``r`` combines three complementary statistical metho
 
 ```@example fac_static
 ed = select_factors(X_md, 8; method=:onatski_ed)
+fig_fm = plot_result(fm)
 report(ed)
 ```
 
@@ -102,6 +98,7 @@ Calling [`forecast`](@ref) on a fitted `FactorModel` estimates an auxiliary VAR(
 
 ```@example fac_static
 fc_fm = forecast(fm, 6; p=2, ci_method=:theoretical, conf_level=0.68)
+fig_fc = plot_result(fc_fm; n_obs=4)
 report(fc_fm)
 ```
 

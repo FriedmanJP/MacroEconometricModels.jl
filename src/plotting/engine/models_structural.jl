@@ -277,8 +277,10 @@ of a fitted state-space model, plus a `conf_level` (`±z·√smoothed_cov`, defa
 to overlay (defaults to the state that the `obs`-th observation loads on, or state 1).
 """
 function plot_result(ss::StateSpaceModel{T}; obs::Int=1, state::Union{Int,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     z_ci = T(_conf_z(lv))
     pct = _ci_pct(lv)
@@ -306,13 +308,20 @@ function plot_result(ss::StateSpaceModel{T}; obs::Int=1, state::Union{Int,Nothin
         ])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:ss.T_obs)
+    dlabels = _slice_plot_dates(dates, ss.T_obs; stored_dates=ss.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
     id = _next_plot_id("ss_level")
     series = _series_json(["Observed", "Filtered", "Smoothed"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[3], _PLOT_SERIES[2]];
                           keys=["obs", "filt", "smth"], dash=["", "4,3", ""])
     bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_SERIES[2])\",\"name\":\"$(pct)% CI\"}]"
-    js = _render_line_js(id, data_json, series; bands_json=bands, integer_x=true,
-                         xlabel="Period", ylabel=ss.n_obs == 1 ? "Value" : "Series $obs")
+    js = _render_line_js(id, data_json, series; bands_json=bands,
+                         x_ticks_json=x_ticks_json, regions_json=regions_json,
+                         integer_x=(dlabels === nothing),
+                         xlabel=xlab, ylabel=ss.n_obs == 1 ? "Value" : "Series $obs")
     panel = _PanelSpec(id, "Filtered vs smoothed level ($(pct)% band)", js)
     isempty(title) && (title = "State-Space Model — level estimates")
     p = _make_plot([panel]; title=title, ncols=1)

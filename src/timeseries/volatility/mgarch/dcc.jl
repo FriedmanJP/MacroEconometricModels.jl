@@ -302,6 +302,7 @@ margins are held fixed inside the `(a,b)` objective — they are NOT re-estimate
   computing consistent correlation targeting `Ŝ(a, b) = corr(T⁻¹ Σ q*ₜ q*'ₜ)` inside the
   second-stage objective.
 - `max_iter::Int=2000`: Maximum optimizer iterations (ForwardDiff L-BFGS with Nelder–Mead fallback).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - [`MGARCHModel`](@ref) with `kind = :dcc`, a time-varying `R::Array{T,3}`, and
@@ -316,11 +317,13 @@ Rt = correlations(m)     # n×n×T time-varying correlations
 ```
 """
 function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
-                      correction::Symbol=:none, max_iter::Int=2000) where {T<:AbstractFloat}
+                      correction::Symbol=:none, max_iter::Int=2000,
+                      dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     correction in (:none, :aielli) ||
         throw(ArgumentError("correction must be :none or :aielli, got :$correction"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     Ymat, Tn, n = _mgarch_validate(Y)
+    dts = _coerce_model_dates(dates; len=Tn)
     margins, mu, D, z, resid = _fit_margins(Ymat, p, q)
 
     Qbar = _uncentered_Q(z)
@@ -381,7 +384,7 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
 
     MGARCHModel{T}(Ymat, mu, margins, H, R, Rbar_store, ab,
                    ["a", "b"], param_vcov, loglik, aic_val, bic_val,
-                   :dcc, correction, :none, converged, n)
+                   :dcc, correction, :none, converged, n, dts)
 end
 
 estimate_dcc(Y::AbstractMatrix, p::Int=1, q::Int=1; kwargs...) = estimate_dcc(Float64.(Y), p, q; kwargs...)

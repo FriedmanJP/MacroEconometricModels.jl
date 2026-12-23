@@ -2,11 +2,6 @@
 
 The multivariate simulation suite generates ground-truth dynamic macro systems across Gaussian, non-Gaussian, and heteroskedastic VAR/SVAR ([`dgp_var`](@ref), [`dgp_nongaussian_var`](@ref), [`dgp_heteroskedastic_var`](@ref)), non-fundamental SVARMA ([`dgp_ssvarma`](@ref)), cointegrated VECM, Panel VAR, ARDL, NARDL, and PMG ([`dgp_vecm`](@ref), [`dgp_cointreg`](@ref), [`dgp_panel_var`](@ref), [`dgp_ardl`](@ref), [`dgp_nardl`](@ref), [`dgp_pmg`](@ref)), dynamic, mixed-frequency, quantile, and infinite-dimensional factor panels ([`dgp_dynamic_factors`](@ref), [`dgp_mixed_frequency_panel`](@ref), [`dgp_quantile_factors`](@ref), [`dgp_qfavar`](@ref), [`dgp_infinite_gdfm`](@ref)), multivariate GARCH ([`dgp_mgarch`](@ref)), local projections ([`dgp_lp_iv`](@ref), [`dgp_state_dependent_var`](@ref)), and structural observables ([`dgp_pce_draws`](@ref), [`dgp_dsge_observed`](@ref)), paired with closed-form `true_*` population moments.
 
-```@setup dgp_mv
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -54,6 +49,8 @@ dgp_dsge_observed(rng, y_clean; H=nothing, trends=nothing, seed=nothing)
 Simulate a 3-variable stationary VAR(1) via `dgp_var`, wrap the output in `TimeSeriesData`, estimate the VAR, and inspect the recovered parameters and Cholesky impulse responses (which benchmark against `true_var_irf(sim_v.A, sim_v.B0, 8)`):
 
 ```@example dgp_mv
+using MacroEconometricModels, Random
+rng   = Xoshiro(2026)
 sim_v = dgp_var(rng; T=400, burn=200)
 ts_v  = TimeSeriesData(sim_v.Y; varnames=["y1", "y2", "y3"], frequency=Quarterly)
 fit_v = estimate_var(ts_v, 1)

@@ -271,8 +271,8 @@ function Base.show(io::IO, r::RASResult)
         "Dimensions"         "$(size(r.X, 1)) × $(size(r.X, 2))";
         "Converged"          _yesno(r.converged);
         "Iterations"         r.iterations;
-        "Max |row residual|" _fmt(max_u);
-        "Max |col residual|" _fmt(max_v);
+        "Max |row residual|" _fmt_diag(max_u);
+        "Max |col residual|" _fmt_diag(max_v);
     ]
     _pretty_table(io, spec;
         title="RAS / Matrix Balancing Result",
@@ -358,10 +358,10 @@ function Base.show(io::IO, eq::BFEquilibrium)
         "Profit share" => _fmt(eq.profit_share),
         "Converged"    => _yesno(eq.converged),
         "Iterations"   => eq.iterations,
-        "Residual"     => _fmt(eq.residual),
+        "Residual"     => _fmt_diag(eq.residual),
     ]
     warn = eq.converged ? nothing :
-        "WARNING: Equilibrium solver did not converge (residual = $(_fmt(eq.residual)))."
+        "WARNING: Equilibrium solver did not converge (residual = $(_fmt_diag(eq.residual)))."
     _estimation_header(io, "BFEquilibrium — Baqaee–Farhi Equilibrium (technology & allocative)", left, right;
         banner_warning=warn)
 

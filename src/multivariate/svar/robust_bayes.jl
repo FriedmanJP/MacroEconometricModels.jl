@@ -249,6 +249,7 @@ function _n2_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestric
 
     has_narrative = _has_narrative(restrictions)
     U_white = if has_narrative
+        restrictions = _resolve_narrative_restrictions(restrictions, model.dates, model.p, size(model.U, 1))
         _validate_narrative_sample(restrictions, size(model.U, 1))
         Matrix{T}((L \ model.U')')
     else
@@ -467,6 +468,7 @@ function _draws_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
          _C1_from_B(model.B, n, model.p) : nothing
     has_zeros = !isempty(restrictions.zeros)
     if _has_narrative(restrictions)
+        restrictions = _resolve_narrative_restrictions(restrictions, model.dates, model.p, size(model.U, 1))
         _validate_narrative_sample(restrictions, size(model.U, 1))
     end
 
@@ -621,6 +623,7 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
          _C1_from_B(model.B, n, model.p) : nothing
     has_narrative = _has_narrative(restrictions)
     U_white = if has_narrative
+        restrictions = _resolve_narrative_restrictions(restrictions, model.dates, model.p, size(model.U, 1))
         _validate_narrative_sample(restrictions, size(model.U, 1))
         Matrix{T}((L \ model.U')')
     else

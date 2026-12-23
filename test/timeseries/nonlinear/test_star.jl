@@ -373,7 +373,7 @@ end
         ts = TimeSeriesData(y; varname="y", dates=dates_vec)
 
         ms = estimate_star(ts, 1; type=:lstr1)
-        @test ms.dates == dates_vec
+        @test ms.dates == dates_vec[2:end]
         s_star = sprint(show, ms)
         @test occursin("Sample (adjusted)", s_star)
         @test occursin("1970Q2 – 2019Q4", s_star)
@@ -381,11 +381,11 @@ end
         @test !occursin(r"\b(true|false)\b", s_star)
 
         mt = estimate_setar(ts, 1)
-        @test mt.dates == dates_vec
+        @test mt.dates == dates_vec[2:end]
         @test occursin("1970Q2 – 2019Q4", sprint(show, mt))
 
         mms = estimate_ms_ar(ts, 1)
-        @test mms.dates == dates_vec
+        @test mms.dates == dates_vec[2:end]
         s_ms = sprint(show, mms)
         @test occursin("1970Q2 – 2019Q4", s_ms)
         @test !occursin(r"\b(true|false)\b", s_ms)

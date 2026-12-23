@@ -86,7 +86,7 @@ Multi-view plot of a panel container. Unknown `view` throws (plotrule C5).
 function plot_result(d::PanelData{T};
                      view::Symbol=:lines,
                      vars::Union{AbstractVector,Nothing}=nothing,
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      max_vars::Int=6, max_groups::Int=0,
                      quantiles::AbstractVector{<:Real}=[0.1, 0.25, 0.5, 0.75, 0.9],
                      highlight::Union{AbstractVector,Nothing}=nothing,
@@ -106,7 +106,7 @@ function plot_result(d::PanelData{T};
     elseif view === :scatter
         return _panel_scatter(d, vars, demean, fit, ncols, title, save_path)
     elseif view === :quantiles
-        return _panel_quantiles(d, vars, Float64.(quantiles), max_vars, ncols, title, save_path)
+        return _panel_quantiles(d, vars, dates, Float64.(quantiles), max_vars, ncols, title, save_path)
     elseif view === :spaghetti
         return _panel_spaghetti(d, vars, highlight, dates,
                                 _panel_max_groups(view, max_groups),
@@ -135,7 +135,7 @@ function _panel_lines(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::I
     n_groups_plot = min(n_groups_total, max_groups)
     groups_to_plot = unique_groups[1:n_groups_plot]
 
-    x_ticks_json, xlabel = _panel_date_axis(dates, unique_times)
+    x_ticks_json, xlabel = _panel_date_axis(d, dates, unique_times)
 
     panels = _PanelSpec[]
     for vi in var_idxs
@@ -170,19 +170,34 @@ function _panel_lines(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::I
     _noted_plot(panels, title, ncols, join(notes, " "), save_path)
 end
 
-# Date-axis tick map for the time-based panel views (:lines/:spaghetti/:groups).
-function _panel_date_axis(dates::Union{Vector{String},Nothing}, unique_times::Vector{Int})
-    dates === nothing && return ("null", "Time")
-    length(dates) == length(unique_times) || throw(ArgumentError(
-        "dates length ($(length(dates))) must match the number of unique time ids " *
-        "($(length(unique_times)))"))
-    (_x_ticks_json(unique_times, dates), "Date")
+# Date-axis tick map for the time-based panel views (:lines/:spaghetti/:groups/:quantiles).
+function _panel_date_axis(d::PanelData, dates::Union{AbstractVector,Nothing}, unique_times::Vector{Int})
+    if dates !== nothing
+        dvec = _coerce_date_labels(dates; frequency=d.frequency)
+        dvec === nothing && return ("null", "Time")
+        length(dvec) == length(unique_times) || throw(ArgumentError(
+            "dates length ($(length(dvec))) must match the number of unique time ids " *
+            "($(length(unique_times)))"))
+        return (_x_ticks_json(unique_times, dvec), "Date")
+    elseif d.time_labels !== nothing && length(d.time_labels) == length(d.time_id) && !isempty(unique_times)
+        tmap = Dict{Int,String}()
+        for r in eachindex(d.time_id)
+            tid = d.time_id[r]
+            haskey(tmap, tid) || (tmap[tid] = _format_date(d.time_labels[r], d.frequency))
+        end
+        if all(t -> haskey(tmap, t), unique_times)
+            return (_x_ticks_json(unique_times, String[tmap[t] for t in unique_times]), "Date")
+        end
+    elseif !isempty(unique_times) && (d.frequency == Yearly || all(t -> 1000 <= t <= 3000, unique_times))
+        return (_x_ticks_json(unique_times, String[string(t) for t in unique_times]), "Date")
+    end
+    return ("null", "Time")
 end
 
 # -----------------------------------------------------------------------------
 # :quantiles — cross-sectional quantile fan over time
 # -----------------------------------------------------------------------------
-function _panel_quantiles(d::PanelData{T}, vars, qs::Vector{Float64}, max_vars::Int,
+function _panel_quantiles(d::PanelData{T}, vars, dates, qs::Vector{Float64}, max_vars::Int,
                           ncols::Int, title::String, save_path) where {T}
     all(q -> 0 <= q <= 1, qs) || throw(ArgumentError("quantiles must lie in [0,1]"))
     n_vars_shown = min(d.n_vars, max_vars)
@@ -190,6 +205,7 @@ function _panel_quantiles(d::PanelData{T}, vars, qs::Vector{Float64}, max_vars::
 
     idx_map, unique_groups, unique_times = _panel_index(d)
     nt = length(unique_times); nq = length(qs)
+    x_ticks_json, xlabel = _panel_date_axis(d, dates, unique_times)
 
     panels = _PanelSpec[]
     for vi in var_idxs
@@ -214,7 +230,8 @@ function _panel_quantiles(d::PanelData{T}, vars, qs::Vector{Float64}, max_vars::
         fan_data = _fan_data_json(Q, qs, central; xvals=unique_times)
         fan_bands = _fan_bands_json(qs; color=_PLOT_SERIES[1])
         js = _render_fan_js(id, fan_data, fan_bands; central_label="Median",
-                            xlabel="Time", ylabel=d.varnames[vi])
+                            x_ticks_json=x_ticks_json, integer_x=(x_ticks_json == "null"),
+                            xlabel=xlabel, ylabel=d.varnames[vi])
         push!(panels, _PanelSpec(id, d.varnames[vi], js))
     end
 
@@ -245,7 +262,7 @@ function _panel_spaghetti(d::PanelData{T}, vars, highlight, dates, max_groups::I
     rest = [g for g in 1:n_groups_total if !(g in hl_pos)]
     order = vcat([g for g in hl_pos if g <= n_groups_total], rest)[1:n_groups_plot]
 
-    x_ticks_json, xlabel = _panel_date_axis(dates, unique_times)
+    x_ticks_json, xlabel = _panel_date_axis(d, dates, unique_times)
 
     panels = _PanelSpec[]
     for vi in var_idxs
@@ -289,7 +306,7 @@ function _panel_groups(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::
     n_groups_plot = min(n_groups_total, max_groups)
     groups_to_plot = unique_groups[1:n_groups_plot]
 
-    x_ticks_json, xlabel = _panel_date_axis(dates, unique_times)
+    x_ticks_json, xlabel = _panel_date_axis(d, dates, unique_times)
     vnames = String[d.varnames[vi] for vi in var_idxs]
     vcolors = _colors_for(vnames)
     eff_ncols = max(1, ncols <= 0 ? (n_groups_plot <= 2 ? 1 : min(n_groups_plot, 3)) : ncols)

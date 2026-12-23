@@ -2,21 +2,6 @@
 
 Smooth-transition autoregressive models (`estimate_star`) generalize sharp threshold models by blending two linear autoregressive regimes through a continuous weight function ``G(s_t; \gamma, c) \in [0, 1]``. This page covers logistic (`:lstr1`, `:lstr2`) and exponential (`:estr`) STAR estimation, the Luukkonen–Saikkonen–Teräsvirta LM3 linearity test (`test_star_linearity`), Teräsvirta sequential transition selection (`type=:auto`), and multi-step bootstrap forecasting (`forecast`).
 
-```@setup stargrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Asymmetric logistic STAR(1) DGP (recession vs expansion persistence)
-y_lstar = dgp_regime_switching(rng; kind=:lstar, phi_lo=0.75, phi_hi=0.15,
-                               c_lo=0.7, c_hi=-0.7, gamma=4.0, c=0.0,
-                               d=1, sigma=0.3, T=200, burn=60).y
-
-# Symmetric exponential STAR(1) DGP (inner mean-reversion band vs outer dynamics)
-y_estr = dgp_regime_switching(rng; kind=:estr, phi_lo=0.80, phi_hi=0.10,
-                              c_lo=0.0, c_hi=0.0, gamma=2.0, c=0.0,
-                              d=1, sigma=0.35, T=220, burn=60).y
-```
-
 ## Syntax
 
 ```julia
@@ -36,17 +21,24 @@ fc = forecast(m, h; n_sim=1000, conf_level=DEFAULT_CI_MACRO,
 
 ## Quick Start
 
-Test linearity with the third-order Taylor LM3 test (`test_star_linearity`):
+Test linearity of US monthly industrial production growth (`INDPRO` from `:fred_md` [mccracken_ng2016](@cite)) at transition delay ``d = 2`` with the third-order Taylor LM3 test (`test_star_linearity`), following Teräsvirta and Anderson's (1992) business-cycle LSTAR application:
 
 ```@example stargrp
-lm3 = test_star_linearity(y_lstar, 1; d=1)
+using MacroEconometricModels, Dates, Random
+
+md_pre = load_example(:fred_md)[1:732, :]
+y_ip_ts = TimeSeriesData(100.0 .* diff(log.(md_pre[:, "INDPRO"]));
+                         varname="INDPRO_g", frequency=Monthly,
+                         dates=collect(Date(1959, 2, 1):Month(1):Date(2019, 12, 1)))
+
+lm3 = test_star_linearity(to_vector(y_ip_ts), 1; d=2)
 report(lm3)
 ```
 
-Select the transition family automatically via Teräsvirta's sequential F-test hierarchy (`type=:auto`) and fit the model by nonlinear least squares:
+Fit an asymmetric first-order logistic smooth-transition autoregression (`type=:lstr1`, delay ``d = 2``) by profiled nonlinear least squares:
 
 ```@example stargrp
-m_lstr = estimate_star(y_lstar, 1; d=1, type=:auto, n_gamma=10, n_c=10, max_iter=500)
+m_lstr = estimate_star(y_ip_ts, 1; d=2, type=:lstr1, n_gamma=12, n_c=12, max_iter=1000)
 report(m_lstr)
 ```
 
@@ -78,30 +70,30 @@ where:
 
 ## Empirical Usage
 
-### Exponential Smooth-Transition Estimation
+### Exponential Smooth-Transition on the Term Spread
 
-Whereas logistic `:lstr1` transitions separate low and high states asymmetrically (e.g., recessions versus expansions), exponential `:estr` transitions treat large positive and large negative deviations symmetrically (e.g., real exchange-rate arbitrage bands around equilibrium):
+Whereas logistic `:lstr1` transitions separate low and high states asymmetrically (contractions versus expansions in industrial production), exponential `:estr` transitions treat large positive and large negative deviations symmetrically. Fitting `type=:estr` to the quarterly 10-year minus 3-month Treasury term spread (`GS10 - TB3MS` from `:fred_qd` [mccracken_ng2020](@cite), 1959Q1–2019Q4) centers the transition cleanly at the yield-curve inversion threshold (``\hat{c} \approx -0.01`` percentage points, ``\hat{\gamma} \approx 1.06``):
 
 ```@example stargrp
-m_estr = estimate_star(y_estr, 1; d=1, type=:estr, n_gamma=10, n_c=10, max_iter=500)
+qd_pre = load_example(:fred_qd)[1:244, :]
+y_spread_ts = TimeSeriesData(qd_pre[:, "GS10"] .- qd_pre[:, "TB3MS"];
+                             varname="TERM_SPREAD", frequency=Quarterly,
+                             dates=collect(Date(1959, 1, 1):Month(3):Date(2019, 10, 1)))
+
+m_estr = estimate_star(y_spread_ts, 2; d=1, type=:estr, n_gamma=12, n_c=12, max_iter=1000)
 report(m_estr)
 ```
 
-The fitted `:estr` specification recovers the high persistence inside the equilibrium band (`Regime 1`) and rapid mean reversion when ``|y_{t-1} - \hat{c}|`` becomes large (`Regime 2`).
+The fitted `:estr` specification cleanly separates cyclical momentum around flat or mildly inverted spreads (`Regime 1`, near ``s_t \approx \hat{c}``) from steady AR(1) mean reversion when the yield curve is strongly steepened or deeply inverted (`Regime 2`), with well-conditioned standard errors across both regimes. Passing `type=:auto` instead applies Teräsvirta's sequential F-test hierarchy (`sel_pvalues`) automatically.
 
 ### Multi-Step Bootstrap Forecasting
 
-Because expectations of nonlinear functions differ from functions of expectations (``\mathbb{E}[G(y_{t+h-d})] \ne G(\mathbb{E}[y_{t+h-d}])``), `forecast` iterates self-exciting STAR models forward via residual resampling across `n_sim` paths and computes empirical predictive means and bands:
+Because expectations of nonlinear functions differ from functions of expectations (``\mathbb{E}[G(y_{t+h-d})] \ne G(\mathbb{E}[y_{t+h-d}])``), `forecast` iterates self-exciting STAR models forward via residual resampling across `n_sim` paths and computes empirical predictive means and bands, while `plot_result(m_lstr; view=:transition)` visualizes the fitted logistic transition curve ``G(s_t; \hat{\gamma}, \hat{c})``:
 
 ```@example stargrp
-fc_star = forecast(m_lstr, 6; n_sim=500, rng=Xoshiro(21))
+fc_star = forecast(m_lstr, 6; n_sim=400, rng=Xoshiro(21))
+fig = plot_result(m_lstr; view=:transition)
 report(fc_star)
-```
-
-Visualizing the fitted logistic transition curve ``G(s_t; \hat{\gamma}, \hat{c})`` against the empirical support of ``s_t``:
-
-```julia
-plot_result(m_lstr; view=:transition)
 ```
 
 ![STAR fitted smooth transition weight function](../assets/plots/nonlinear_star_transition.svg)

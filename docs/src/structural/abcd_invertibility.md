@@ -2,16 +2,6 @@
 
 Structural VAR identification assumes that the econometrician can recover the structural shocks of a dynamic stochastic general equilibrium model from current and past histories of a finite set of observables. **MacroEconometricModels.jl** maps linear perturbation and heterogeneous-agent solutions into canonical ABCD state-space form (`to_abcd`), tests Poor Man's Invertibility and Rosenbrock transmission zeros (`check_invertibility`), constructs the steady-state Kalman innovations representation (`innovations_representation`), evaluates finite-horizon shock recoverability (`shock_recoverability`), decomposes finite-lag SVAR truncation distortions (`compare_dsge_svar_irf`), and searches candidate observable subsets for invertible combinations (`search_invertible_observables`).
 
-```@setup abcd_inv
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-sw = Presets.smets_wouters_2007()
-sw_sol = solve(sw; method=:gensys)
-sw_lvl_obs = [:y, :c, :inve, :w, :pinf, :r, :lab]
-sw_grw_obs = [:dy, :dc, :dinve, :dw, :pinfobs, :robs, :labobs]
-```
-
 ## Syntax
 
 ```julia
@@ -33,25 +23,46 @@ pvar  = population_var(abcd::ABCDSystem, p::Int; n_obs_effective=1000, unit_root
 audit = compare_dsge_svar_irf(abcd::ABCDSystem, p::Int=4, horizon::Int=20;
                               identification=:best_rotation, n_obs_effective=1000,
                               unit_root_damping=1e-5, rcond_tol=1e-12)
-srch  = search_invertible_observables(sol, k; candidates=..., must_include=Symbol[],
+srch  = search_invertible_observables(sol, k; candidates=cand_list, must_include=Symbol[],
                                       target_shocks=1:nshocks(sol), max_combinations=2000,
                                       reduction=:minimal, abcd_tol=1e-10, tol=1e-8, rcond_tol=1e-12)
 ```
 
 ## Quick Start
 
-Extract the minimal ABCD state-space representation of the medium-scale New Keynesian model of [smets_wouters2007](@citet) on its seven level macroeconomic observables and report the system dimensions:
+Extract the minimal ABCD state-space representation of the 4-quarter fiscal-foresight DSGE economy of [leeper_walker_yang2013](@citet) observing output and tax rates (`[:y, :tau]`), where `CanonicalLagLeadPass` automatically augments the anticipated shock `eps_news[t - 4]` into a four-state news chain, and test whether structural shocks are recoverable from current and past histories of output and taxes alone:
 
 ```@example abcd_inv
-sw_abcd = to_abcd(sw_sol, sw_lvl_obs; reduction=:minimal)
-report(sw_abcd)
-```
+using MacroEconometricModels
 
-Test whether structural shocks are recoverable from current and past histories of those seven level series:
+lwy = @model LeeperWalkerYangFF linear=true begin
+    @parameters begin
+        rho_y   = 0.75
+        rho_tau = 0.60
+        phi_tau = 0.35
+        rho_c   = 0.70
+        psi_cy  = 0.55
+        psi_ct  = 0.15
+        beta_b  = 0.95
+        theta_q = 0.80
+        psi_y   = 0.30
+    end
+    @variables y, tau, c, q_b
+    @shocks eps_y, eps_news
+    @equations begin
+        :tax    => tau[t] = rho_tau * tau[t - 1] + eps_news[t - 4]
+        :output => y[t]   = rho_y * y[t - 1] - phi_tau * tau[t] + eps_y[t]
+        :consum => c[t]   = rho_c * c[t - 1] + psi_cy * y[t] - psi_ct * tau[t]
+        :bond   => q_b[t] = beta_b * 𝔼[q_b[t + 1]] - theta_q * tau[t] + psi_y * y[t]
+    end
+end
+lwy_sol = solve(lwy; method=:gensys)
 
-```@example abcd_inv
-sw_inv_lvl = check_invertibility(sw_abcd)
-report(sw_inv_lvl)
+lwy_abcd = to_abcd(lwy_sol, [:y, :tau]; reduction=:minimal)
+report(lwy_abcd)
+
+lwy_inv = check_invertibility(lwy_abcd)
+report(lwy_inv)
 ```
 
 ## Model Specification
@@ -90,53 +101,54 @@ where:
 
 ## Empirical Usage
 
-### Level versus First-Differenced Observables
+### Forward-Looking Asset Prices Restore Invertibility
 
-While the seven level observables of [smets_wouters2007](@citet) satisfy Poor Man's Invertibility strictly (``\rho(M) < 1``), replacing levels with first-differenced growth rates (`dy`, `dc`, `dinve`, `dw`) places a transmission zero on the unit circle, rendering the growth-rate representation borderline non-invertible:
+Because taxes move only four quarters after the legislative news shock `eps_news`, neither output nor consumption nor current tax rates react on impact, leaving ``D`` rank-deficient (`:non_invertible_singular_D`). Replacing `tau` with the forward-looking bond price `q_b` (which discounts the entire expected future tax stream) restores full rank and strict invertibility (``\rho(M) < 1``):
 
 ```@example abcd_inv
-sw_inv_grw = check_invertibility(sw_sol, sw_grw_obs)
-report(sw_inv_grw)
+lwy_inv_qb = check_invertibility(lwy_sol, [:y, :q_b]; reduction=:minimal)
+report(lwy_inv_qb)
 ```
 
 ### Innovations Representation
 
-Solving the steady-state discrete algebraic Riccati equation via `innovations_representation` maps any `ABCDSystem` (invertible or non-invertible) to its unique Wold innovations state space:
+Solving the steady-state discrete algebraic Riccati equation via `innovations_representation` maps the non-invertible fiscal-foresight `ABCDSystem` to its unique minimum-phase Wold innovations state space:
 
 ```@example abcd_inv
-sw_innov = innovations_representation(sw_abcd)
-report(sw_innov)
+lwy_innov = innovations_representation(lwy_abcd)
+report(lwy_innov)
 ```
 
 ### Shock Recoverability
 
-Evaluating `shock_recoverability` reports the Kalman-smoother ``R_j^2(h)`` profile across structural shocks and future observation leads:
+Evaluating `shock_recoverability` reports the Kalman-smoother ``R_j^2(h)`` profile across structural shocks and future observation leads: for `[:y, :tau]`, the contemporaneous recoverability of `eps_news` is ``R^2(0) = 0`` through lead ``h = 3`` and jumps cleanly to ``R^2(4) = 1`` once tax realizations arrive four quarters later:
 
 ```@example abcd_inv
-sw_rec = shock_recoverability(sw_abcd; max_lead=8)
-report(sw_rec)
+lwy_rec = shock_recoverability(lwy_abcd; max_lead=6)
+report(lwy_rec)
 ```
 
 ### Finite-Lag SVAR Distortion Audit
 
-Even when an economy is strictly invertible, estimating a finite-lag ``\text{VAR}(p)`` introduces lag-truncation bias relative to the population ``\text{VAR}(\infty)`` [ravenna2007](@cite). Run `compare_dsge_svar_irf` to separate non-invertibility error (DSGE versus Wold innovations), finite-lag truncation error (Wold versus population ``\text{VAR}(p)``), and total impulse-response distortion:
+Even after accounting for Wold innovations, estimating a finite-lag ``\text{VAR}(p)`` introduces lag-truncation bias relative to the population ``\text{VAR}(\infty)`` [ravenna2007](@cite). Run `compare_dsge_svar_irf` to separate non-invertibility error (DSGE versus Wold innovations), finite-lag truncation error (Wold versus population ``\text{VAR}(p)``), and total impulse-response distortion:
 
 ```@example abcd_inv
-sw_audit = compare_dsge_svar_irf(sw_abcd, 4, 16)
-report(sw_audit)
+lwy_audit = compare_dsge_svar_irf(lwy_abcd, 4, 16)
+report(lwy_audit)
 ```
 
 ### Observable Subset Search
 
-When designing an empirical SVAR, `search_invertible_observables` ranks candidate size-``k`` observable combinations by invertibility status, worst-case contemporaneous recoverability ``\min_j R_j^2(0)``, spectral radius ``\rho``, and conditioning of ``D``:
+When designing an empirical SVAR, `search_invertible_observables` ranks candidate size-``k`` observable combinations by invertibility status, worst-case contemporaneous recoverability ``\min_j R_j^2(0)``, spectral radius ``\rho``, and conditioning of ``D``. Holding output fixed (`must_include=[:y]`), the search ranks `[:y, :q_b]` first as the unique invertible pair:
 
 ```@example abcd_inv
-cands = [:y, :c, :inve, :w, :pinf, :r, :lab, :k]
-srch = search_invertible_observables(sw_sol, 7; candidates=cands, max_combinations=20)
-report(srch; max_rows=8)
+srch = search_invertible_observables(lwy_sol, 2;
+    candidates=[:y, :tau, :c, :q_b],
+    must_include=[:y])
+report(srch)
 ```
 
-Converting `sw_abcd` via `to_state_space(to_dsge_state_space(sw_abcd))` produces a standard `StateSpaceModel` compatible with Kalman filtering, smoothing, and log-likelihood evaluation.
+Converting `lwy_abcd` via `to_state_space(to_dsge_state_space(lwy_abcd))` produces a standard `StateSpaceModel` compatible with Kalman filtering, smoothing, and log-likelihood evaluation. For larger medium-scale New Keynesian invertibility comparisons (for example, levels versus first-differenced growth rates), pre-packaged specifications such as `Presets.smets_wouters_2007()` follow the identical workflow.
 
 ## Options
 

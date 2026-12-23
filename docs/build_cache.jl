@@ -25,7 +25,7 @@ const BC_DOCS_DIR  = @__DIR__
 const BC_ROOT_DIR  = normpath(joinpath(BC_DOCS_DIR, ".."))
 const BC_SRC_DOCS  = joinpath(BC_DOCS_DIR, "src")
 const BC_CACHE_DIR = joinpath(BC_DOCS_DIR, ".doccache")
-const BC_CACHE_VER = "v2.0-doccache-2"
+const BC_CACHE_VER = "v2.0-doccache-3"
 
 const _BC_WARN_RE = r"(?:^|\n)\s*(?:┌\s*Warning:|Warning:)"
 const _BC_UNCONVERGED_RE = r"^\s*Converged\s+No\s*$|(?:\s{2,}|^\s*)Converged:?\s+No(?:\s{2,}|\s*$)"m
@@ -283,8 +283,8 @@ end
 
 function _bc_extract_outputs(result, buffer::IOBuffer, sandbox::Module)::Dict{String,String}
     out = Dict{String,String}()
+    s = _bc_remove_sandbox(Documenter.sanitise(buffer), sandbox)
     if result === nothing
-        s = _bc_remove_sandbox(Documenter.sanitise(buffer), sandbox)
         !isempty(s) && (out["text/plain"] = s)
         return out
     end
@@ -303,6 +303,13 @@ function _bc_extract_outputs(result, buffer::IOBuffer, sandbox::Module)::Dict{St
             sval = _bc_remove_sandbox(sval, sandbox)
         end
         out[ms] = sval
+    end
+    if !isempty(s)
+        if isempty(out)
+            out["text/plain"] = s
+        else
+            out["__stdout__"] = s
+        end
     end
     return out
 end
@@ -410,7 +417,7 @@ function evaluate_page_to_cache(
             end
             if !b.continued && !occursin(r"#\s*lint:\s*allow-warn\b", code_to_run)
                 cap_str = String(take!(captured_io))
-                plain_str = get(outputs, "text/plain", "")
+                plain_str = get(outputs, "__stdout__", "") * "\n" * get(outputs, "text/plain", "")
                 for s_chk in (cap_str, plain_str)
                     if occursin(_BC_WARN_RE, s_chk)
                         m_w = match(r"(?:^|\n)\s*((?:┌\s*Warning:|Warning:)[^\n]*)", s_chk)
@@ -622,7 +629,7 @@ function warm_doc_cache!(;
         entries = _load_cached_page(cpath)
         for (bidx, ent) in enumerate(entries)
             occursin(r"#\s*lint:\s*allow-warn\b", ent.raw_code) && continue
-            plain_str = get(ent.outputs, "text/plain", "")
+            plain_str = get(ent.outputs, "__stdout__", "") * "\n" * get(ent.outputs, "text/plain", "")
             if occursin(_BC_WARN_RE, plain_str)
                 m_w = match(r"(?:^|\n)\s*((?:┌\s*Warning:|Warning:)[^\n]*)", plain_str)
                 w_msg = m_w === nothing ? "Warning detected" : strip(m_w.captures[1])
@@ -696,11 +703,20 @@ function Documenter.Selectors.runner(::Type{CachedExampleBlocks}, node, page, do
         push!(content, Documenter.MarkdownAST.Node(Documenter.MarkdownAST.CodeBlock("julia", entry.input_code)))
     end
     if !isempty(entry.outputs)
+        stdout_str = get(entry.outputs, "__stdout__", "")
+        if !isempty(stdout_str)
+            push!(content, Documenter.MarkdownAST.Node(
+                Documenter.MultiOutputElement(Dict{MIME,Any}(MIME"text/plain"() => stdout_str))
+            ))
+        end
         mdict = Dict{MIME,Any}()
         for (k, v) in entry.outputs
+            k == "__stdout__" && continue
             mdict[MIME(k)] = v
         end
-        push!(content, Documenter.MarkdownAST.Node(Documenter.MultiOutputElement(mdict)))
+        if !isempty(mdict)
+            push!(content, Documenter.MarkdownAST.Node(Documenter.MultiOutputElement(mdict)))
+        end
     end
     node.element = Documenter.MultiOutput(x)
     append!(node.children, content)

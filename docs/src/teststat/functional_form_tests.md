@@ -2,33 +2,6 @@
 
 Linear regression and autoregressive models assume additive functional form, independent innovations after dynamic filtering, well-conditioned regressors, and absence of dominant high-leverage outliers. This page documents Ramsey's RESET specification test (`test_reset`), the BDS nonlinear independence test (`test_bds`), multicollinearity and observation-influence diagnostics (`vif`, `influence_stats`), and nested-model likelihood-ratio and Lagrange-multiplier tests (`test_lr`, `test_lm`).
 
-```@setup functional_form_tests
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202654)
-
-# Benchmark 1: Mroz (1987) working women's log-wage regression (N = 428)
-cs_col(d::CrossSectionData, name::AbstractString) =
-    d.data[:, findfirst(==(name), d.varnames)]
-mroz = load_example(:mroz)
-mroz_w = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "age"])
-y_w = cs_col(mroz_w, "lwage")
-educ_c  = (cs_col(mroz_w, "educ") .- 12.0) ./ 4.0
-exper_d = (cs_col(mroz_w, "exper") .- 13.0) ./ 10.0
-exper_d2 = exper_d .^ 2
-X_lin  = hcat(ones(length(y_w)), educ_c, exper_d)
-X_quad = hcat(X_lin, exper_d2)
-m_lin  = estimate_reg(y_w, X_lin;  varnames=["const", "educ_c", "exper_d"])
-m_quad = estimate_reg(y_w, X_quad; varnames=["const", "educ_c", "exper_d", "exper_d2"])
-
-# Benchmark 2: FRED-QD quarterly U.S. real GDP growth (T = 267 >= 200 for BDS)
-qd = load_example(:fred_qd)
-gdpc1 = filter(!isnan, to_vector(qd, "GDPC1"))
-dgdp = 400.0 .* diff(log.(gdpc1))
-ar1 = estimate_ar(dgdp, 1; method=:mle)
-ar2 = estimate_ar(dgdp, 2; method=:mle)
-e_ar2 = residuals(ar2)
-```
-
 ## Syntax
 
 ```julia
@@ -51,18 +24,30 @@ r_lm  = test_lm(m1, m2)
 Test the linear Mincer wage specification `m_lin` (`lwage ~ educ + exper` on `:mroz` [mroz1987](@cite)) for omitted nonlinear terms using Ramsey's RESET test (`test_reset`):
 
 ```@example functional_form_tests
+using MacroEconometricModels, DataFrames
+
+mroz = load_example(:mroz)
+mroz_w = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "age"])
+y_w = mroz_w[:, "lwage"]
+educ_c  = (mroz_w[:, "educ"] .- 12.0) ./ 4.0
+exper_d = (mroz_w[:, "exper"] .- 13.0) ./ 10.0
+X_lin = hcat(ones(length(y_w)), educ_c, exper_d)
+m_lin = estimate_reg(y_w, X_lin; varnames=["const", "educ_c", "exper_d"])
+
 report(test_reset(m_lin; powers=2:3))
 ```
 
-Test the AR(2) residuals of U.S. quarterly real GDP growth (``T = 267 \ge 200``) for neglected nonlinear dependence via `test_bds`:
+Test the AR(2) residuals of U.S. quarterly real GDP growth (``T = 267 \ge 200``) for neglected nonlinear dependence via `test_bds`, and compare nested AR(1) and AR(2) maximum-likelihood fits with `test_lr`:
 
 ```@example functional_form_tests
+qd = load_example(:fred_qd)
+gdpc1 = filter(!isnan, to_vector(qd, "GDPC1"))
+dgdp = 400.0 .* diff(log.(gdpc1))
+ar1 = estimate_ar(dgdp, 1; method=:mle)
+ar2 = estimate_ar(dgdp, 2; method=:mle)
+e_ar2 = residuals(ar2)
+
 report(test_bds(e_ar2; m=2:5, eps_frac=0.7))
-```
-
-Compare nested AR(1) and AR(2) maximum-likelihood fits on U.S. GDP growth with `test_lr`:
-
-```@example functional_form_tests
 report(test_lr(ar1, ar2))
 ```
 
@@ -97,6 +82,9 @@ where:
 Adding `expersq` to the Mincer wage equation (`m_quad`) captures diminishing returns to labor-market experience. Re-running `test_reset` confirms whether the quadratic curvature resolves the functional-form misspecification:
 
 ```@example functional_form_tests
+X_quad = hcat(X_lin, exper_d .^ 2)
+m_quad = estimate_reg(y_w, X_quad; varnames=["const", "educ_c", "exper_d", "exper_d2"])
+
 report(test_reset(m_quad; powers=2:3))
 ```
 
@@ -105,7 +93,8 @@ report(test_reset(m_quad; powers=2:3))
 Because `exper` and `expersq` are strongly correlated by construction, `vif(m_quad)` quantifies the resulting variance inflation on each non-intercept coefficient:
 
 ```@example functional_form_tests
-vif(m_quad)
+v = vif(m_quad)
+report(DataFrame(variable=m_quad.varnames[2:end], vif=v))
 ```
 
 ### Observation Influence Diagnostics
@@ -113,11 +102,8 @@ vif(m_quad)
 `influence_stats(m_quad)` reports summary quantiles and counts of high-leverage (``h_{ii} > 2k/n``) and Cook-influential (``D_i > 4/n``) observations [cook1977](@cite), [belsley_kuh_welsch1980](@cite), complementing visual inspection of OLS residual-versus-leverage panels:
 
 ```@example functional_form_tests
+fig = plot_result(m_quad; view=:diagnostics)
 report(influence_stats(m_quad))
-```
-
-```julia
-plot_result(m_quad)
 ```
 
 ![OLS four-panel residual diagnostics](../assets/plots/reg_ols_diagnostics.svg)

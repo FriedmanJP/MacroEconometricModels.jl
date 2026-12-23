@@ -1,40 +1,43 @@
 # [Panel Data Containers](@id panel_data)
 
-[`PanelData`](@ref) stores balanced or unbalanced longitudinal datasets indexed by entity (`group_id`, `group_names`), time period (`time_id`, optional typed `time_labels`), and optional difference-in-differences treatment adoption cohort (`cohort_id`). Constructed via [`xtset`](@ref) or `PanelData(df, group_col, time_col)`, it supports gap-aware within-group lags, leads, and differences, entity extraction into [`TimeSeriesData`](@ref), and direct dispatch into static, dynamic, IV, cointegration, Panel VAR, and staggered DiD estimators.
-
-```@setup panel_cont
-using MacroEconometricModels, DataFrames, Random
-rng = Xoshiro(2026)
-
-pwt = load_example(:pwt)
-grunfeld = load_example(:grunfeld)
-```
+[`PanelData`](@ref) stores balanced or unbalanced longitudinal datasets indexed by entity (`group_id`, `group_names`), period (`time_id`, optional `time_labels`), and optional staggered-adoption cohort (`cohort_id`). Alongside [`xtset`](@ref) and gap-aware lag/lead/difference operators, it provides `Pair` group-and-period slicing, structural [`balance_panel`](@ref) modes, [`cross_section_at`](@ref), [`collapse_panel`](@ref), unbalanced two-way [`transform_within`](@ref), Arellano–Bover [`transform_fod`](@ref), Mundlak entity means [`add_mundlak_means`](@ref), and staggered event-time builders.
 
 ## Syntax
 
 ```julia
-# Panel registration from a DataFrame (xtset and PanelData constructor are equivalent)
+# Registration from DataFrame (xtset and PanelData constructor are equivalent)
 pd = xtset(df::DataFrame, group_col, time_col; varnames=nothing, frequency=Other,
            tcode=nothing, desc="", vardesc=nothing, cohort=nothing)
-pd = PanelData(df::DataFrame, group_col, time_col; kwargs...)
 
-# Structure summary, entity access, and 2D slicing
-ps   = panel_summary(pd)
-s    = describe_data(pd)
-g_ts = group_data(pd, g)                 # extract entity by Int, Symbol, or String -> TimeSeriesData
-sub  = pd[rows, cols]                    # re-indexes group_id to 1:n_groups and updates balanced
+# Slicing, group extraction, and structural/imputation balancing
+sub    = pd[["CAN", "GBR", "USA"], 1990 => 2019, [:rgdpna, :emp]]
+cs     = cross_section_at(pd, 2000; vars=nothing)
+g_ts   = group_data(pd, "USA")
+pd_bal = balance_panel(pd; method=:dfm, scope=:global, window=nothing, r=3, p=2)
+pd_int = balance_panel(pd; method=:intersect)        # or :complete_groups, :pad_nan
 
-# Gap-aware within-group operators (vectors and immutable container wrappers)
-v_lag  = panel_lag(pd, var, k=1);        pd2 = add_panel_lag(pd, var, k=1)
-v_lead = panel_lead(pd, var, k=1);       pd3 = add_panel_lead(pd, var, k=1)
-v_diff = panel_diff(pd, var);            pd4 = add_panel_diff(pd, var)
+# Aggregation, fixed-effect projections, Mundlak means, and event time
+cs_g   = collapse_panel(pd; by=:group, stats=[:mean], vars=nothing, weights=nothing)
+ts_t   = collapse_panel(pd; by=:time,  stats=[:mean, :p10, :p90])
+pd_c   = collapse_panel(pd_did; by=:cohort, stats=[:mean])
+pd_w   = transform_within(pd; effect=:twoway, vars=nothing, weights=nothing)
+cs_b   = transform_between(pd; vars=nothing, weights=nothing)
+pd_fod = transform_fod(pd; vars=nothing)
+pd_cre = add_mundlak_means(pd; vars=nothing, prefix="mean_")
+pd_et  = add_event_time(pd_did; name="event_time")
+pd_ev  = make_event_indicators(pd_did; window=-4:8, ref=-1, bin_endpoints=true, prefix="event_")
+
+# Gap-aware within-group operators
+pd_d   = add_panel_diff(add_panel_lag(pd, :invest, 1), :value)
 ```
 
 ## Quick Start
 
-Inspect the structure of the bundled 10-firm **Grunfeld** corporate investment panel [grunfeld1958](@cite) via `panel_summary` and estimate a two-way fixed-effects regression directly on the container:
+Inspect the **Grunfeld** corporate investment panel [grunfeld1958](@cite) and estimate a two-way fixed-effects regression directly on the container:
 
 ```@example panel_cont
+using MacroEconometricModels
+grunfeld = load_example(:grunfeld)
 report(panel_summary(grunfeld))
 ```
 
@@ -43,16 +46,17 @@ fe_fit = estimate_panel_reg(grunfeld, :invest, [:value, :capital]; model=:fe)
 report(fe_fit)
 ```
 
-Extract a single country from the **Penn World Table** (`:pwt` [feenstra_etal2015](@cite)) as a `TimeSeriesData` container and inspect its descriptive statistics:
+Slice three OECD economies over `1990`–`2019` from the **Penn World Table** (`:pwt` [feenstra_etal2015](@cite)) using inclusive `Pair` syntax:
 
 ```@example panel_cont
-usa = dropna(group_data(pwt, "USA")[:, ["rgdpna", "emp", "hc", "rkna"]])
-report(describe_data(usa))
+pwt = load_example(:pwt)
+pwt_g3 = pwt[["CAN", "GBR", "USA"], 1990 => 2019, ["rgdpna", "emp", "hc"]]
+report(describe_data(pwt_g3))
 ```
 
 ## Model Specification
 
-A panel container stacks all ``N_{\text{tot}} = \sum_{g=1}^{G} T_g`` entity-period observations sorted lexicographically by unique `(group_id, time_id)` pairs [wooldridge2010](@cite), [callaway_santanna2021](@cite):
+A panel container stacks all ``N_{\text{tot}} = \sum_{g=1}^{G} T_g`` entity-period rows sorted lexicographically by unique `(group_id, time_id)` pairs [wooldridge2010](@cite), [callaway_santanna2021](@cite):
 
 ```math
 \mathcal{D}_{\text{panel}} = \bigl\{\bigl(g_i,\; t_i,\; c_i,\; x_i'\bigr)\bigr\}_{i=1}^{N_{\text{tot}}},
@@ -63,41 +67,100 @@ x_i \in \mathbb{R}^{k}
 ```
 
 where:
-- ``g_i`` (`group_id`) maps each row to a dense entity index in ``\{1, \dots, G\}`` paired with entity labels `group_names`
-- ``t_i`` (`time_id`) is the integer time identifier (stored verbatim for integer years so staggered DiD estimators compare ``c_i`` directly against ``t_i``, or rank-encoded to ``1:T`` while keeping original `Dates.Date`/`Dates.DateTime`/`String` stamps in `time_labels`)
-- ``c_i`` (`cohort_id`) is an optional treatment-adoption period per row (`0` denotes never-treated control units; `nothing` when unused)
-- ``x_i'`` is the ``i``-th row of the ``N_{\text{tot}} \times k`` matrix `data` in floating-point precision `T <: AbstractFloat`
+- ``g_i`` (`group_id`) maps each row to a dense entity index paired with labels `group_names`
+- ``t_i`` (`time_id`) stores integer period identifiers (with optional `Dates.Date`/`DateTime`/`String` stamps in `time_labels`)
+- ``c_i`` (`cohort_id`) stores treatment-adoption periods (`0` = never-treated; `nothing` when unused)
+- ``x_i'`` is the ``i``-th row of `data` in precision `T <: AbstractFloat`
 
-The panel is flagged `balanced == true` whenever ``T_1 = T_2 = \dots = T_G``. Row slicing (`pd[rows, cols]`) and listwise filtering densely re-index surviving `group_id` values to `1:n_groups` and recompute `balanced` automatically.
+For unbalanced dynamic panels, [`transform_fod`](@ref) implements Arellano–Bover orthonormal forward orthogonal deviations [arellano_bover1995](@cite), preserving exact error orthogonality across remaining periods:
+
+```math
+y_{i,k}^* = \sqrt{\frac{T_i - k}{T_i - k + 1}}\left(y_{i,k} - \frac{1}{T_i - k}\sum_{s=k+1}^{T_i} y_{i,s}\right),
+\qquad
+k = 1, \dots, T_i - 1
+```
+
+where:
+- ``T_i`` is the chronological observation count for entity ``i``
+- ``y_{i,k}^*`` removes entity fixed effects without introducing MA(1) serial correlation into i.i.d. disturbances
 
 ## Empirical Usage
 
-### Panel Registration with Staggered Cohorts
+### Structural Balancing and Global Factor Imputation
 
-Passing a long-format `DataFrame` to `xtset` (or `PanelData`) registers entities, periods, and optional treatment adoption cohorts while enforcing unique `(group, time)` keys. Here we construct a panel from the bundled **Callaway–Sant'Anna** minimum-wage dataset (`:mpdta` [callaway_santanna2021](@cite)) attaching `first_treat` as the cohort column:
+`balance_panel` unifies non-imputing structural alignment (`:intersect`, `:complete_groups`, `:pad_nan`) with two-way FE + common-factor EM-PCA imputation (`method=:dfm, scope=:global`, default) and within-entity smoothing (`scope=:within_entity`). On `:ddcg` [acemoglu_naidu_restrepo_robinson2019](@cite), global DFM balancing fills all missing cells while preserving binary democracy indicators in `{0, 1}`:
+
+```@example panel_cont
+ddcg = load_example(:ddcg)
+ddcg_bal = balance_panel(ddcg; method=:dfm, scope=:global, r=1, p=1)
+report(diagnose(ddcg_bal))
+```
+
+Construct an unbalanced extract and compare `:intersect`, `:complete_groups`, and `:pad_nan`:
+
+```@example panel_cont
+pd_unb = subset_data(pwt_g3, r -> !(r.group == "GBR" && r.time == 2019))
+pd_int = balance_panel(pd_unb; method=:intersect)
+pd_cg  = balance_panel(pd_unb; method=:complete_groups)
+pd_pad = balance_panel(pd_unb; method=:pad_nan)
+report(panel_summary(pd_pad))
+```
+
+### Cross-Section Extraction and Panel Collapse
+
+`cross_section_at` extracts a single period into a labelled `CrossSectionData` (`obs_labels = group_names`), while `collapse_panel` aggregates along `:group` (`CrossSectionData`), `:time` (`TimeSeriesData`), or `:cohort` (`PanelData`):
+
+```@example panel_cont
+cs_2000 = cross_section_at(ddcg, 2000)
+report(describe_data(cs_2000))
+```
+
+```@example panel_cont
+ts_ddcg = collapse_panel(ddcg; by=:time, stats=[:mean, :p10, :p90], vars=[:y])
+report(describe_data(ts_ddcg))
+```
 
 ```@example panel_cont
 mpdta = load_example(:mpdta)
-df_mp = DataFrame(mpdta)
-pd_did = xtset(df_mp, :group, :time; frequency=Yearly, cohort=:first_treat)
-report(panel_summary(pd_did))
+pd_coh = collapse_panel(mpdta; by=:cohort, stats=[:mean], vars=[:lemp, :lpop])
+report(panel_summary(pd_coh))
 ```
 
-### Gap-Aware Panel Operators
+### Unbalanced Two-Way Within, FOD, and Mundlak Means
 
-Unlike naive row shifting, `panel_lag(pd, var, k)`, `panel_lead(pd, var, k)`, and `panel_diff(pd, var)` look up exact calendar periods ``t - k`` and ``t + k`` within each entity, inserting `NaN` at group boundaries and across missing calendar gaps so observations never bleed across entities or skip over missing years. The immutable wrappers `add_panel_lag`, `add_panel_lead`, and `add_panel_diff` append `"lag{k}_{var}"`, `"lead{k}_{var}"`, and `"d_{var}"` columns directly to a new `PanelData`:
+`transform_within(; effect=:twoway)` delegates unbalanced two-way demeaning to alternating projections (`absorb_fe` unweighted, or `W`-orthogonal Irons–Tuck sweeps when weighted) rather than invalid balanced double-demeaning. `transform_fod` computes Arellano–Bover forward orthogonal deviations, and `add_mundlak_means` appends entity means for correlated random-effects specifications [mundlak1978](@cite):
 
 ```@example panel_cont
-grun_dyn = add_panel_diff(add_panel_lag(grunfeld, :invest, 1), :value)
-report(describe_data(grun_dyn))
+pd_tw = transform_within(pd_unb; effect=:twoway, vars=[:rgdpna, :emp])
+report(describe_data(pd_tw))
+```
+
+```@example panel_cont
+grun_fod = transform_fod(grunfeld; vars=[:invest, :value, :capital])
+report(describe_data(grun_fod))
+```
+
+```@example panel_cont
+grun_cre = add_mundlak_means(grunfeld; vars=[:value, :capital])
+report(describe_data(grun_cre))
+```
+
+### Staggered Event-Time Builders
+
+On `:mpdta` (`cohort_id` pre-populated from `first_treat` [callaway_santanna2021](@cite)), `add_event_time` appends relative time ``t - g_i`` (`NaN` for never-treated rows) and `make_event_indicators` creates endpoint-binned event-study dummies omitting `ref=-1`:
+
+```@example panel_cont
+mp_ev = make_event_indicators(add_event_time(mpdta); window=-3:3, ref=-1, bin_endpoints=true)
+report(describe_data(mp_ev[:, ["event_time", "event_m3", "event_m2", "event_0", "event_1", "event_2", "event_3"]]))
 ```
 
 ### Multi-Entity Visualization
 
-`plot_result` dispatches directly on `PanelData` to plot multi-entity trajectories across selected macro or firm variables:
+`plot_result` dispatches directly on `PanelData` to render multi-entity trajectories:
 
-```julia
+```@example panel_cont
 plot_result(pwt; vars=["rgdpna", "pop", "emp", "hc"])
+report(panel_summary(pwt))
 ```
 
 ![Panel trajectories across cross-sectional groups](../assets/plots/data_panel.svg)
@@ -107,41 +170,41 @@ plot_result(pwt; vars=["rgdpna", "pop", "emp", "hc"])
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `varnames` | `Union{Vector{String},Nothing}` | `nothing` | Override numeric variable column names |
-| `frequency` | `Frequency` | `Other` | Observation frequency metadata (`Daily`, `Monthly`, `Quarterly`, `Yearly`, `Mixed`, `Other`) |
-| `tcode` | `Union{Vector{Int},Nothing}` | `nothing` | Per-variable FRED transformation codes in `1:7` (defaults to all `1`) |
-| `desc` | `String` | `""` | Dataset-level description metadata |
-| `vardesc` | `Union{Dict{String,String},Nothing}` | `nothing` | Per-variable description dictionary keyed by variable name |
-| `cohort` | `Union{Symbol,AbstractString,Nothing}` | `nothing` | Treatment-adoption cohort column in `xtset` (`0` or `missing` = never-treated) |
+| `cohort` | `Union{Symbol,AbstractString,Nothing}` | `nothing` | Adoption cohort column in `xtset` (`0` or `missing` = never-treated) |
+| `method` | `Symbol` | `:dfm` | `balance_panel` mode (`:dfm`, `:intersect`, `:inner`, `:complete_groups`, `:pad_nan`) |
+| `scope` | `Symbol` | `:global` | Imputation scope for `balance_panel(method=:dfm)` (`:global` or `:within_entity`) |
+| `window` | `Union{Nothing,Pair,AbstractUnitRange}` | `nothing` / `-4:8` | Period filter in `balance_panel` (`nothing`), or relative event range in `make_event_indicators` (`-4:8`) |
+| `min_periods` | `Int` | `1` | Minimum observed periods per entity retained by `balance_panel` |
+| `preserve_binary` | `Bool` | `true` | Round imputed cells of `{0, 1}` columns back to `{0, 1}` in `balance_panel` |
+| `by` | `Symbol` | `:group` | Collapse axis in `collapse_panel` (`:group`, `:time`, or `:cohort`) |
+| `stats` | `Union{Symbol,AbstractVector}` | `[:mean]` | Summary statistics in `collapse_panel` (`:mean`, `:median`, `:std`, `:var`, `:iqr`, `:p10`, `:p90`, `:min`, `:max`, `:sum`, `:count`) |
+| `effect` | `Symbol` | `:twoway` | Demeaning dimension in `transform_within` (`:group`, `:time`, or `:twoway`) |
+| `tol` / `max_iter` | `Real` / `Int` | `1e-12` / `2000` | Alternating-projection controls in `transform_within` (`max_iter=500` in `balance_panel`) |
+| `prefix` | `String` | `"mean_"` / `"event_"` | Column prefix in `add_mundlak_means` (`"mean_"`) and `make_event_indicators` (`"event_"`) |
+| `name` | `String` | `"event_time"` | Output column name in `add_event_time` |
+| `ref` | `Union{Int,Nothing}` | `-1` | Omitted reference event period in `make_event_indicators` |
+| `bin_endpoints` | `Bool` | `true` | Bin out-of-window event times into boundary indicators in `make_event_indicators` |
 
 ## Stored Results
 
-| Type | Fields | Accessors and Protocols |
+| Type / Operator | Returned Type | Key Fields and Invariants |
 |---|---|---|
-| `PanelData{T}` | `data::Matrix{T}`, `varnames`, `frequency`, `tcode`, `group_id::Vector{Int}`, `time_id::Vector{Int}`, `cohort_id::Union{Vector{Int},Nothing}`, `group_names::Vector{String}`, `n_groups::Int`, `n_vars::Int`, `T_obs::Int`, `balanced::Bool`, `desc`, `vardesc`, `source_refs`, `time_labels` | `nobs`, `nvars`, `varnames`, `frequency`, `isbalanced`, `groups`, `ngroups`, `group_data`, `time_labels`, `panel_summary`, `to_matrix`, `Matrix`, `Tables.columns`, `report`, `refs` |
-| `PanelSummary` | `n_groups::Int`, `T_obs::Int`, `n_vars::Int`, `balanced::Bool`, `min_obs::Int`, `avg_obs::Float64`, `max_obs::Int`, `varnames::Vector{String}`, `n_cohorts::Union{Int,Nothing}`, `frequency::Frequency` | `report`, `show` |
+| `PanelData{T}` | Container | `data`, `varnames`, `frequency`, `tcode`, `group_id`, `time_id`, `cohort_id`, `group_names`, `n_groups`, `n_vars`, `T_obs`, `balanced`, `time_labels` |
+| `PanelSummary` | Summary | `n_groups`, `T_obs`, `n_vars`, `balanced`, `min_obs`, `avg_obs`, `max_obs`, `varnames`, `n_cohorts`, `frequency` |
+| `cross_section_at` / `transform_between` | `CrossSectionData{T}` | Transfers `group_names` into `obs_labels` and `group_id` into `obs_id` |
+| `collapse_panel` | `CrossSectionData` / `TimeSeriesData` / `PanelData` | Matches `by = :group` / `:time` / `:cohort`; preserves weights, dates, and `cohort_id` |
+| `transform_within` / `transform_fod` | `PanelData{T}` | Resets `tcode` to `1` on transformed columns; `transform_fod` drops each entity's final period |
 
 ## Methodology
 
-### Calendar-Indexed Lag Resolution
+### Calendar-Indexed Lags and Unbalanced Balancing
 
-For each entity ``g \in \{1, \dots, G\}``, `panel_lag` and `panel_lead` construct a hash map ``\mathcal{M}_g : t \mapsto i`` mapping observed time identifiers ``t`` to row positions ``i`` in `pd.data`:
-
-```math
-(L^k x)_{g, t} = \begin{cases} x_{\mathcal{M}_g(t - k)} & \text{if } (t - k) \in \operatorname{dom}(\mathcal{M}_g), \\ \text{NaN} & \text{otherwise} \end{cases}
-```
-
-where:
-- ``k \ge 0`` is the integer lag order (`t + k` for `panel_lead`)
-- ``\operatorname{dom}(\mathcal{M}_g)`` is the set of integer time periods actually observed for entity ``g``
-- ``(\Delta x)_{g, t} = x_{g, t} - (L^1 x)_{g, t}`` returns `NaN` whenever either ``x_{g, t}`` or ``(L^1 x)_{g, t}`` is non-finite
+For each entity ``g``, `panel_lag` and `panel_lead` look up exact integer periods ``t \mp k`` via a per-entity hash map, inserting `NaN` across missing periods so rows never bleed across entities or jump gaps. Under `balance_panel(method=:dfm, scope=:global)`, alternating two-way fixed-effect and low-rank SVD EM-PCA iterates fit missing entries across the entire panel simultaneously without requiring any single entity to span the full time grid.
 
 ### Error Diagnostics
 
-`xtset`, `PanelData`, `group_data`, and panel operators validate structural uniqueness and key integrity:
-
-- `DataValidationError`: raised when a `DataFrame` contains no numeric variable columns beyond `group_col`, `time_col`, and `cohort`; when duplicate `(group, time)` pairs exist; or when `dropna` / `fix` removes all observations.
-- `ArgumentError`: raised when `group_col`, `time_col`, or `cohort` is missing from `df`; when `varnames` or `tcode` lengths mismatch `n_vars`; when a non-numeric `cohort` entry does not match any value of `time_col`; when `group_data` receives an out-of-range group index or unknown name; or when `k < 0` in `panel_lag`/`panel_lead`.
+- `DataValidationError`: raised when duplicate `(group, time)` pairs occur, when `balance_panel` or `transform_fod` leaves no valid entities/observations, or when weights are negative, non-finite, or sum to zero.
+- `ArgumentError`: raised on missing `group_col`/`time_col`/`cohort`, unknown `method`/`scope`/`by`/`effect` tokens, calling `by=:cohort`, `add_event_time`, or `make_event_indicators` without `cohort_id`, or duplicate generated column names.
 
 ## References
 

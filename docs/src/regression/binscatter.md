@@ -18,10 +18,10 @@ p = plot_result(pd; view=:binscatter, x="ln_k", y="ln_y",
 
 ## Quick Start
 
-```@setup binscatter_np
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260514)
+Construct a covariate-adjusted binscatter of log hourly wages (`lwage`) on years of schooling (`educ`) controlling for centered decade-scaled labor-market experience (`exper_dec`, `exper_dec2`) using the Mroz (1987) married-women labor-supply dataset (`load_example(:mroz)`; [mroz1987](@cite)), and verify by Frisch–Waugh–Lovell that the linear overlay slope matches multivariate OLS:
 
+```@example binscatter_np
+using MacroEconometricModels, DataFrames, Statistics
 mroz = load_example(:mroz)
 df_mroz = DataFrame(mroz.data, mroz.varnames)
 df_work = filter(r -> !isnan(r.lwage), df_mroz)
@@ -31,11 +31,7 @@ cs_work = CrossSectionData(
     hcat(df_work.lwage, df_work.educ, educ_c, exper_dec, exper_dec .^ 2);
     varnames=["lwage", "educ", "educ_c", "exper_dec", "exper_dec2"],
 )
-```
 
-Construct a covariate-adjusted binscatter of log hourly wages (`lwage`) on years of schooling (`educ`) controlling for centered decade-scaled labor-market experience (`exper_dec`, `exper_dec2`) using the Mroz (1987) married-women labor-supply dataset (`load_example(:mroz)`; [mroz1987](@cite)), and verify by Frisch–Waugh–Lovell that the linear overlay slope matches multivariate OLS:
-
-```@example binscatter_np
 p_mroz = plot_result(cs_work; view=:binscatter, x="educ", y="lwage",
                      controls=["exper_dec", "exper_dec2"], n_bins=12, fit=:ols)
 X_mroz = hcat(ones(nrow(df_work)), df_work.educ, exper_dec, exper_dec .^ 2)

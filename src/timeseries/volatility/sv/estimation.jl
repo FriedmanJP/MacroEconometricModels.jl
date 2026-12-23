@@ -632,6 +632,7 @@ with Omori et al. (2007) 10-component mixture approximation.
 - `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Quantile levels for the volatility posterior (default `[0.16, 0.5, 0.84]`)
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible MCMC sampling
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for the Gibbs sampler
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -644,6 +645,7 @@ function estimate_sv(y::AbstractVector{T};
                      n_draws::Int=2000, burnin::Int=1000,
                      dist::Symbol=:normal, leverage::Bool=false,
                      quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
+                     dates::Union{Nothing,AbstractVector}=nothing,
                      seed::Union{Integer,Nothing}=nothing,
                      rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -654,6 +656,7 @@ function estimate_sv(y::AbstractVector{T};
         "estimate_sv: dist must be :normal or :student_t; got :$dist"))
     n = length(y)
     n < 20 && throw(ArgumentError("Need at least 20 observations for SV model, got $n"))
+    dts = _coerce_model_dates(dates; len=n)
     y_vec = Vector{T}(y)
     ql = T.(_validate_quantiles(quantiles))
 
@@ -765,7 +768,7 @@ function estimate_sv(y::AbstractVector{T};
 
     result = SVModel(y_vec, h_draws, mu_draws, phi_draws, sigma_eta_draws,
                      vol_mean, vol_quantiles, ql, dist, leverage, n_draws;
-                     rho_post=rho_draws, nu_post=nu_draws)
+                     rho_post=rho_draws, nu_post=nu_draws, dates=dts)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                   "dist" => String(dist), "leverage" => leverage,

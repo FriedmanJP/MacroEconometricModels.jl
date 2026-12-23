@@ -191,6 +191,7 @@ Uses two-stage optimization: Nelder-Mead initialization followed by L-BFGS refin
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (must be `:mle`).
 - `max_iter::Int=500`: Maximum optimizer iterations (``\\ge 1``).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `ARCHModel{T}`: Estimated ARCH(``q``) model with conditional variances and diagnostics.
@@ -201,13 +202,15 @@ y = randn(500)
 model = estimate_arch(y, 1)
 ```
 """
-function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
+function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500,
+                       dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_arch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 0, q; dof=2 + q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
+    dts = _coerce_model_dates(dates; len=n)
 
     # Initial parameters (log-transformed for positivity)
     mu_init = mean(y_vec)
@@ -258,7 +261,7 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     converged || _warn_nonconvergence("estimate_arch", iterations, max_iter; metric=loglik)
 
     ARCHModel(y_vec, q, mu, omega, alpha, h, z, resid, fill(mu, n), loglik,
-              aic_val, bic_val, method, converged, iterations)
+              aic_val, bic_val, method, converged, iterations, dts)
 end
 
 estimate_arch(y::AbstractVector, q::Int; kwargs...) = estimate_arch(Float64.(y), q; kwargs...)

@@ -497,7 +497,7 @@ end
     show(io, idd2)
     out = String(take!(io))
     @test occursin("Unidentified direction", out)
-    @test occursin("NO", out)
+    @test occursin(r"Locally identified\s+No\b", out)
 
     # Input validation
     @test_throws ArgumentError identification_diagnostics(spec_ok, Symbol[])

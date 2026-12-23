@@ -2,21 +2,6 @@
 
 Static vector and high-resolution raster export converts any `PlotOutput` (or batch of figures) into publication-ready `.svg`, `.png`, `.pdf`, or offline `.html` files using a pure-Julia Scene IR (`PX`) with zero browser, Cairo, Pango, X11, or host font-configuration dependencies [tufte2001](@cite). This page documents extension-dispatched file writing (`save_plot`), direct byte and XML renderers (`render_svg`, `render_png`, `render_pdf`), batch vertical figure composition, light and dark themes, and `MIME` vector/raster display.
 
-```@setup inf_export
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202617)
-
-# Empirical US monetary VAR(2) + IRF and benchmark IO Leontief model
-mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-var_m = estimate_var(mp, 2)
-irf_res = irf(var_m, 10; ci_method=:bootstrap, n_boot=40, seed=2026)
-p_irf = plot_result(irf_res; var="infl", shock="ffr")
-
-io_data = load_example(:wiot)
-leontief_m = leontief(io_data)
-p_io = plot_result(leontief_m)
-```
-
 ## Syntax
 
 ```julia
@@ -41,20 +26,27 @@ pdf_bytes = render_pdf(p; width=0, height=0, theme=:default, frame=:auto, ci_sty
 Render light and dark standalone SVG 1.1 documents directly in memory and verify that emitted XML contains zero `<script>` tags or unresolved CSS variables:
 
 ```@example inf_export
+using MacroEconometricModels, DataFrames
+
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+var_m = estimate_var(mp, 2)
+irf_res = irf(var_m, 10; ci_method=:bootstrap, n_boot=40, seed=2026)
+p_irf = plot_result(irf_res; var="infl", shock="ffr")
+
 svg_light = render_svg(p_irf; theme=:default)
 svg_dark  = render_svg(p_irf; theme=:dark)
-DataFrame(Variant = ["Light (:default)", "Dark (:dark)"],
-          Bytes = [ncodeunits(svg_light), ncodeunits(svg_dark)],
-          XML_Header = [startswith(svg_light, "<?xml version=\"1.0\""),
-                        startswith(svg_dark, "<?xml version=\"1.0\"")],
-          Pure_SVG = [!occursin("<script", svg_light) && !occursin("var(--mem-", svg_light),
-                      !occursin("<script", svg_dark) && !occursin("var(--mem-", svg_dark)])
+report(DataFrame(Variant = ["Light (:default)", "Dark (:dark)"],
+                 Bytes = [ncodeunits(svg_light), ncodeunits(svg_dark)],
+                 XML_Header = [startswith(svg_light, "<?xml version=\"1.0\""),
+                               startswith(svg_dark, "<?xml version=\"1.0\"")],
+                 Pure_SVG = [!occursin("<script", svg_light) && !occursin("var(--mem-", svg_light),
+                             !occursin("<script", svg_dark) && !occursin("var(--mem-", svg_dark)]))
 ```
 
 Export one figure to all four supported formats (`.html`, `.svg`, `.png`, `.pdf`) via extension dispatch in `save_plot` and verify every file signature:
 
 ```@example inf_export
-mktempdir() do d
+export_df = mktempdir() do d
     f_html = save_plot(p_irf, joinpath(d, "irf.html"))
     f_svg  = save_plot(p_irf, joinpath(d, "irf.svg"); theme=:default)
     f_png  = save_plot(p_irf, joinpath(d, "irf.png"); dpi=150)
@@ -67,16 +59,20 @@ mktempdir() do d
                                  startswith(read(f_svg, String), "<?xml version=\"1.0\""),
                                  png_sig, pdf_sig])
 end
+report(export_df)
 ```
 
 Compose two heterogeneous figures (`p_irf` and `p_io`) vertically into one combined static SVG document:
 
 ```@example inf_export
+io_data = load_example(:bea_io)
+p_io = plot_result(leontief(io_data))
+
 svg_batch = render_svg((p_irf, p_io); width=840, theme=:default)
-DataFrame(Batch_Document = ["(p_irf, p_io) combined SVG"],
-          Bytes = [ncodeunits(svg_batch)],
-          Contains_Both_Titles = [occursin("Impulse Response", svg_batch) &&
-                                  occursin("Leontief", svg_batch)])
+report(DataFrame(Batch_Document = ["(p_irf, p_io) combined SVG"],
+                 Bytes = [ncodeunits(svg_batch)],
+                 Contains_Both_Titles = [occursin("Impulse Response", svg_batch) &&
+                                         occursin("Leontief", svg_batch)]))
 ```
 
 ## Model Specification
@@ -101,10 +97,10 @@ where:
 
 ```@example inf_export
 svg_custom = render_svg(p_irf; theme=:dark, frame=:open, ci_style=:dashed, width=640)
-DataFrame(Setting = ["Dark canvas (#0f1419)", "Explicit width=640", "Resolved hex tokens"],
-          Verified = [occursin("#0f1419", svg_custom),
-                      occursin("width=\"640\"", svg_custom),
-                      !occursin("var(--mem-", svg_custom)])
+report(DataFrame(Setting = ["Dark canvas (#0f1419)", "Explicit width=640", "Resolved hex tokens"],
+                 Verified = [occursin("#0f1419", svg_custom),
+                             occursin("width=\"640\"", svg_custom),
+                             !occursin("var(--mem-", svg_custom)]))
 ```
 
 Matrix heatmaps preserve exact sequential or diverging color scales and gradient legends across light and dark static SVG exports [miller_blair_2009](@cite):
@@ -117,7 +113,7 @@ Matrix heatmaps preserve exact sequential or diverging color scales and gradient
 Both `save_plot` and `render_svg` / `render_png` / `render_pdf` accept `AbstractVector{PlotOutput}` or `Tuple{Vararg{PlotOutput}}`, stacking figures vertically with subtle horizontal dividers and automatic per-figure `<defs>` ID prefixing (`f1_`, `f2_`, …) so clip paths and gradient legends never collide:
 
 ```@example inf_export
-mktempdir() do d
+batch_df = mktempdir() do d
     batch_pdf = save_plot([p_irf, p_io], joinpath(d, "appendix_exhibits.pdf"); width=880)
     batch_html = save_plot((p_irf, p_io), joinpath(d, "appendix_exhibits.html");
                            title="Monetary and Input-Output Exhibits")
@@ -126,6 +122,7 @@ mktempdir() do d
               Valid = [startswith(String(read(batch_pdf)[1:7]), "%PDF-1."),
                        startswith(read(batch_html, String), "<!DOCTYPE html>")])
 end
+report(batch_df)
 ```
 
 ## Options

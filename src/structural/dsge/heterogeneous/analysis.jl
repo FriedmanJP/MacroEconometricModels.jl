@@ -304,8 +304,10 @@ feed-through `D_obs` enters the Kalman observation equation.
 """
 function historical_decomposition(sol::HADSGESolution{T}, data::AbstractMatrix,
                                    observables::Vector{Symbol};
-                                   measurement_error=nothing) where {T<:AbstractFloat}
+                                   measurement_error=nothing,
+                                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     isempty(observables) && throw(ArgumentError("observables must be non-empty"))
+    hd_dts = _coerce_model_dates(dates; len=size(data, 1))
     agg = _ha_obs_names(sol)
     rows = Vector{Int}(undef, length(observables))
     for (i, obs) in enumerate(observables)
@@ -418,8 +420,30 @@ function historical_decomposition(sol::HADSGESolution{T}, data::AbstractMatrix,
 
     return HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks_mat, T_obs,
-        var_names, shock_names, :ha_dsge
+        var_names, shock_names, :ha_dsge; dates=hd_dts
     )
+end
+
+function historical_decomposition(sol::HADSGESolution{T}, d::TimeSeriesData,
+                                   observables::Vector{Symbol}=Symbol[];
+                                   dates::Union{Nothing,AbstractVector}=_ts_dates(d),
+                                   kwargs...) where {T<:AbstractFloat}
+    agg = _ha_obs_names(sol)
+    obs_eff = if isempty(observables)
+        Symbol[Symbol(v) for v in d.varnames if string(v) in agg]
+    else
+        observables
+    end
+    isempty(obs_eff) && throw(ArgumentError(
+        "historical_decomposition: no observables specified and none of TimeSeriesData columns $(d.varnames) match HA outputs $agg"))
+    col_names = string.(d.varnames)
+    mat = if all(o -> string(o) in col_names, obs_eff)
+        cols = Int[findfirst(==(string(o)), col_names) for o in obs_eff]
+        d.data[:, cols]
+    else
+        to_matrix(d)
+    end
+    return historical_decomposition(sol, mat, obs_eff; dates=dates, kwargs...)
 end
 
 # =============================================================================
@@ -660,6 +684,7 @@ Returns an `N_agents × n_periods` matrix of asset holdings.
 - `n_periods::Int=100` — number of time periods
 - `rng=Random.default_rng()` — random number generator
 - `seed::Union{Integer,Nothing}=nothing` — optional integer seed overriding `rng`
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
 """
 function simulate_panel(ss::HASteadyState{T};
                          N_agents::Int=1000,

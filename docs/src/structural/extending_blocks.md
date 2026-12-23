@@ -15,11 +15,6 @@ Every extension surface is an exported abstract supertype paired with a small, w
 | `AbstractGrid` | `build_grid(g, lb, ub)` -> sorted `Vector{Float64}` | Custom `AbstractAgentBlock` solvers and `HAGrid` builders |
 | `AbstractIRPass` | `MacroEconometricModels.run_pass(pass, st)` -> `st` | `compile(ir; passes=...)` and `compile(econ; passes=...)` |
 
-```@setup ext
-using MacroEconometricModels, LinearAlgebra, Random
-rng = Xoshiro(2026)
-```
-
 ## Custom Agent Blocks
 
 Any custom subtype of `AbstractAgentBlock` (itself a subtype of `AbstractBlock`) joins general-equilibrium DAG assembly by implementing six methods:
@@ -47,48 +42,44 @@ For blocks that compute analytical or fake-news Jacobians faster than central di
 
 ### General-Equilibrium Plug-In
 
-The example below implements a custom search-and-saving household block (`SearchHousehold <: AbstractAgentBlock`) with forward-looking interest-rate anticipation, composes it with `@block` firm and asset-market-clearing blocks inside `Economy`, and computes its stationary equilibrium:
+The example below implements a calibrated target-wealth household block (`BufferStockHousehold <: AbstractAgentBlock`) anchored to quarterly macroeconomic capital-output ratios (``\beta = 0.99, \alpha = 0.36, \delta = 0.025``, steady-state real rate ``r^* = 1/\beta - 1 \approx 0.0101``, target wealth-to-wage ratio ``\bar{a} = K^* / w^* \approx 16.03``) with forward-looking interest-rate anticipation, composes it with `@block` firm and asset-market-clearing blocks inside `Economy`, computes its stationary equilibrium, solves linear sequence-space general-equilibrium dynamics with `SSJ`, and evaluates a deterministic nonlinear MIT transition path:
 
 ```@example ext
-struct SearchHousehold <: AbstractAgentBlock
+using MacroEconometricModels
+
+struct BufferStockHousehold <: AbstractAgentBlock
     name::Symbol
-    phi::Float64
-    eta::Float64
+    a_bar::Float64
+    chi_r::Float64
+    r_ref::Float64
+    u_scale::Float64
 end
 
-MacroEconometricModels.block_name(b::SearchHousehold) = b.name
-MacroEconometricModels.block_ports(::SearchHousehold) = (inputs=[:r, :w], outputs=[:A, :U])
-MacroEconometricModels.block_parameters(b::SearchHousehold) = Dict(:phi => b.phi, :eta => b.eta)
-MacroEconometricModels.block_capabilities(::SearchHousehold) = (HasMITTransition(), HasMitSSJ())
+MacroEconometricModels.block_name(b::BufferStockHousehold) = b.name
+MacroEconometricModels.block_ports(::BufferStockHousehold) = (inputs=[:r, :w], outputs=[:A, :U])
+MacroEconometricModels.block_parameters(b::BufferStockHousehold) =
+    Dict(:a_bar => b.a_bar, :chi_r => b.chi_r, :r_ref => b.r_ref, :u_scale => b.u_scale)
+MacroEconometricModels.block_capabilities(::BufferStockHousehold) = (HasMITTransition(), HasMitSSJ())
 
-function MacroEconometricModels.block_steady_state(b::SearchHousehold,
-                                                   inputs::AbstractDict,
-                                                   params::AbstractDict)
-    r = Float64(inputs[:r])
-    w = Float64(inputs[:w])
-    phi = get(params, :phi, b.phi)
-    eta = get(params, :eta, b.eta)
-    A_val = 2.0 + 18.0 * max(r + 0.02, 1e-4) + 1.5 * w
-    U_val = clamp(0.15 / (1.0 + phi * max(w, 0.1)^eta), 0.01, 0.5)
-    return Dict(:A => A_val, :U => U_val)
+function MacroEconometricModels.block_steady_state(b::BufferStockHousehold,
+                                                   inputs::AbstractDict, params::AbstractDict)
+    r, w = Float64(inputs[:r]), Float64(inputs[:w])
+    a_bar, chi_r = get(params, :a_bar, b.a_bar), get(params, :chi_r, b.chi_r)
+    r_ref, u_scale = get(params, :r_ref, b.r_ref), get(params, :u_scale, b.u_scale)
+    return Dict(:A => a_bar * w + chi_r * (r - r_ref),
+                :U => clamp(0.055 * (u_scale / max(w, 0.25)), 0.02, 0.20))
 end
 
-function MacroEconometricModels.block_transition(b::SearchHousehold,
-                                                 input_paths::AbstractDict,
-                                                 ss,
-                                                 params::AbstractDict,
-                                                 T::Int)
-    r_p = Float64.(input_paths[:r])
-    w_p = Float64.(input_paths[:w])
-    phi = get(params, :phi, b.phi)
-    eta = get(params, :eta, b.eta)
-    A_p = Vector{Float64}(undef, T)
-    U_p = Vector{Float64}(undef, T)
+function MacroEconometricModels.block_transition(b::BufferStockHousehold,
+                                                 input_paths::AbstractDict, ss, params::AbstractDict, T::Int)
+    r_p, w_p = Float64.(input_paths[:r]), Float64.(input_paths[:w])
+    a_bar, chi_r = get(params, :a_bar, b.a_bar), get(params, :chi_r, b.chi_r)
+    r_ref, u_scale = get(params, :r_ref, b.r_ref), get(params, :u_scale, b.u_scale)
+    A_p, U_p = Vector{Float64}(undef, T), Vector{Float64}(undef, T)
     for t in 1:T
-        r_lead = t < T ? r_p[t + 1] : r_p[T]
-        r_eff = 0.65 * r_p[t] + 0.35 * r_lead
-        A_p[t] = 2.0 + 18.0 * max(r_eff + 0.02, 1e-4) + 1.5 * w_p[t]
-        U_p[t] = clamp(0.15 / (1.0 + phi * max(w_p[t], 0.1)^eta), 0.01, 0.5)
+        r_eff = 0.65 * r_p[t] + 0.35 * (t < T ? r_p[t + 1] : r_p[T])
+        A_p[t] = a_bar * w_p[t] + chi_r * (r_eff - r_ref)
+        U_p[t] = clamp(0.055 * (u_scale / max(w_p[t], 0.25)), 0.02, 0.20)
     end
     return Dict(:A => A_p, :U => U_p)
 end
@@ -98,12 +89,12 @@ firms_blk = @block Firms begin
     @outputs r, w, Y
     @parameters begin
         alpha = 0.36
-        delta = 0.05
+        delta = 0.025
     end
     @equations begin
-        :r => r[t] = alpha * Z[t] * K[t-1]^(alpha - 1) - delta
-        :w => w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-        :Y => Y[t] = Z[t] * K[t-1]^alpha
+        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha
     end
 end
 
@@ -115,35 +106,28 @@ mkt_blk = @block AssetMkt begin
     end
 end
 
-hh_blk = SearchHousehold(:search_hh, 2.0, 1.0)
+r_ref = 1.0 / 0.99 - 1.0
+K_ref = (0.36 / (r_ref + 0.025))^(1.0 / (1.0 - 0.36))
+w_ref = 0.64 * K_ref^0.36
+hh_blk = BufferStockHousehold(:buffer_hh, K_ref / w_ref, 200.0, r_ref, w_ref)
 econ = Economy(firms_blk, hh_blk, mkt_blk;
-    name=:custom_search_econ,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (0.5, 20.0),
-        :shock_rho    => 0.9,
-        :shock_sigma  => 0.01,
-    ])
+    name=:custom_buffer_econ,
+    unknowns=[:K],
+    targets=[:asset_mkt],
+    ge_shocks=[:Z],
+    exogenous=(Z=1.0,),
+    bounds=(15.0, 70.0),
+    shock_rho=0.95,
+    shock_sigma=0.007)
 
-ss = steady_state(econ; tol=1e-8)
+ss = steady_state(econ; tol=1e-10)
 report(ss)
-```
 
-Solve the linear sequence-space general-equilibrium dynamics with `SSJ` and inspect the formatted impulse response table:
+sol = solve(econ, SSJ(; T_horizon=30, n_reduced=8); ss=ss)
+report(irf(sol, 10))
 
-```@example ext
-sol = solve(econ, SSJ(; T_horizon=14, n_reduced=5); ss=ss)
-report(irf(sol, 6))
-```
-
-Evaluate a deterministic nonlinear MIT transition path against the exact same custom `Economy`:
-
-```@example ext
-z_mit = [1.0 + 0.01 * 0.9^(t - 1) for t in 1:8]
-tr = transition(econ, z_mit; ss=ss, tol=1e-6)
+z_mit = [1.0 + 0.01 * 0.95^(t - 1) for t in 1:20]
+tr = transition(econ, z_mit; ss=ss, tol=1e-8)
 report(tr)
 ```
 
@@ -170,27 +154,27 @@ function MacroEconometricModels.apply_information(J::AbstractMatrix{T},
 end
 
 att = TwoSpeedAttention(0.75, 0.15, 0.5, :idiosyncratic)
-econ_att = with_information(econ, :search_hh => att)
-ss_att = steady_state(econ_att; tol=1e-8)
-sol_att = solve(econ_att, SSJ(; T_horizon=14, n_reduced=5); ss=ss_att)
-report(irf(sol_att, 6))
+econ_att = with_information(econ, :buffer_hh => att)
+ss_att = steady_state(econ_att; tol=1e-10)
+sol_att = solve(econ_att, SSJ(; T_horizon=30, n_reduced=8); ss=ss_att)
+report(irf(sol_att, 10))
 ```
 
 ### Custom Information Costs
 
 `AbstractInformationCost` lets extensions parameterize non-Shannon cost functionals passed via `Shannon(; capacity=..., cost_fn=MyCost())` (default: `ShannonEntropy()`):
 
-```julia
+```@example ext
 struct TsallisCost <: AbstractInformationCost
     q::Float64
 end
 
-sh_tsallis = Shannon(capacity=1.0, cost_fn=TsallisCost(1.5))
+Shannon(capacity=1.0, cost_fn=TsallisCost(1.5))
 ```
 
 ## Custom Stochastic Processes
 
-Built-in `@agent` shock processes (`Rouwenhorst`, `Tauchen`, `DiscreteMarkov`, `UniformProcess`, `PoissonJump`) [rouwenhorst1995, tauchen1986, achdou_etal2022](@cite) all lower through one open generic function: `discretize_process(p::AbstractStochasticProcess)`. Returning an `IncomeProcess{Float64}(transition, states, stationary_dist, :tag)` enables discrete-time `@agent` blocks; returning `CTPoissonIncome{Float64}(states, rates)` enables continuous-time HJB–KFE `@agent` blocks. Once `discretize_process` is defined, `e ~ MyProcess(...)` works natively inside `@agent @shocks` and closes directly inside `Economy`:
+Built-in `@agent` shock processes (`Rouwenhorst`, `Tauchen`, `DiscreteMarkov`, `UniformProcess`, `PoissonJump`) [rouwenhorst1995, tauchen1986, achdou_etal2022](@cite) all lower through one open generic function: `discretize_process(p::AbstractStochasticProcess)`. Returning an `IncomeProcess{Float64}(transition, states, stationary_dist, :tag)` enables discrete-time `@agent` blocks; returning `CTPoissonIncome{Float64}(states, rates)` enables continuous-time HJB–KFE `@agent` blocks. Once `discretize_process` is defined, `e ~ MyProcess(...)` works natively inside `@agent @shocks`, enters the closed-form CRRA endogenous-grid fast path, and closes directly inside `Economy` with `SSJ`:
 
 ```@example ext
 struct TwoStateRegimeProcess <: AbstractStochasticProcess
@@ -210,22 +194,19 @@ regime_hh = @agent RegimeHousehold begin
     @inputs r, w
     @outputs A, C
     @parameters begin
-        beta = 0.95
+        beta = 0.98
         sigma = 2.0
     end
     @states begin
-        @state a ∈ [0.0, 20.0] grid=DoubleExpGrid(25)
+        @state a ∈ [0.0, 400.0] grid=GeometricGrid(60)
     end
     @shocks begin
         e ~ TwoStateRegimeProcess(0.7, 1.3, 0.9)
     end
     @controls c
-    @objective discount=beta flow=(c^(1 - sigma) / (1 - sigma))
+    @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
     @transition begin
-        a' = (1 + r) * a + w * e - c
-    end
-    @constraints begin
-        a >= 0.0
+        a' = (1.0 + r) * a + w * e - c
     end
     @aggregate begin
         A := ∫(a)
@@ -235,24 +216,26 @@ end
 
 econ_regime = Economy(firms_blk, regime_hh, mkt_blk;
     name=:regime_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (0.5, 15.0),
-        :shock_rho    => 0.9,
-        :shock_sigma  => 0.01,
-    ])
-ss_regime = steady_state(econ_regime; tol=1e-3, max_iter=25)
+    unknowns=[:K],
+    targets=[:asset_mkt],
+    ge_shocks=[:Z],
+    exogenous=(Z=1.0,),
+    bounds=(5.0, 80.0),
+    shock_rho=0.95,
+    shock_sigma=0.007)
+
+ss_regime = steady_state(econ_regime; tol=1e-9, max_iter=80)
 report(ss_regime)
+
+sol_regime = solve(econ_regime, SSJ(; T_horizon=24, n_reduced=8); ss=ss_regime)
+report(irf(sol_regime, 8))
 ```
 
 ## Custom Discretization Grids
 
 Built-in grids (`DoubleExpGrid`, `GeometricGrid`, `UniformGrid`, `PowerGrid`) lower through `build_grid(g::AbstractGrid, lb::Real, ub::Real) -> Vector{Float64}`. External packages can define custom node distributions—such as Chebyshev–Lobatto, piecewise-refined, or adaptive quantile grids—by subtyping `AbstractGrid` and implementing `build_grid` for direct use inside custom `AbstractAgentBlock` solvers and `HAGrid` workflows:
 
-```julia
+```@example ext
 struct ChebyshevNodeGrid <: AbstractGrid
     n::Int
 end
@@ -262,6 +245,8 @@ function MacroEconometricModels.build_grid(g::ChebyshevNodeGrid, lb::Real, ub::R
     mid, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
     return Float64[mid - half * cos(pi * (i - 1) / (g.n - 1)) for i in 1:g.n]
 end
+
+build_grid(ChebyshevNodeGrid(5), 0.0, 1.0)
 ```
 
 ## Custom Compiler Passes
@@ -297,10 +282,10 @@ mini_nk = @model MiniNK begin
     @variables y, π_inf, i_nom, a
     @shocks ε_a ~ Normal(0, 0.01)
     @equations begin
-        :is => y[t] = 𝔼[y[t+1]] - (i_nom[t] - 𝔼[π_inf[t+1]]) + a[t]
-        :pc => π_inf[t] = β * 𝔼[π_inf[t+1]] + κ * y[t]
+        :is => y[t] = 𝔼[y[t + 1]] - (i_nom[t] - 𝔼[π_inf[t + 1]]) + a[t]
+        :pc => π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t]
         :tr => i_nom[t] = φ_π * π_inf[t]
-        :ar => a[t] = ρ_a * a[t-1] + ε_a[t]
+        :ar => a[t] = ρ_a * a[t - 1] + ε_a[t]
     end
 end
 

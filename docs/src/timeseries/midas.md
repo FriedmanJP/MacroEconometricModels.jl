@@ -2,15 +2,6 @@
 
 Mixed-data sampling regressions (`estimate_midas`) project a low-frequency target directly onto many high-frequency lags aggregated through parsimonious normalized weighting polynomials or unrestricted lag slopes. This page documents exponential Almon, two- and three-parameter Beta, polynomial Almon, and unrestricted U-MIDAS estimation, autoregressive ADL-MIDAS dynamics, weight extraction (`midas_weights`), and direct multi-step forecasting (`forecast`).
 
-```@setup midasgrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Simulated quarterly target (T = 120) driven by monthly indicator (m = 3, K = 6 lags)
-md_sim = dgp_midas(rng; m=3, K=6, T=120, theta=[-0.45, -0.04],
-                   kind=:expalmon, beta=1.4, rho=0.55, sigma=0.30)
-```
-
 ## Syntax
 
 ```julia
@@ -24,28 +15,28 @@ w  = midas_weights(theta, K; kind=:expalmon)
 
 # Direct forecast with Gaussian NLS prediction interval
 fc = forecast(mm, X_new; y_lags=nothing, conf_level=DEFAULT_CI_MACRO)
-
-# Synthetic MIDAS DGP
-sim = dgp_midas(rng; m=3, K=12, T=200, theta=[-0.5], kind=:expalmon,
-                beta=1.0, rho=0.5, sigma=0.5)
 ```
 
 `estimate_midas` also accepts `TimeSeriesData` containers for `y_lf` and `X_hf` and attaches aligned low-frequency date labels to the fitted `MIDASModel`.
 
 ## Quick Start
 
-Estimate an exponential-Almon `MIDAS` regression aligning six monthly high-frequency lags (`m=3`, `K=6`) to the quarterly target:
+Following Clements and Galvão (2008), estimate an exponential-Almon `MIDAS` regression linking quarterly US real GDP growth (`GDPC1` from `:fred_qd` [mccracken_ng2020](@cite)) to six monthly lags of industrial production growth (`INDPRO` from `:fred_md` [mccracken_ng2016](@cite), `m=3`, `K=6`), and generate a direct nowcast (`h=1`) using the six most recent monthly growth rates ordered most-recent-first:
 
 ```@example midasgrp
-m_exp = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:expalmon, max_iter=300)
+using MacroEconometricModels, Dates
+
+qd_pre = load_example(:fred_qd)[1:244, :]
+md_pre = load_example(:fred_md)[3:732, :]
+y_gdp_q = TimeSeriesData(100.0 .* diff(log.(qd_pre[:, "GDPC1"]));
+                         varname="GDPC1_g", frequency=Quarterly,
+                         dates=collect(Date(1959, 4, 1):Month(3):Date(2019, 10, 1)))
+x_ip_m = 100.0 .* diff(log.(md_pre[:, "INDPRO"]))
+x_ip_recent = reverse(x_ip_m[(end - 5):end])
+
+m_exp = estimate_midas(y_gdp_q, x_ip_m; m=3, K=6, weights=:expalmon, max_iter=500)
+fc_exp = forecast(m_exp, x_ip_recent)
 report(m_exp)
-```
-
-Generate a direct nowcast (`h=1`) using the six most recent high-frequency realizations ordered most-recent-first:
-
-```@example midasgrp
-x_recent = reverse(md_sim.x_hf[end - 5:end])
-fc_exp = forecast(m_exp, x_recent)
 report(fc_exp)
 ```
 
@@ -72,46 +63,42 @@ where:
 
 ### Parametric Weight Comparison
 
-Comparing alternative parametric weight curves on the same mixed-frequency sample checks whether flexible Beta or polynomial Almon schemes improve fit over the two-parameter exponential Almon specification:
+Comparing alternative parametric weight curves on the same US GDP–industrial production sample checks whether flexible Beta or polynomial Almon schemes improve fit over the two-parameter exponential Almon specification:
 
 ```@example midasgrp
-m_beta2 = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:beta2, max_iter=300)
+m_beta2 = estimate_midas(y_gdp_q, x_ip_m; m=3, K=6, weights=:beta2, max_iter=500)
 report(m_beta2)
 ```
 
 ```@example midasgrp
-m_beta3 = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:beta3, max_iter=300)
+m_beta3 = estimate_midas(y_gdp_q, x_ip_m; m=3, K=6, weights=:beta3, max_iter=500)
 report(m_beta3)
 ```
 
 ```@example midasgrp
-m_almon = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:almon, poly_degree=2, max_iter=300)
+m_almon = estimate_midas(y_gdp_q, x_ip_m; m=3, K=6, weights=:almon, poly_degree=2, max_iter=500)
 report(m_almon)
 ```
 
-### Unrestricted U-MIDAS
+### Unrestricted U-MIDAS with Nonfarm Payrolls
 
-When the low-frequency ratio `m` is small (such as monthly-to-quarterly `m = 3`) and ``K`` is modest, [foroni2015](@citet) show that unrestricted U-MIDAS (`weights=:umidas`) performs competitively via closed-form OLS while avoiding nonlinear optimization altogether. Adding `p_ar=1` incorporates autoregressive persistence of the low-frequency target directly:
+When the low-frequency ratio `m` is small (such as monthly-to-quarterly `m = 3`) and ``K`` is modest, [foroni2015](@citet) show that unrestricted U-MIDAS (`weights=:umidas`) performs competitively via closed-form OLS while avoiding nonlinear optimization altogether. Estimating U-MIDAS on monthly nonfarm payrolls growth (`PAYEMS` from `:fred_md`) with `p_ar=1` incorporates quarterly GDP persistence directly:
 
 ```@example midasgrp
-m_umidas = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:umidas, p_ar=1)
+x_pay_m = 100.0 .* diff(log.(md_pre[:, "PAYEMS"]))
+m_umidas = estimate_midas(y_gdp_q, x_pay_m; m=3, K=6, weights=:umidas, p_ar=1)
 report(m_umidas)
 ```
 
 ### Direct Multi-Step Horizon Forecasting
 
-Setting `h=2` fits a direct one-quarter-ahead regression of ``y_{t+1}`` on high-frequency data observed up to quarter ``t``. `forecast(m_h2, x_recent)` applies the fitted weights to `x_recent` and computes a Gaussian prediction interval combining residual variance ``\hat{\sigma}^2`` with Gauss–Newton parameter uncertainty:
+Setting `h=2` fits a direct one-quarter-ahead regression of ``y_{t+1}`` on high-frequency data observed up to quarter ``t``. `forecast(m_h2, x_ip_recent)` applies the fitted weights to `x_ip_recent` and computes a Gaussian prediction interval combining residual variance ``\hat{\sigma}^2`` with Gauss–Newton parameter uncertainty, while `plot_result(m_exp; view=:weights)` renders the fitted exponential-Almon lag weight curve:
 
 ```@example midasgrp
-m_h2 = estimate_midas(md_sim.y, md_sim.x_hf; m=3, K=6, weights=:expalmon, p_ar=1, h=2, max_iter=300)
-fc_h2 = forecast(m_h2, x_recent)
+m_h2 = estimate_midas(y_gdp_q, x_ip_m; m=3, K=6, weights=:expalmon, p_ar=1, h=2, max_iter=500)
+fc_h2 = forecast(m_h2, x_ip_recent)
+fig = plot_result(m_exp; view=:weights)
 report(fc_h2)
-```
-
-Plotting the fitted lag weight profile extracted by `midas_weights(m_exp)`:
-
-```julia
-plot_result(m_exp; view=:weights)
 ```
 
 ![MIDAS exponential-Almon lag weight curve](../assets/plots/midas_weights.svg)

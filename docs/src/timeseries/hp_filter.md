@@ -2,19 +2,6 @@
 
 Hodrick-Prescott filtering separates a univariate macroeconomic time series into a smooth stochastic trend and a stationary cyclical component by penalizing second-difference curvature in the trend. This page documents the standard penalized smoother ([`filter_hp`](@ref)), the iterative Phillips-Shi boosted extension ([`filter_boosted_hp`](@ref)), the analytical cyclical frequency response ([`transfer_function`](@ref)), and multi-series container filtering ([`apply_filter`](@ref)).
 
-```@setup hp_flt
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
-y_ip  = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
-
-sim_tc = dgp_trend_cycle(rng; trend=:rw, drift=0.05, period=16.0, rho=0.88,
-                         sigma_trend=0.25, sigma_cycle=0.8, sigma_noise=0.1, T=180)
-y_sim = sim_tc.y
-```
-
 ## Syntax
 
 ```julia
@@ -43,6 +30,11 @@ Both [`filter_hp`](@ref) and [`filter_boosted_hp`](@ref) accept any real `Abstra
 Decompose quarterly U.S. real GDP (`GDPC1` from `:fred_qd`, measured as ``100 \times \ln(\text{GDPC1})``) with the canonical quarterly smoothness penalty ``\lambda = 1600``:
 
 ```@example hp_flt
+using MacroEconometricModels, Random
+
+qd = load_example(:fred_qd)
+y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
+
 hp_gdp = filter_hp(y_gdp; lambda=1600.0)
 report(hp_gdp)
 ```
@@ -96,6 +88,7 @@ where:
 Quarterly U.S. real GDP (`GDPC1`, 1959Q1–2025Q3) exhibits long-run productivity growth alongside business-cycle contractions. Comparing real GDP against industrial production (`INDPRO`) under ``\lambda = 1600`` illustrates the sharper cyclical amplitude of goods-producing output relative to aggregate output:
 
 ```@example hp_flt
+y_ip = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
 hp_ip = filter_hp(y_ip; lambda=1600.0)
 report(hp_ip)
 ```
@@ -104,6 +97,7 @@ Evaluating the analytical transfer function via [`transfer_function`](@ref) conf
 
 ```@example hp_flt
 tf_hp = transfer_function(:hp; lambda=1600.0)
+fig_hp = plot_result(hp_gdp)
 report(tf_hp)
 ```
 
@@ -122,7 +116,13 @@ report(bhp_adf)
 On the calibrated random-walk-plus-cycle benchmark (`sim_tc`), comparing `stopping=:adf` and `stopping=:bic` highlights how the ADF rule halts early once residual stochastic-trend drift is eliminated, whereas BIC continues iterating when additional curvature reduction lowers the penalized variance criterion:
 
 ```@example hp_flt
+rng = Xoshiro(2026)
+sim_tc = dgp_trend_cycle(rng; trend=:rw, drift=0.05, period=16.0, rho=0.88,
+                         sigma_trend=0.25, sigma_cycle=0.8, sigma_noise=0.1, T=180)
+y_sim = sim_tc.y
+
 bhp_sim = filter_boosted_hp(y_sim; lambda=1600.0, stopping=:adf, alpha=0.05)
+fig_bhp = plot_result(bhp_sim)
 report(bhp_sim)
 ```
 
@@ -135,9 +135,9 @@ For panel or multivariate macroeconomic tables, [`apply_filter`](@ref) applies `
 
 ```@example hp_flt
 qd_pair = dropna(qd[:, ["GDPC1", "INDPRO"]])
-qd_log  = TimeSeriesData(100.0 .* log.(to_matrix(qd_pair));
-                         varnames=["log_GDP", "log_IP"], dates=qd_pair.dates)
-qd_cyc  = apply_filter(qd_log, :hp; component=:cycle, lambda=1600.0)
+qd_log = TimeSeriesData(100.0 .* log.(to_matrix(qd_pair));
+                        varnames=["log_GDP", "log_IP"], dates=qd_pair.dates)
+qd_cyc = apply_filter(qd_log, :hp; component=:cycle, lambda=1600.0)
 report(filter_hp(qd_log[:, "log_GDP"]; lambda=1600.0))
 ```
 

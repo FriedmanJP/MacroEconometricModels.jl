@@ -2,29 +2,13 @@
 
 Autoregressive conditional heteroskedasticity (ARCH) and generalized ARCH (GARCH) models capture volatility clustering, time-varying return variance, and fat-tailed conditional shock distributions in financial and macroeconomic return series. This page documents [`estimate_arch`](@ref), [`estimate_garch`](@ref), multi-step variance forecasting ([`forecast`](@ref)), news impact evaluation ([`news_impact_curve`](@ref)), and volatility adequacy diagnostics ([`test_sign_bias`](@ref), [`test_nyblom`](@ref), [`test_arch_lm`](@ref), [`test_ljung_box_squared`](@ref)).
 
-```@setup std_garch
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Calibrated ARCH(1) return series (omega=0.25, alpha=0.45)
-y_arch = dgp_garch_family(rng; kind=:arch, omega=0.25, alpha=0.45,
-                          T=500, burn=100).y
-
-# Calibrated Gaussian GARCH(1,1) return series (omega=0.06, alpha=0.14, beta=0.78)
-y_garch = dgp_garch_family(rng; kind=:garch, omega=0.06, alpha=0.14, beta=0.78,
-                           T=500, burn=100).y
-
-# Fat-tailed Student-t GARCH(1,1) return series (nu=6.0)
-y_garch_t = dgp_garch_family(rng; kind=:garch, omega=0.06, alpha=0.14, beta=0.78,
-                             dist=:student_t, nu=6.0, T=500, burn=100).y
-```
-
 ## Syntax
 
 ```julia
 # ARCH(q) and GARCH(p, q) maximum likelihood estimation
-m_arch  = estimate_arch(y, q; method=:mle, max_iter=500)
-m_garch = estimate_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000)
+m_arch  = estimate_arch(y, q; method=:mle, max_iter=500, dates=nothing)
+m_garch = estimate_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000,
+                         dates=nothing)
 
 # Variance forecasting, news impact, and persistence summaries
 fc      = forecast(m_garch, h; conf_level=DEFAULT_CI_MACRO, n_sim=10000,
@@ -45,16 +29,19 @@ Both [`estimate_arch`](@ref) and [`estimate_garch`](@ref) accept any real `Abstr
 
 ## Quick Start
 
-Estimate a Gaussian `GARCH(1, 1)` model on `y_garch` and display its parameter table, Bollerslev-Wooldridge QML standard errors, persistence, and half-life:
+Estimate a Gaussian `GARCH(1, 1)` model on daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite), display its parameter table and Bollerslev-Wooldridge QML standard errors, and generate a 10-step-ahead conditional variance forecast fan using reproducible Monte Carlo paths:
 
 ```@example std_garch
-g11 = estimate_garch(y_garch, 1, 1)
+using MacroEconometricModels, Random
+
+# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
+frb = load_example(:frb_daily)
+r_dts = dates(frb)[2:end]
+r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))   # USD/EUR daily log returns (%)
+
+g11 = estimate_garch(r_eur, 1, 1; dates=r_dts)
 report(g11)
-```
 
-Generate a 10-step-ahead conditional variance forecast fan using reproducible Monte Carlo paths:
-
-```@example std_garch
 fc_g11 = forecast(g11, 10; n_sim=1000, rng=Xoshiro(102))
 report(fc_g11)
 ```
@@ -80,10 +67,11 @@ Under [`estimate_garch`](@ref), the standardized innovation density ``z_t`` may 
 
 ### Pure ARCH Estimation
 
-Fitting an `ARCH(1)` specification via [`estimate_arch`](@ref) on `y_arch` illustrates the short-memory baseline before introducing autoregressive variance lags:
+Fitting an `ARCH(1)` specification via [`estimate_arch`](@ref) on daily USD/EUR returns illustrates the short-memory baseline before introducing autoregressive variance lags:
 
 ```@example std_garch
-m_arch = estimate_arch(y_arch, 1)
+m_arch = estimate_arch(r_eur, 1; dates=r_dts)
+fig_garch = plot_result(g11)
 report(m_arch)
 ```
 
@@ -92,10 +80,12 @@ report(m_arch)
 
 ### Fat-Tailed Innovation Densities
 
-Financial returns routinely exhibit excess kurtosis even after accounting for GARCH clustering. Fitting [`estimate_garch`](@ref) with `dist=:student_t` on `y_garch_t` estimates the degrees-of-freedom parameter ``\nu`` jointly with ``(\mu, \omega, \alpha, \beta)``:
+Major exchange-rate returns routinely exhibit excess kurtosis even after accounting for GARCH clustering—the daily JPY/USD series in `:frb_daily` displays sharp carry-trade unwinds and intervention episodes. Fitting [`estimate_garch`](@ref) with `dist=:student_t` on `r_jpy` estimates the degrees-of-freedom parameter ``\nu`` jointly with ``(\mu, \omega, \alpha, \beta)``:
 
 ```@example std_garch
-g11_t = estimate_garch(y_garch_t, 1, 1; dist=:student_t)
+r_jpy = 100.0 .* diff(log.(frb[:, "DEXJPUS"]))   # JPY/USD daily log returns (%)
+g11_t = estimate_garch(r_jpy, 1, 1; dist=:student_t, dates=r_dts)
+fig_fc = plot_result(fc_g11; history=g11.conditional_variance)
 report(g11_t)
 ```
 
@@ -109,14 +99,12 @@ After estimating `g11`, Engle-Ng sign-bias testing ([`test_sign_bias`](@ref)) [e
 ```@example std_garch
 sb_res = test_sign_bias(g11)
 report(sb_res)
-```
 
-```@example std_garch
 ny_res = test_nyblom(g11)
 report(ny_res)
 ```
 
-When neither diagnostic rejects, symmetric GARCH adequately captures conditional variance dynamics; significant sign bias motivates the leverage specifications in [Asymmetric GARCH Models](@ref asymmetric_garch).
+Non-rejection in `test_sign_bias` supports symmetric variance reactions to currency appreciations and depreciations, whereas a rejection motivates the leverage specifications in [Asymmetric GARCH Models](@ref asymmetric_garch). Significant Nyblom statistics signal parameter drift across volatility regimes such as the 2020 pandemic shock and the 2022 tightening cycle.
 
 ## Options
 
@@ -130,6 +118,7 @@ When neither diagnostic rejects, symmetric GARCH adequately captures conditional
 | `n_sim` | `Int` | `10000` | Monte Carlo simulation paths for multi-step variance forecast bands |
 | `range` | `Tuple{Real,Real}` | `(-3.0, 3.0)` | Shock range in standard-deviation units for `news_impact_curve` |
 | `n_points` | `Int` | `200` | Evaluation grid size for `news_impact_curve` |
+| `dates` | `Union{Nothing,AbstractVector}` | `nothing` | Optional calendar date labels matching `length(y)` (populated automatically for `TimeSeriesData`) |
 | `rng` / `seed` | `AbstractRNG` / `Union{Integer,Nothing}` | `Random.default_rng()` / `nothing` | Reproducible RNG controls for simulation-based `forecast` |
 
 ## Stored Results
@@ -166,4 +155,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Asymmetric GARCH Models](@ref asymmetric_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Conditional Correlation GARCH](@ref dcc_garch), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [Asymmetric GARCH Models](@ref asymmetric_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Conditional Correlation GARCH](@ref dcc_garch), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Univariate Time Series API](@ref api_timeseries).

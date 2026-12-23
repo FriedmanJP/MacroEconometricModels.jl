@@ -81,13 +81,21 @@ function _coef_nt(r::ERSResult)
     )
 end
 
+_idx_break_date(dts::Nothing, ::Any) = missing
+_idx_break_date(dts::AbstractVector{<:AbstractString}, ::Nothing) = missing
+_idx_break_date(dts::AbstractVector{<:AbstractString}, ::Missing) = missing
+_idx_break_date(dts::AbstractVector{<:AbstractString}, idx::Integer) =
+    (1 <= idx <= length(dts)) ? String(dts[idx]) : missing
+
 function _coef_nt(r::ZAResult)
     c = _test_push!(
         _new_test_cols(), "Zivot-Andrews", r.statistic, r.pvalue, r.critical_values, :left,
     )
-    return merge(
+    base = merge(
         c, (break_index=[r.break_index], break_fraction=[Float64(r.break_fraction)]),
     )
+    r.dates === nothing && return base
+    return merge(base, (break_date=[_idx_break_date(r.dates, r.break_index)],))
 end
 
 function _coef_nt(r::AndrewsResult)
@@ -95,22 +103,36 @@ function _coef_nt(r::AndrewsResult)
         _new_test_cols(), "Andrews $(r.test_type)", r.statistic, r.pvalue,
         r.critical_values, :p,
     )
-    return merge(
+    base = merge(
         c, (break_index=[r.break_index], break_fraction=[Float64(r.break_fraction)]),
     )
+    r.dates === nothing && return base
+    return merge(base, (break_date=[_idx_break_date(r.dates, r.break_index)],))
 end
 
 function _coef_nt(r::ADF2BreakResult)
     c = _test_push!(
         _new_test_cols(), "ADF two-break", r.statistic, r.pvalue, r.critical_values, :left,
     )
-    return merge(
+    base = merge(
         c,
         (
             break_1=[r.break1],
             break_2=[r.break2],
             breakfrac_1=[Float64(r.break1_fraction)],
             breakfrac_2=[Float64(r.break2_fraction)],
+        ),
+    )
+    r.dates === nothing && return base
+    bd1 = _idx_break_date(r.dates, r.break1)
+    bd2 = _idx_break_date(r.dates, r.break2)
+    bds = collect(skipmissing((bd1, bd2)))
+    return merge(
+        base,
+        (
+            break_date=[isempty(bds) ? missing : join(bds, ", ")],
+            break_date_1=[bd1],
+            break_date_2=[bd2],
         ),
     )
 end
@@ -121,9 +143,21 @@ function _coef_nt(r::LMUnitRootResult)
     )
     gd(i) = length(r.break_dates) >= i ? r.break_dates[i] : missing
     gf(i) = length(r.break_fractions) >= i ? Float64(r.break_fractions[i]) : missing
-    return merge(
+    base = merge(
         c,
         (break_1=[gd(1)], break_2=[gd(2)], breakfrac_1=[gf(1)], breakfrac_2=[gf(2)]),
+    )
+    r.dates === nothing && return base
+    bd1 = _idx_break_date(r.dates, gd(1))
+    bd2 = _idx_break_date(r.dates, gd(2))
+    bds = collect(skipmissing((bd1, bd2)))
+    return merge(
+        base,
+        (
+            break_date=[isempty(bds) ? missing : join(bds, ", ")],
+            break_date_1=[bd1],
+            break_date_2=[bd2],
+        ),
     )
 end
 
@@ -131,7 +165,9 @@ function _coef_nt(r::FactorBreakResult)
     c = _test_push!(
         _new_test_cols(), "Factor break $(r.method)", r.statistic, r.pvalue, nothing, :p,
     )
-    return merge(c, (break_index=[r.break_date === nothing ? missing : r.break_date],))
+    base = merge(c, (break_index=[r.break_date === nothing ? missing : r.break_date],))
+    r.dates === nothing && return base
+    return merge(base, (break_date=[_idx_break_date(r.dates, r.break_date)],))
 end
 
 function _coef_nt(r::LLCResult)
@@ -220,10 +256,16 @@ function _coef_nt(r::ParkAddedResult)
 end
 
 function _coef_nt(r::BubbleResult)
-    return _test_push!(
+    c = _test_push!(
         _new_test_cols(), r.kind == :sadf ? "SADF" : "GSADF",
         r.statistic, r.pvalue, r.critical_values, :right,
     )
+    r.dates === nothing && return c
+    eps_str = String[
+        "$(r.dates[s])..$(r.dates[min(e, length(r.dates))])"
+        for (s, e) in r.episodes if 1 <= s <= length(r.dates)
+    ]
+    return merge(c, (break_date=[isempty(eps_str) ? missing : join(eps_str, "; ")],))
 end
 
 function _coef_nt(r::EDFTestResult)
@@ -415,7 +457,9 @@ function _coef_nt(r::GregoryHansenResult)
         c, "Gregory-Hansen Za*", r.za_statistic, r.za_pvalue, r.za_critical_values, :left,
     )
     push!(brk, r.za_break)
-    return merge(c, (break_index=brk,))
+    base = merge(c, (break_index=brk,))
+    r.dates === nothing && return base
+    return merge(base, (break_date=[_idx_break_date(r.dates, b) for b in brk],))
 end
 
 function _coef_nt(r::NgPerronResult)
@@ -589,7 +633,10 @@ function _coef_nt(r::BaiPerronResult)
             r.sequential_stats[i], r.sequential_pvalues[i], nothing, :p,
         )
     end
-    return c
+    r.dates === nothing && return c
+    bds = String[r.dates[b] for b in r.break_dates if 1 <= b <= length(r.dates)]
+    bd_val = isempty(bds) ? missing : join(bds, ", ")
+    return merge(c, (break_date=fill(bd_val, length(c.test)),))
 end
 
 # --- Battery suites (stacked member rows) + stability paths ---
@@ -806,8 +853,11 @@ const _COEF_TABLE_TYPES = (
     NegBinModel, QuantileRegModel, RDDResult, SURModel, ThreeSLSModel, EventStudyLP,
     LPDiDResult, BaconDecomposition, MultinomialMarginalEffects, ForecastEvaluation,
     ForecastCombination, PolicyCounterfactual, CounterfactualMoments,
-    CounterfactualHistory, BaselinePath, PolicyForecast, OPPSequence,
-    ForecastSufficiency, LeontiefModel, GhoshModel, LinkageResult, IOMultipliers,
+    CounterfactualHistory, BaselinePath, OPPSequence,
+    ForecastSufficiency, OPPResult, ConstrainedOPPResult, PolicyCausalEffects,
+    ModelBankMember, SpanningDiagnostic, WoldRepresentation,
+    ModestyDiagnostic, LucasWedgeDecomposition,
+    LeontiefModel, GhoshModel, LinkageResult, IOMultipliers,
     FootprintResult, SDAResult, RegionalFootprintResult,
 )
 

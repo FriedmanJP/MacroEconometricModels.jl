@@ -584,8 +584,8 @@ end
 # =============================================================================
 
 function Base.show(io::IO, r::RDDResult{T}) where {T}
-    print(io, "RDDResult{$T}: $(r.design) RD, tau=$(round(r.tau_bias_corrected; digits=4)), ",
-              "robust SE=$(round(r.se_robust; digits=4)), h=$(round(r.h; digits=4))")
+    print(io, "RDDResult{$T}: $(r.design) RD, tau=$(_fmt(r.tau_bias_corrected; digits=4)), ",
+              "robust SE=$(_fmt(r.se_robust; digits=4)), h=$(_fmt(r.h; digits=4))")
 end
 
 """

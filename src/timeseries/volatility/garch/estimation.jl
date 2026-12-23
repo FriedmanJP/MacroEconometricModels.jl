@@ -258,6 +258,7 @@ Estimate GARCH(p,q) model via Maximum Likelihood (Bollerslev 1986).
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -266,7 +267,8 @@ println("Persistence: ", persistence(model))
 ```
 """
 function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000,
+                        dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
@@ -274,6 +276,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
+    dts = _coerce_model_dates(dates; len=n)
 
     # Initial parameters (scaled by 1/q and 1/p so Σ(α_init) + Σ(β_init) = 0.90 < 1 for all p, q)
     mu_init = mean(y_vec)
@@ -355,7 +358,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
 
     GARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
                   loglik, aic_val, bic_val, method, converged, iters,
-                  param_vcov; dist=dist, shape=shape)
+                  param_vcov; dist=dist, shape=shape, dates=dts)
 end
 
 estimate_garch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_garch(Float64.(y), p, q; kwargs...)
@@ -433,6 +436,7 @@ The γ parameters capture leverage effects (typically γ < 0 for equities).
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -441,7 +445,8 @@ println("Leverage: ", model.gamma[1])
 ```
 """
 function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000,
+                        dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_egarch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
@@ -449,6 +454,7 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
+    dts = _coerce_model_dates(dates; len=n)
 
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
@@ -513,7 +519,7 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
 
     EGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
                 loglik, aic_val, bic_val, method, converged, iters,
-                param_vcov; dist=dist, shape=shape)
+                param_vcov; dist=dist, shape=shape, dates=dts)
 end
 
 estimate_egarch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_egarch(Float64.(y), p, q; kwargs...)
@@ -584,6 +590,7 @@ Estimate GJR-GARCH(p,q) model via Maximum Likelihood (Glosten, Jagannathan & Run
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -592,7 +599,8 @@ println("Asymmetry: ", model.gamma[1])
 ```
 """
 function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000,
+                        dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_gjr_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
@@ -600,6 +608,7 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
+    dts = _coerce_model_dates(dates; len=n)
 
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
@@ -666,7 +675,7 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
 
     GJRGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
                   loglik, aic_val, bic_val, method, converged, iters,
-                  param_vcov; dist=dist, shape=shape)
+                  param_vcov; dist=dist, shape=shape, dates=dts)
 end
 
 estimate_gjr_garch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_gjr_garch(Float64.(y), p, q; kwargs...)
@@ -796,6 +805,7 @@ Estimate an Integrated GARCH(p,q) model (Engle & Bollerslev 1986) imposing
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -804,13 +814,15 @@ persistence(m)  # == 1.0 exactly
 ```
 """
 function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                         max_iter::Int=1000) where {T<:AbstractFloat}
+                         max_iter::Int=1000,
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_igarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q; dof=1 + q + p)
     p < 1 && throw(ArgumentError("IGARCH requires GARCH order p ≥ 1, got $p"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
+    dts = _coerce_model_dates(dates; len=length(y_vec))
     n = length(y_vec)
 
     mu_init = mean(y_vec)
@@ -867,7 +879,7 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
 
     IGARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
                    loglik, aic_val, bic_val, method, converged,
-                   iters, param_vcov)
+                   iters, param_vcov, dts)
 end
 
 estimate_igarch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_igarch(Float64.(y), p, q; kwargs...)
@@ -1031,6 +1043,7 @@ requires `ρ > α+β`, enforced during optimization.
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -1038,13 +1051,15 @@ m = estimate_cgarch(y)
 comp = component_variances(m)   # (permanent, transitory, total)
 ```
 """
-function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::Int=1000) where {T<:AbstractFloat}
+function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::Int=1000,
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_cgarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 1, 1; dof=6)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
+    dts = _coerce_model_dates(dates; len=n)
 
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
@@ -1100,7 +1115,7 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     CGARCHModel{T}(y_vec, T(mu), T(omega), T(rho), T(phi), T(alpha), T(beta),
                    qperm, transitory, h, z, resid, fill(T(mu), n),
                    loglik, aic_val, bic_val, method, converged,
-                   iters, param_vcov)
+                   iters, param_vcov, dts)
 end
 
 estimate_cgarch(y::AbstractVector; kwargs...) = estimate_cgarch(Float64.(y); kwargs...)
@@ -1255,6 +1270,7 @@ with `δ > 0` and leverage `γᵢ ∈ (−1,1)`. Pin parameters to recover neste
 - `fix_gamma::Union{Nothing,Real}=nothing`: pin the leverage `γ` for all lags (`nothing` estimates freely)
 - `method::Symbol=:mle`: estimation method (currently only `:mle`)
 - `max_iter::Int=1500`: maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -1266,11 +1282,13 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
                          fix_delta::Union{Nothing,Real}=nothing,
                          fix_gamma::Union{Nothing,Real}=nothing,
                          method::Symbol=:mle,
-                         max_iter::Int=1500) where {T<:AbstractFloat}
+                         max_iter::Int=1500,
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_aparch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     ap_dof = 2 + q + (fix_gamma === nothing ? q : 0) + p + (fix_delta === nothing ? 1 : 0)
     _validate_volatility_inputs(y, p, q; dof=ap_dof)
+    dts = _coerce_model_dates(dates; len=length(y))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     fix_delta !== nothing && fix_delta <= 0 && throw(ArgumentError("fix_delta must be > 0"))
     fix_gamma !== nothing && abs(fix_gamma) >= 1 && throw(ArgumentError("fix_gamma must be in (-1, 1)"))
@@ -1342,7 +1360,7 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     APARCHModel{T}(y_vec, p, q, T(mu), T(omega), alpha, gamma, beta, T(delta),
                    s, h, z, resid, fill(T(mu), n), loglik, aic_val, bic_val,
                    fix_delta !== nothing, fix_gamma !== nothing, n_params,
-                   method, converged, iters, param_vcov)
+                   method, converged, iters, param_vcov, dts)
 end
 
 estimate_aparch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_aparch(Float64.(y), p, q; kwargs...)

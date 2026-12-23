@@ -1290,6 +1290,10 @@ where:
 - `n_obs::Int` — full sample length `T_obs`
 - `n_eff::Int` — effective in-sample estimation length `T_eff`
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata (`nothing` when `seed === nothing`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GrowthAtRiskResult{T<:AbstractFloat}
     y::Vector{T}
@@ -1322,6 +1326,7 @@ struct GrowthAtRiskResult{T<:AbstractFloat}
     oos_crps::Vector{T}
     n_obs::Int
     n_eff::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -1332,14 +1337,31 @@ GrowthAtRiskResult{T}(
     upside_entropy, downside_entropy, oos_gar, oos_expected_shortfall,
     oos_upside_entropy, oos_downside_entropy, quantile_score, crps,
     oos_split, pit, oos_quantile_scores, oos_crps, n_obs, n_eff;
-    manifest=nothing,
+    dates=nothing, manifest=nothing,
 ) where {T<:AbstractFloat} = GrowthAtRiskResult{T}(
     y, target_name, taus, horizon, lags, alpha, density, rearrange,
     fitted_quantiles, actual_target, oos_quantiles, coefficients,
     density_params, oos_density_params, gar, expected_shortfall,
     upside_entropy, downside_entropy, oos_gar, oos_expected_shortfall,
     oos_upside_entropy, oos_downside_entropy, quantile_score, crps,
-    oos_split, pit, oos_quantile_scores, oos_crps, n_obs, n_eff, manifest,
+    oos_split, pit, oos_quantile_scores, oos_crps, n_obs, n_eff, dates, manifest,
+)
+
+GrowthAtRiskResult{T}(
+    y, target_name, taus, horizon, lags, alpha, density, rearrange,
+    fitted_quantiles, actual_target, oos_quantiles, coefficients,
+    density_params, oos_density_params, gar, expected_shortfall,
+    upside_entropy, downside_entropy, oos_gar, oos_expected_shortfall,
+    oos_upside_entropy, oos_downside_entropy, quantile_score, crps,
+    oos_split, pit, oos_quantile_scores, oos_crps, n_obs, n_eff,
+    manifest::Union{ReproManifest,Nothing},
+) where {T<:AbstractFloat} = GrowthAtRiskResult{T}(
+    y, target_name, taus, horizon, lags, alpha, density, rearrange,
+    fitted_quantiles, actual_target, oos_quantiles, coefficients,
+    density_params, oos_density_params, gar, expected_shortfall,
+    upside_entropy, downside_entropy, oos_gar, oos_expected_shortfall,
+    oos_upside_entropy, oos_downside_entropy, quantile_score, crps,
+    oos_split, pit, oos_quantile_scores, oos_crps, n_obs, n_eff, nothing, manifest,
 )
 
 StatsAPI.nobs(r::GrowthAtRiskResult) = r.n_obs
@@ -1508,7 +1530,8 @@ function _gar_core(F_list::Vector{Matrix{T}}, y::Vector{T}, target_name::String,
                    taus::Vector{T}, h::Int, lags::Int, rearrange::Bool,
                    alpha_T::T, density::Symbol, oos_split::Union{Nothing,Int},
                    seed::Union{Integer,Nothing}, settings::Dict{String,Any};
-                   rng=nothing, source_data=nothing) where {T<:AbstractFloat}
+                   rng=nothing, source_data=nothing,
+                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     T_obs = length(y)
     M = length(taus)
     validate_option(density, "density", (:skewed_t, :normal, :none))
@@ -1687,6 +1710,16 @@ function _gar_core(F_list::Vector{Matrix{T}}, y::Vector{T}, target_name::String,
     end
 
     mani = capture_manifest(; seed=seed, rng=rng, data=source_data, settings=settings)
+    dts_eff = if dates === nothing || isempty(dates)
+        nothing
+    elseif length(dates) == T_eff
+        _coerce_model_dates(dates; len=T_eff)
+    elseif length(dates) == T_obs
+        raw_dts = _coerce_model_dates(dates; len=T_obs)
+        raw_dts === nothing ? nothing : raw_dts[(T_obs - T_eff + 1):T_obs]
+    else
+        throw(ArgumentError("dates length ($(length(dates))) must equal sample length ($T_obs) or effective length ($T_eff)"))
+    end
 
     return GrowthAtRiskResult{T}(
         y, target_name, taus, h, lags, alpha_T, density, rearrange,
@@ -1694,7 +1727,7 @@ function _gar_core(F_list::Vector{Matrix{T}}, y::Vector{T}, target_name::String,
         density_params, oos_density_params, gar, expected_shortfall,
         upside_entropy, downside_entropy, oos_gar, oos_expected_shortfall,
         oos_upside_entropy, oos_downside_entropy, quantile_score, crps,
-        oos_split, pit, oos_quantile_scores, oos_crps, T_obs, T_eff, mani,
+        oos_split, pit, oos_quantile_scores, oos_crps, T_obs, T_eff, dts_eff, mani,
     )
 end
 
@@ -1750,6 +1783,7 @@ where:
 - `varnames::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — panel variable names (matrix method)
 - `rng::AbstractRNG = Random.default_rng()` — RNG passed to QFM estimation
 - `seed::Union{Integer,Nothing} = nothing` — integer seed recorded in `manifest` when provided
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 A [`GrowthAtRiskResult`](@ref) containing conditional quantiles, `gar`, `expected_shortfall`,
@@ -1774,6 +1808,7 @@ function growth_at_risk(grid::QuantileFactorGrid{T},
                         alpha::Real=0.05,
                         density::Symbol=:skewed_t,
                         oos_split::Union{Nothing,Int}=nothing,
+                        dates::Union{Nothing,AbstractVector}=nothing,
                         rng::AbstractRNG=Random.default_rng(),
                         seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     isempty(grid.models) && throw(ArgumentError("QuantileFactorGrid must not be empty"))
@@ -1820,7 +1855,7 @@ function growth_at_risk(grid::QuantileFactorGrid{T},
     )
     return _gar_core(F_list, y, target_name, taus_T, h, lags, rearrange,
                      T(alpha), density, oos_split, seed, settings;
-                     rng=rng, source_data=grid)
+                     rng=rng, source_data=grid, dates=dates)
 end
 
 function growth_at_risk(X::AbstractMatrix{<:Real},
@@ -1835,6 +1870,7 @@ function growth_at_risk(X::AbstractMatrix{<:Real},
                         standardize::Bool=true,
                         oos_split::Union{Nothing,Int}=nothing,
                         varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
+                        dates::Union{Nothing,AbstractVector}=nothing,
                         rng::AbstractRNG=Random.default_rng(),
                         seed::Union{Integer,Nothing}=nothing)
     _validate_data(X, "X")
@@ -1896,7 +1932,7 @@ function growth_at_risk(X::AbstractMatrix{<:Real},
     )
     return _gar_core(F_list, y, target_name, taus_T, h, lags, rearrange,
                      alpha_T, density, oos_split, seed, settings;
-                     rng=rng_use, source_data=X_mat)
+                     rng=rng_use, source_data=X_mat, dates=dates)
 end
 
 # =============================================================================

@@ -2,36 +2,6 @@
 
 Non-constant error variance biases conventional OLS covariance estimates in cross-sectional regressions and signals conditional volatility clustering or leverage asymmetry in financial time series. This page documents cross-sectional variance diagnostics (`test_white`, `test_breusch_pagan`, `test_glejser`, `test_harvey`) alongside time-series ARCH and volatility-asymmetry tests (`test_arch_lm`, `test_ljung_box_squared`, `test_sign_bias`).
 
-```@setup heteroskedasticity_tests
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202652)
-
-# Cross-sectional benchmark: Mroz (1987) working women's log wage regression (N = 428)
-cs_col(d::CrossSectionData, name::AbstractString) =
-    d.data[:, findfirst(==(name), d.varnames)]
-mroz = load_example(:mroz)
-mroz_sub = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "nwifeinc"])
-y_w = cs_col(mroz_sub, "lwage")
-educ_c   = (cs_col(mroz_sub, "educ") .- 12.0) ./ 4.0
-exper_d  = (cs_col(mroz_sub, "exper") .- 13.0) ./ 10.0
-exper_d2 = exper_d .^ 2
-nwife_10 = (cs_col(mroz_sub, "nwifeinc") .- 20.0) ./ 10.0
-X_w = hcat(ones(length(y_w)), educ_c, exper_d, exper_d2, nwife_10)
-m_wage = estimate_reg(y_w, X_w; varnames=["const", "educ_c", "exper_d", "exper_d2", "nwife_10"])
-
-# Time-series benchmark: Calibrated GJR-GARCH(1,1) asymmetric return series (T = 400)
-T_v = 400
-r_ret = zeros(T_v)
-h_ret = zeros(T_v)
-h_ret[1] = 0.06 / (1.0 - 0.12 - 0.18 * 0.5 - 0.68)
-for t in 2:T_v
-    ind_neg = r_ret[t - 1] < 0.0 ? 1.0 : 0.0
-    h_ret[t] = 0.06 + (0.12 + 0.18 * ind_neg) * r_ret[t - 1]^2 + 0.68 * h_ret[t - 1]
-    r_ret[t] = sqrt(h_ret[t]) * randn(rng)
-end
-m_garch = estimate_garch(r_ret, 1, 1)
-```
-
 ## Syntax
 
 ```julia
@@ -52,31 +22,44 @@ r_sb = test_sign_bias(z_or_model)
 Test the Mroz (1987) log-wage regression [mroz1987](@cite) for general quadratic heteroskedasticity using White's test (`test_white`) and Koenker's studentized Breusch–Pagan test (`test_breusch_pagan`):
 
 ```@example heteroskedasticity_tests
-report(test_white(m_wage; cross_terms=true))
-```
+using MacroEconometricModels
 
-```@example heteroskedasticity_tests
+mroz = load_example(:mroz)
+mroz_sub = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "nwifeinc"])
+y_w = mroz_sub[:, "lwage"]
+educ_c   = (mroz_sub[:, "educ"] .- 12.0) ./ 4.0
+exper_d  = (mroz_sub[:, "exper"] .- 13.0) ./ 10.0
+exper_d2 = exper_d .^ 2
+nwife_10 = (mroz_sub[:, "nwifeinc"] .- 20.0) ./ 10.0
+X_w = hcat(ones(length(y_w)), educ_c, exper_d, exper_d2, nwife_10)
+m_wage = estimate_reg(y_w, X_w; varnames=["const", "educ_c", "exper_d", "exper_d2", "nwife_10"])
+
+report(test_white(m_wage; cross_terms=true))
 report(test_breusch_pagan(m_wage; studentized=true))
 ```
 
-Diagnose leverage asymmetry in the symmetric GARCH(1,1) standardized residuals with `test_sign_bias`:
+Diagnose leverage asymmetry in the daily GBP/USD (`DEXUSUK` from `:frb_daily` [frb_h10_h15](@cite)) GARCH(1,1) standardized residuals with `test_sign_bias`:
 
 ```@example heteroskedasticity_tests
+frb = load_example(:frb_daily)
+r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))
+m_garch = estimate_garch(r_gbp, 1, 1)
+
 report(test_sign_bias(m_garch))
 ```
 
 ## Model Specification
 
-In a linear regression ``y = X\beta + u``, cross-sectional heteroskedasticity tests regress a transformation ``g(\hat{u}_i)`` of OLS residuals on variance-driver terms ``Z_i`` under ``H_0\colon \operatorname{Var}(u_i \mid X_i) = \sigma^2``. `test_white` [white1980](@cite) sets ``g(\hat{u}_i) = \hat{u}_i^2`` and takes ``Z_i`` as the unique non-constant levels, squares, and (when `cross_terms=true`) pairwise cross-products of ``X_i``; `test_breusch_pagan` [breusch_pagan1979](@cite), [koenker1981](@cite) tests linear dependence of ``\hat{u}_i^2`` on ``X_i`` (or custom `het_regressors`); `test_glejser` [glejser1969](@cite) regresses ``|\hat{u}_i|`` on ``X_i``; and `test_harvey` [harvey1976](@cite) tests multiplicative exponential variance using ``\ln(\hat{u}_i^2)``:
+In a linear regression ``y = X\beta + u``, cross-sectional heteroskedasticity tests regress a transformation ``g(\hat{u}_i)`` of OLS residuals on variance-driver terms ``Z_i`` under ``H_0\colon \operatorname{Var}(u_i \mid X_i) = \sigma^2``. `test_white` [white1980](@cite) sets ``g(\hat{u}_i) = \hat{u}_i^2`` and takes ``Z_i`` as the unique non-constant levels, squares, and (when `cross_terms=true`) pairwise cross-products of ``X_i``; `test_breusch_pagan` [breusch_pagan1979](@cite), [koenker1981](@cite) tests linear dependence of ``\hat{u}_i^2`` on ``X_i`` (or custom `het_regressors`); `test_glejser` [glejser1969](@cite) regresses ``|\hat{u}_i|`` on ``X_i`` using the joint ``F``-test; and `test_harvey` [harvey1976](@cite) tests multiplicative exponential variance using ``\ln(\hat{u}_i^2)``:
 
 ```math
-\text{LM}_W = n R_{\hat{u}^2}^2 \sim \chi^2(df_W), \qquad \text{LM}_{\text{BP}} = n R_{\hat{u}^2}^2 \sim \chi^2(p), \qquad \text{LM}_H = \frac{\text{ESS}_{\ln \hat{u}^2}}{4.9348} \sim \chi^2(p)
+\text{LM}_W = n R_{\hat{u}^2}^2 \sim \chi^2(df_W), \qquad F_G = \frac{R_{|\hat{u}|}^2 / p}{(1 - R_{|\hat{u}|}^2)/(n - p - 1)} \sim F(p, n - p - 1), \qquad \text{LM}_H = n R_{\ln \hat{u}^2}^2 \sim \chi^2(p)
 ```
 
 where:
-- ``R_{\hat{u}^2}^2`` is the centered coefficient of determination from the collinearity-pruned auxiliary regression on ``df_W`` (or ``p``) non-redundant variance regressors
-- ``4.9348 = \pi^2 / 2`` is the theoretical variance of ``\ln(\chi_1^2)`` scaling Harvey's multiplicative heteroskedasticity test
+- ``R_{\hat{u}^2}^2``, ``R_{|\hat{u}|}^2``, and ``R_{\ln \hat{u}^2}^2`` are centered coefficients of determination from the collinearity-pruned auxiliary regressions on ``df_W`` (or ``p``) non-redundant variance regressors
 - `studentized=true` uses Koenker's non-normality-robust ``n R^2`` statistic in `test_breusch_pagan`, whereas `studentized=false` evaluates the Gaussian ``\tfrac{1}{2}\text{ESS}`` form
+- `test_harvey` floors ``\hat{u}_i^2`` away from zero before taking logarithms so exact-zero residuals never yield non-finite scores
 
 For conditional volatility clustering in time series, `test_arch_lm` [engle1982](@cite) tests ``q`` lags of squared residuals, `test_ljung_box_squared` tests portmanteau correlation in squared standardized innovations, and `test_sign_bias` [engle_ng1993](@cite) tests negative and positive shock-size leverage effects on squared standardized residuals ``z_t^2``:
 
@@ -109,23 +92,34 @@ report(test_harvey(m_wage))
 
 When cross-sectional variance tests reject homoskedasticity, re-estimate with HC3 heteroskedasticity-consistent covariance (`cov_type=:hc3` on [Least Squares Regression](@ref ols_wls)).
 
+### County Establishment Density Heteroskedasticity
+
+Spatial and regional cross-sections often display dispersion varying systematically with local income, labor-market slack, and geographic area. Testing a log establishments-per-capita regression on U.S. counties (`:us_counties` [census_cbp_bea_bls](@cite)) demonstrates consistent rejection across `test_breusch_pagan`, `test_glejser`, and `test_harvey`:
+
+```@example heteroskedasticity_tests
+cnty = load_example(:us_counties)
+y_est = log.(cnty[:, "establishments"] ./ cnty[:, "population"])
+X_cnty = hcat(ones(nobs(cnty)), cnty[:, "log_pc_income"],
+              cnty[:, "unemp_rate"], log.(cnty[:, "land_area"]))
+m_cnty = estimate_reg(y_est, X_cnty;
+                      varnames=["const", "log_pc_income", "unemp_rate", "log_land_area"])
+
+report(test_breusch_pagan(m_cnty; studentized=true))
+report(test_glejser(m_cnty))
+report(test_harvey(m_cnty))
+```
+
 ### Conditional ARCH Diagnostics
 
-Before fitting a GARCH model to `r_ret`, `test_arch_lm` and `test_ljung_box_squared` test the raw return series for conditional volatility clustering; afterward, passing the fitted `m_garch` object tests its standardized residuals ``z_t = \hat{\varepsilon}_t / \sqrt{\hat{h}_t}`` to verify whether GARCH(1,1) dynamics removed ARCH effects:
+Before fitting a GARCH model to the daily GBP/USD return series `r_gbp`, `test_arch_lm` tests the raw returns for conditional volatility clustering; afterward, passing the fitted `m_garch` object tests its standardized residuals ``z_t = \hat{\varepsilon}_t / \sqrt{\hat{h}_t}`` to verify whether GARCH(1,1) dynamics removed ARCH effects:
 
 ```@example heteroskedasticity_tests
-test_arch_lm(r_ret, 5)
+report(test_arch_lm(r_gbp, 5))
+report(test_arch_lm(m_garch, 5))
+report(test_ljung_box_squared(m_garch; lags=10))
 ```
 
-```@example heteroskedasticity_tests
-test_arch_lm(m_garch, 5)
-```
-
-```@example heteroskedasticity_tests
-test_ljung_box_squared(m_garch; lags=10)
-```
-
-While raw returns exhibit strong conditional heteroskedasticity, the GARCH(1,1) standardized residuals pass `test_arch_lm` and `test_ljung_box_squared`. Any remaining asymmetry flagged by `test_sign_bias` directs estimation toward asymmetric EGARCH or GJR-GARCH models ([Asymmetric GARCH Models](@ref asymmetric_garch)).
+While raw daily FX returns exhibit strong conditional heteroskedasticity, GARCH(1,1) standardized residuals absorb the squared-return autocorrelation. Any remaining asymmetry flagged by `test_sign_bias` motivates asymmetric EGARCH or GJR-GARCH models ([Asymmetric GARCH Models](@ref asymmetric_garch)).
 
 ## Options
 
@@ -140,7 +134,7 @@ While raw returns exhibit strong conditional heteroskedasticity, the GARCH(1,1) 
 
 | Result Type | Key Fields | Accessors |
 |---|---|---|
-| `RegDiagnosticResult{T}` (`test_white`, `test_breusch_pagan`, `test_glejser`, `test_harvey`) | `test_name::String`, `h0::String`, `statistic::T`, `pvalue::T`, `df::T`, `f_stat::T`, `f_pvalue::T`, `f_df::Tuple{T,T}`, `aux_r2::T`, `n::Int` | `report`, `pvalue`, `nobs`, `Tables.columntable` |
+| `RegDiagnosticResult{T}` (`test_white`, `test_breusch_pagan`, `test_glejser`, `test_harvey`) | `test_name::String`, `h0::String`, `statistic::T`, `pvalue::T`, `df::Union{Int,Tuple{Int,Int}}`, `f_stat`, `f_pvalue`, `f_df`, `aux_r2::T`, `n::Int` | `report`, `pvalue`, `nobs`, `Tables.columntable` |
 | `SignBiasTestResult{T}` | `sign_bias::T`, `sign_bias_t::T`, `sign_bias_p::T`, `neg_size_t::T`, `neg_size_p::T`, `pos_size_t::T`, `pos_size_p::T`, `joint_statistic::T`, `joint_pvalue::T`, `dof::Int` | `report`, `pvalue`, `dof`, `Tables.columntable` |
 | `NamedTuple` (`test_arch_lm`) | `statistic::T`, `pvalue::T`, `q::Int` | Direct field access |
 | `NamedTuple` (`test_ljung_box_squared`) | `statistic::T`, `pvalue::T`, `lags::Int` | Direct field access |

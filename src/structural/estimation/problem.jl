@@ -3562,7 +3562,7 @@ function _estimate_economy_dsgevar(prob::EstimationProblem, algo::DSGEVAR,
         method=algo.method, include_intercept=algo.include_intercept,
         n_draws=algo.n_draws, burnin=algo.burnin, n_particles=algo.n_particles,
         step_scale=algo.step_scale, solver_name=string(typeof(prob.solver).name.name),
-        rng=rng, seed=seed, threaded=use_thr_dv)
+        rng=rng, seed=seed, threaded=use_thr_dv, dates=prob.dates)
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::DSGEVAR;
@@ -4537,6 +4537,8 @@ function smoother(prob::EstimationProblem; theta::AbstractVector{<:Real}=prob.th
     _, sol, comp = _solve_problem_at_theta(prob, theta)
     data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
     sm = _dsge_smoother_core(comp.state_space, Matrix{Float64}(data_eff))
+    sm_dts = (prob.dates === nothing || isempty(prob.dates)) ? nothing : prob.dates
+    sm = _attach_dates(sm, _coerce_model_dates(sm_dts; len=size(data_eff, 2)))
     if sol isa SimsKalmanSolution
         n_x = size(sol.problem.A, 1)
         m_fund = size(sol.problem.B, 2)
@@ -4590,11 +4592,13 @@ function historical_decomposition(prob::EstimationProblem;
     else
         ["shock_$j" for j in 1:n_shk]
     end
+    hd_dts = (prob.dates === nothing || isempty(prob.dates)) ? nothing :
+             String[string(d) for d in prob.dates]
     return HistoricalDecomposition{Float64}(
         contribs, init_cond, Matrix{Float64}(data_eff'),
         Matrix{Float64}(sm.smoothed_shocks'), T_obs,
         string.(prob.observation.obs_names), shk_names, :kalman_smoother;
-        dates=(prob.dates === nothing ? nothing : string.(prob.dates)))
+        dates=hd_dts)
 end
 
 """

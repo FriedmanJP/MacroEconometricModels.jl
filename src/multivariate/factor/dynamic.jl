@@ -48,6 +48,7 @@ Dynamic factor model with VAR(p) factor dynamics: ``X_t = \\Lambda F_t + e_t``, 
 - `converged::Bool`: Convergence indicator (always `true` for `:two_step`).
 - `iterations::Int`: Number of iterations completed.
 - `loglik::T`: Maximized Kalman log-likelihood.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct DynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -67,7 +68,15 @@ struct DynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     converged::Bool
     iterations::Int
     loglik::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+DynamicFactorModel{T}(X, factors, loadings, A, factor_residuals, Sigma_eta, Sigma_e,
+                      eigenvalues, explained_variance, cumulative_variance,
+                      r, p, method, standardized, converged, iterations, loglik) where {T<:AbstractFloat} =
+    DynamicFactorModel{T}(X, factors, loadings, A, factor_residuals, Sigma_eta, Sigma_e,
+                          eigenvalues, explained_variance, cumulative_variance,
+                          r, p, method, standardized, converged, iterations, loglik, nothing)
 
 # =============================================================================
 # Dynamic Factor Model Estimation
@@ -89,6 +98,7 @@ Estimate dynamic factor model with VAR(p) factor dynamics.
 - `max_iter::Int=100`: Maximum EM iterations (if method=:em)
 - `tol::Float64=1e-6`: Convergence tolerance (if method=:em)
 - `diagonal_idio::Bool=true`: Assume diagonal idiosyncratic covariance
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `DynamicFactorModel` with factors, loadings, VAR coefficients, and diagnostics.
@@ -101,16 +111,19 @@ forecast(dfm, 12)  # 12-step ahead forecast
 """
 function estimate_dynamic_factors(X::AbstractMatrix{T}, r::Int, p::Int;
     method::Symbol=:two_step, standardize::Bool=true, max_iter::Int=100,
-    tol::Float64=1e-6, diagonal_idio::Bool=true
+    tol::Float64=1e-6, diagonal_idio::Bool=true,
+    dates::Union{Nothing,AbstractVector}=nothing
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
     validate_dynamic_factor_inputs(T_obs, N, r, p)
     validate_option(method, "method", (:two_step, :em))
+    dts = _coerce_model_dates(dates; len=T_obs)
 
-    method == :two_step ?
+    res = method == :two_step ?
         _estimate_dfm_twostep(X, r, p; standardize, diagonal_idio) :
         _estimate_dfm_em(X, r, p; standardize, max_iter, tol, diagonal_idio)
+    return dts === nothing ? res : _attach_dates(res, dts)
 end
 
 @float_fallback estimate_dynamic_factors X
@@ -560,7 +573,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
         m.standardized && _unstandardize_point!(X_fc, m.X)
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, r), zeros(T, h, r), zeros(T, h, N), zeros(T, h, N),
-            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none)
+            zeros(T, h, r), zeros(T, h, N), h, conf_T, :none; dates=m.dates)
     end
 
     if ci_method == :theoretical
@@ -581,7 +594,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
         if m.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, m.X)
         end
-        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical)
+        return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=m.dates)
     end
 
     if ci_method == :bootstrap
@@ -593,7 +606,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
         if m.standardized
             _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)
         end
-        return _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap)
+        return _build_factor_forecast(F_fc, X_fc, f_lo, f_hi, o_lo, o_hi, f_se, o_se, h, conf_T, :bootstrap; dates=m.dates)
     end
 
     # :simulation — original Monte Carlo method
@@ -632,7 +645,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
     F_se = T[std(F_sims[:, hh, j]) for hh in 1:h, j in 1:r]
     X_se = T[std(X_sims[:, hh, j]) for hh in 1:h, j in 1:N]
 
-    _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :simulation)
+    _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :simulation; dates=m.dates)
 end
 
 # =============================================================================

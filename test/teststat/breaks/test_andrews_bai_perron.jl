@@ -470,4 +470,42 @@ end
         end
         @test max_err < 1e-10
     end
+
+    @testset "#1118/#1124: Calendar break-date formatting & fixed-decimal _fmt cells" begin
+        rng = Xoshiro(19118)
+        n_cal = 100
+        X_cal = ones(n_cal, 1)
+        y_cal = vcat(zeros(50), fill(6.0, 50)) .+ 0.25 .* randn(rng, n_cal)
+        cal_dates = [string(1950 + (t - 1) ÷ 4, "Q", ((t - 1) % 4) + 1) for t in 1:n_cal]
+
+        r_and = test_andrews(y_cal, X_cal; test=:supwald, dates=cal_dates)
+        idx_a = r_and.break_index
+        for be in (:text, :latex, :html)
+            sa = with_display_backend(be) do
+                sprint(io -> report(io, r_and))
+            end
+            @test occursin("$(cal_dates[idx_a]) (obs $idx_a)", sa)
+            @test !occursin(r"\d(?:\.\d+)?[eE][-+]?\d+", sa)
+            @test !occursin(r"-0\.0+(?![0-9])", sa)
+            @test !occursin(" 0.0 ", sa)
+        end
+
+        r_bp = test_bai_perron(y_cal, X_cal; max_breaks=2, dates=cal_dates)
+        @test r_bp.n_breaks >= 1
+        @test any(idx -> abs(idx - 50) <= 1, r_bp.break_dates)
+        for be in (:text, :latex, :html)
+            sb = with_display_backend(be) do
+                sprint(io -> report(io, r_bp))
+            end
+            for k in 1:r_bp.n_breaks
+                idx_b = r_bp.break_dates[k]
+                lo_b, hi_b = r_bp.break_cis[k]
+                @test occursin("$(cal_dates[idx_b]) (obs $idx_b)", sb)
+                @test occursin("[$(cal_dates[lo_b]) (obs $lo_b), $(cal_dates[hi_b]) (obs $hi_b)]", sb)
+            end
+            @test !occursin(r"\d(?:\.\d+)?[eE][-+]?\d+", sb)
+            @test !occursin(r"-0\.0+(?![0-9])", sb)
+            @test !occursin(" 0.0 ", sb)
+        end
+    end
 end

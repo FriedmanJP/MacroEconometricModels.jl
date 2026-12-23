@@ -282,6 +282,7 @@ with time-varying implied correlations ``R_{ij,t} = H_{ij,t} / \\sqrt{H_{ii,t} H
 # Keyword Arguments
 - `kind::Symbol=:scalar`: BEKK specification (`:scalar` or `:diagonal`).
 - `max_iter::Union{Int,Nothing}=nothing`: Maximum optimizer iterations for ForwardDiff L-BFGS / Nelder–Mead fallback (`nothing` uses `3000` for `:scalar` and `5000` for `:diagonal`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - [`MGARCHModel`](@ref) with `kind = :bekk`, time-varying implied correlations stored in `R`
@@ -296,12 +297,14 @@ md = estimate_bekk(Y; kind=:diagonal)
 ```
 """
 function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
-                       max_iter::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
+                       max_iter::Union{Int,Nothing}=nothing,
+                       dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     kind in (:scalar, :diagonal) ||
         throw(ArgumentError("kind must be :scalar or :diagonal, got :$kind"))
     iters = max_iter === nothing ? (kind === :diagonal ? 5000 : 3000) : Int(max_iter)
     iters >= 1 || throw(ArgumentError("max_iter must be >= 1, got $iters"))
     Ymat, Tn, n = _mgarch_validate(Y)
+    dts = _coerce_model_dates(dates; len=Tn)
 
     mu = vec(mean(Ymat; dims=1))
     resid = Ymat .- mu'
@@ -383,7 +386,7 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
 
     MGARCHModel{T}(Ymat, mu, Vector{GARCHModel{T}}(), H, R_path, Rbar, natural,
                    pnames, param_vcov, loglik, aic_val, bic_val,
-                   :bekk, :none, kind, converged, n)
+                   :bekk, :none, kind, converged, n, dts)
 end
 
 estimate_bekk(Y::AbstractMatrix; kwargs...) = estimate_bekk(Float64.(Y); kwargs...)

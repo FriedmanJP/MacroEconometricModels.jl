@@ -12,6 +12,16 @@ SpanningDiagnostic, CounterfactualHistory, ForecastSufficiency.
 
 const _CF_ZERO_REF = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
+function _cf_coerce_dates(dates::Union{AbstractVector,Nothing}, n_expected::Int)
+    dates === nothing && return nothing
+    length(dates) == n_expected || throw(ArgumentError(
+        "dates length ($(length(dates))) must match horizon/window length ($n_expected)"))
+    if isdefined(@__MODULE__, :_coerce_date_labels)
+        return _coerce_date_labels(dates)
+    end
+    return String[d isa AbstractString ? String(d) : string(d) for d in dates]
+end
+
 function _resolve_cf_vars(vars::Union{AbstractVector,Nothing}, all_syms::Vector{Symbol})
     vars === nothing && return all_syms
     names = String.(all_syms)
@@ -52,10 +62,14 @@ appended automatically — the honesty signal is visual too.
 """
 function plot_result(r::PolicyCounterfactual{T};
                      vars::Union{AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
                      spanned_tol::Real=0.05) where {T}
     sel = _resolve_cf_vars(vars, vcat(r.outcomes, r.instruments))
+    dlabs = _cf_coerce_dates(dates, r.H)
+    ticks = dlabs === nothing ? "null" : _cf_tick_json(dlabs)
+    xlab = dlabs === nothing ? "Horizon" : "Date"
     panels = _PanelSpec[]
     for sym in sel
         i = findfirst(==(sym), r.outcomes)
@@ -80,8 +94,9 @@ function plot_result(r::PolicyCounterfactual{T};
                               [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                               keys=["base", "cf"], dash=["5,3", ""])
         js = _render_line_js(id, data, s_json; bands_json=bjson,
-                             ref_lines_json=_CF_ZERO_REF, integer_x=true,
-                             xlabel="Horizon", ylabel="Path")
+                             ref_lines_json=_CF_ZERO_REF, x_ticks_json=ticks,
+                             integer_x=(dlabs === nothing),
+                             xlabel=xlab, ylabel="Path")
         push!(panels, _PanelSpec(id, string(sym), js))
     end
     if r.rel_residual > spanned_tol && length(r.error_path) > 0
@@ -93,7 +108,7 @@ function plot_result(r::PolicyCounterfactual{T};
                              integer_x=true, xlabel="Stacked index",
                              ylabel="Rule violation")
         push!(panels, _PanelSpec(id,
-            "Implementation error (rel. residual = $(round(r.rel_residual, sigdigits=3)))", js))
+            "Implementation error (rel. residual = $(_cf_fmt_diag(r.rel_residual)))", js))
     end
     isempty(title) && (title = "Policy counterfactual: $(r.rule_name)")
     p = _make_plot(panels; title=title, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
@@ -109,8 +124,9 @@ end
 `view = :paths`: announced vs perturbed objective-gap paths (and instrument
 paths when a recommendation is available).
 """
-function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
-                     title::String="",
+function plot_result(r::OPPResult{T}; view::Symbol=:delta,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:delta, :paths) || throw(ArgumentError(
         "view: expected :delta or :paths, got :$view"))
@@ -139,6 +155,9 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
         end
         isempty(title) && (title = "Optimal policy perturbation")
     else
+        dlabs = _cf_coerce_dates(dates, r.H)
+        ticks = dlabs === nothing ? "null" : _cf_tick_json(dlabs)
+        xlab = dlabs === nothing ? "Horizon" : "Date"
         for (j, sym) in enumerate(r.outcomes)
             id = _next_plot_id("opppath")
             data = _keyed_rows_json(1:r.H, ["base" => Vector{Float64}(r.Y_base[j]),
@@ -147,7 +166,8 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
                                   [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                                   keys=["base", "opp"], dash=["5,3", ""])
             js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
-                                 integer_x=true, xlabel="Horizon", ylabel="Gap")
+                                 x_ticks_json=ticks, integer_x=(dlabs === nothing),
+                                 xlabel=xlab, ylabel="Gap")
             push!(panels, _PanelSpec(id, string(sym), js))
         end
         if r.P_base !== nothing
@@ -159,8 +179,9 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
                 s_json = _series_json(["Announced", "Recommended"],
                                       [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                                       keys=["base", "opp"], dash=["5,3", ""])
-                js = _render_line_js(id, data, s_json; integer_x=true,
-                                     xlabel="Horizon", ylabel="Instrument")
+                js = _render_line_js(id, data, s_json; x_ticks_json=ticks,
+                                     integer_x=(dlabs === nothing),
+                                     xlabel=xlab, ylabel="Instrument")
                 push!(panels, _PanelSpec(id, "$(sym) (instrument)", js))
             end
         end
@@ -183,6 +204,7 @@ the time-consistent δ with the news/preference/aging revision parts.
 """
 function plot_result(r::OPPSequence{T}; view::Symbol=:fan,
                      shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:fan, :decomposition) || throw(ArgumentError(
@@ -196,7 +218,8 @@ function plot_result(r::OPPSequence{T}; view::Symbol=:fan,
     else
         [_resolve_var(shock, slabels)]
     end
-    ticks = _cf_tick_json(r.dates)
+    dlabs = dates === nothing ? r.dates : _cf_coerce_dates(dates, n_d)
+    ticks = _cf_tick_json(dlabs)
     panels = _PanelSpec[]
     if view == :fan
         for s_idx in shocks_to_plot
@@ -302,9 +325,15 @@ Per-outcome overlay of the empirics-only and model-extrapolated
 counterfactual paths — the two lines the diagnostic is about. The figure
 title carries the loading gauge.
 """
-function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
+function plot_result(r::SpanningDiagnostic{T};
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _PanelSpec[]
+    H0 = isempty(r.x_cf_emp) ? 0 : length(r.x_cf_emp[1])
+    dlabs = _cf_coerce_dates(dates, H0)
+    ticks = dlabs === nothing ? "null" : _cf_tick_json(dlabs)
+    xlab = dlabs === nothing ? "Horizon" : "Date"
     for (i, sym) in enumerate(r.outcomes)
         id = _next_plot_id("cfspan")
         H = length(r.x_cf_emp[i])
@@ -314,13 +343,14 @@ function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
                               [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                               keys=["emp", "full"], dash=["", "5,3"])
         js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
-                             integer_x=true, xlabel="Horizon", ylabel="Path")
+                             x_ticks_json=ticks, integer_x=(dlabs === nothing),
+                             xlabel=xlab, ylabel="Path")
         push!(panels, _PanelSpec(id,
-            "$(sym) (rel. gap = $(round(r.gap_rel[i], sigdigits=3)))", js))
+            "$(sym) (rel. gap = $(_fmt(r.gap_rel[i])))", js))
     end
     if isempty(title)
         verdict = r.spanned ? "spanned" : "NOT spanned"
-        title = "Spanning diagnostic: $verdict (loading inside span = $(round(r.loading_inside, sigdigits=3)))"
+        title = "Spanning diagnostic: $verdict (loading inside span = $(_fmt(r.loading_inside)))"
     end
     p = _make_plot(panels; title=title, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
     save_path !== nothing && save_plot(p, save_path)
@@ -328,7 +358,7 @@ function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
 end
 
 """
-    plot_result(r::CounterfactualHistory; vars=nothing, ncols=0, title="",
+    plot_result(r::CounterfactualHistory; vars=nothing, dates=nothing, ncols=0, title="",
                 save_path=nothing)
 
 Realized (solid) vs counterfactual (dashed, with band when draws were
@@ -336,11 +366,13 @@ propagated) paths over the window's calendar labels.
 """
 function plot_result(r::CounterfactualHistory{T};
                      vars::Union{AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
     sel = _resolve_cf_vars(vars, r.varnames)
-    ticks = _cf_tick_json(r.dates)
     n_d = length(r.dates)
+    dlabs = dates === nothing ? r.dates : _cf_coerce_dates(dates, n_d)
+    ticks = _cf_tick_json(dlabs)
     panels = _PanelSpec[]
     for sym in sel
         v = findfirst(==(sym), r.varnames)
@@ -525,10 +557,15 @@ function plot_result(ce::PolicyCausalEffects{T}; kind::Symbol=:outcomes,
 end
 
 function _cf_series_panels(prefix::String, items::Vector{Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}},
-                           H::Int, conf_level::Real; xstart::Int=1) where {T}
+                           H::Int, conf_level::Real;
+                           dates::Union{AbstractVector,Nothing}=nothing,
+                           xstart::Int=1) where {T}
     0.0 < conf_level < 1.0 ||
         throw(ArgumentError("conf_level must be in (0, 1), got $conf_level"))
     xs = collect(xstart:(xstart + H - 1))
+    dlabs = _cf_coerce_dates(dates, H)
+    ticks = dlabs === nothing ? "null" : _x_ticks_json(xs, dlabs)
+    xlab = dlabs === nothing ? "Horizon" : "Date"
     lo_q = 0.5 * (1.0 - Float64(conf_level))
     hi_q = 1.0 - lo_q
     s_json = _series_json(["Path"], [_PLOT_SERIES[1]]; keys=["val"])
@@ -555,14 +592,15 @@ function _cf_series_panels(prefix::String, items::Vector{Tuple{String,Vector{T},
         id = _next_plot_id(prefix)
         js = _render_line_js(id, _json_array_of_objects(rows), s_json;
                              bands_json=b_json, ref_lines_json=_CF_ZERO_REF,
-                             integer_x=true, xlabel="Horizon", ylabel="Level")
+                             x_ticks_json=ticks, integer_x=(dlabs === nothing),
+                             xlabel=xlab, ylabel="Level")
         push!(panels, _PanelSpec(id, lbl, js))
     end
     return panels
 end
 
 """
-    plot_result(bp::BaselinePath; kind=:all, vars=nothing,
+    plot_result(bp::BaselinePath; kind=:all, vars=nothing, dates=nothing,
                 conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
 
 Plot baseline conditional paths (with uncertainty bands when posterior/bootstrap draws
@@ -571,12 +609,14 @@ are present) for outcomes and policy instruments ([`BaselinePath`](@ref)).
 # Keyword Arguments
 - `kind::Symbol=:all`: series group to display (`:all`, `:outcomes`, or `:instruments`).
 - `vars=nothing`: optional variable subset selector.
+- `dates::Union{AbstractVector,Nothing}=nothing`: optional calendar labels (`Date`, `DateTime`, `Real`, or `AbstractString`).
 - `conf_level::Real=DEFAULT_CI_MACRO`: credible/confidence interval level in `(0, 1)`.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
 - `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     kind in (:all, :outcomes, :instruments) ||
@@ -600,7 +640,7 @@ function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
     sel = _resolve_cf_sel(vars, names)
     shown = min(length(sel), 9)
     cap_note = _cap_note("series", shown, length(sel), "vars")
-    panels = _cf_series_panels("base_path", items[sel[1:shown]], bp.H, conf_level)
+    panels = _cf_series_panels("base_path", items[sel[1:shown]], bp.H, conf_level; dates=dates)
 
     ftitle = isempty(title) ? "Baseline Forecast Path" : title
     sub = isempty(strip(bp.label)) ? "" : bp.label
@@ -610,13 +650,14 @@ function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
 end
 
 """
-    plot_result(pf::PolicyForecast; var=nothing, vars=nothing,
+    plot_result(pf::PolicyForecast; var=nothing, vars=nothing, dates=nothing,
                 conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
 
 Plot counterfactual policy-implied forecast paths ([`PolicyForecast`](@ref)) with
 uncertainty bands when draws are stored.
 """
 function plot_result(pf::PolicyForecast{T}; var=nothing, vars=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     items = Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}[
@@ -627,11 +668,114 @@ function plot_result(pf::PolicyForecast{T}; var=nothing, vars=nothing,
     sel = _resolve_cf_sel(var !== nothing ? var : vars, names)
     shown = min(length(sel), 9)
     cap_note = _cap_note("variables", shown, length(sel), "vars")
-    panels = _cf_series_panels("pol_fc", items[sel[1:shown]], pf.H, conf_level)
+    panels = _cf_series_panels("pol_fc", items[sel[1:shown]], pf.H, conf_level; dates=dates)
 
     ftitle = isempty(title) ? "Policy Counterfactual Forecast" : title
     sub = isempty(strip(pf.origin)) ? "" : "Origin: $(pf.origin)"
     p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(cr::ConstrainedOPPResult; view=:paths, dates=nothing, ncols=0, title="",
+                save_path=nothing)
+
+Plot a [`ConstrainedOPPResult`](@ref) (instrument/gap paths under `:paths` or
+constrained ``\\delta^*`` under `:delta`), carrying binding-constraint metadata.
+"""
+function plot_result(cr::ConstrainedOPPResult{T}; view::Symbol=:paths,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    nb = length(cr.binding)
+    ftitle = isempty(title) ?
+        "Constrained OPP (:$(cr.method_used), $nb binding constraint$(nb == 1 ? "" : "s"))" :
+        title
+    return plot_result(cr.result; view=view, dates=dates, ncols=ncols,
+                       title=ftitle, save_path=save_path)
+end
+
+"""
+    plot_result(md::ModestyDiagnostic; vars=nothing, dates=nothing, ncols=0, title="",
+                save_path=nothing)
+
+Plot Leeper–Zha (2003) modesty paths ``\\eta_{h,v}`` with ``\\pm`` threshold
+reference lines per outcome.
+"""
+function plot_result(md::ModestyDiagnostic{T};
+                     vars::Union{AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    sel = _resolve_cf_vars(vars, md.varnames)
+    dlabs = _cf_coerce_dates(dates, md.H)
+    ticks = dlabs === nothing ? "null" : _cf_tick_json(dlabs)
+    xlab = dlabs === nothing ? "Horizon" : "Date"
+    thr = Float64(md.threshold)
+    refs = "[" *
+           "{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
+           "{\"value\":$(_json(thr)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}," *
+           "{\"value\":$(_json(-thr)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}" *
+           "]"
+    panels = _PanelSpec[]
+    for sym in sel
+        i = findfirst(==(sym), md.varnames)
+        i === nothing && throw(ArgumentError("variable :$sym not found among $(md.varnames)"))
+        id = _next_plot_id("cfmod")
+        data = _keyed_rows_json(1:md.H, ["eta" => Float64.(md.eta[:, i])])
+        s_json = _series_json(["η (modesty statistic)"], [_PLOT_SERIES[1]]; keys=["eta"])
+        js = _render_line_js(id, data, s_json; ref_lines_json=refs,
+                             x_ticks_json=ticks, integer_x=(dlabs === nothing),
+                             xlabel=xlab, ylabel="η (SD units)")
+        m_i = maximum(abs, @view(md.eta[:, i]))
+        push!(panels, _PanelSpec(id, "$(sym) (max |η| = $(_fmt(m_i)))", js))
+    end
+    verdict = md.modest ? "modest" : "IMMODEST"
+    ftitle = isempty(title) ?
+        "Leeper–Zha modesty diagnostic ($verdict, threshold = ±$(_fmt(md.threshold)))" :
+        title
+    p = _make_plot(panels; title=ftitle, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(lw::LucasWedgeDecomposition; vars=nothing, dates=nothing, ncols=0,
+                title="", save_path=nothing)
+
+Plot the Sims–Zha / Lucas expectations-wedge decomposition (`News`, `Surprise`,
+and `Expectations wedge`) per outcome.
+"""
+function plot_result(lw::LucasWedgeDecomposition{T};
+                     vars::Union{AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    sel = _resolve_cf_vars(vars, lw.outcomes)
+    dlabs = _cf_coerce_dates(dates, lw.H)
+    ticks = dlabs === nothing ? "null" : _cf_tick_json(dlabs)
+    xlab = dlabs === nothing ? "Horizon" : "Date"
+    panels = _PanelSpec[]
+    for sym in sel
+        i = findfirst(==(sym), lw.outcomes)
+        i === nothing && throw(ArgumentError("outcome :$sym not found among $(lw.outcomes)"))
+        id = _next_plot_id("cfwedge")
+        data = _keyed_rows_json(1:lw.H,
+                                ["news" => Vector{Float64}(lw.x_news[i]),
+                                 "surp" => Vector{Float64}(lw.x_surprise[i]),
+                                 "wedge" => Vector{Float64}(lw.x_wedge[i])])
+        s_json = _series_json(["Anticipated (news)", "Unanticipated (surprise)", "Expectations wedge"],
+                              [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_ALERT];
+                              keys=["news", "surp", "wedge"],
+                              dash=["", "5,3", "2,2"])
+        js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
+                             x_ticks_json=ticks, integer_x=(dlabs === nothing),
+                             xlabel=xlab, ylabel="Path")
+        push!(panels, _PanelSpec(id, "$(sym) (wedge share = $(_fmt(lw.wedge_l2_share[i])))", js))
+    end
+    ftitle = isempty(title) ? "Lucas expectations-wedge decomposition: $(lw.rule_name)" : title
+    p = _make_plot(panels; title=ftitle, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

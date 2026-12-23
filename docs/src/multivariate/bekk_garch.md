@@ -22,19 +22,15 @@ fc = forecast(m_diag, h)
 
 ## Quick Start
 
-```@setup mgarch_bekk
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202637)
+Estimate a variance-targeted scalar `BEKK(1,1)` model directly on the bivariate exchange-rate return covariance path (JPY/USD and USD/GBP from `FRED-MD`, 1974–2018):
 
-# Post-Bretton Woods monthly FX log-returns (JPY/USD and USD/GBP) from FRED-MD
+```@example mgarch_bekk
+using MacroEconometricModels
+
 md = load_example(:fred_md)
 fx_raw = md.data[181:720, [87, 88]]       # EXJPUSx, EXUSUKx (1974-2018)
 Y_fx = 100.0 .* diff(log.(fx_raw); dims=1)
-```
 
-Estimate a variance-targeted scalar `BEKK(1,1)` model directly on the bivariate exchange-rate return covariance path:
-
-```@example mgarch_bekk
 m_scalar = estimate_bekk(Y_fx; kind=:scalar)
 report(m_scalar)
 ```

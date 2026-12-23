@@ -27,6 +27,7 @@ Local Projection with Instrumental Variables (Stock & Watson 2018), estimated by
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -43,6 +44,7 @@ struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
     T_eff::Vector{Int}
     cov_estimator::AbstractCovarianceEstimator
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
     function LPIVModel{T}(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
                           instruments::Matrix{T}, horizon::Int, lags::Int,
@@ -50,7 +52,8 @@ struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
                           vcov::Vector{Matrix{T}}, first_stage_F::Vector{T},
                           first_stage_coef::Vector{Vector{T}}, T_eff::Vector{Int},
                           cov_estimator::AbstractCovarianceEstimator,
-                          varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
+                          varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
         1 <= shock_var <= n || throw(ArgumentError(
             "LPIVModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
@@ -64,7 +67,7 @@ struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
         length(first_stage_F) == horizon + 1 || throw(DimensionMismatch(
             "LPIVModel: length(first_stage_F)=$(length(first_stage_F)) does not match horizon + 1 = $(horizon + 1)."))
         new{T}(Y, shock_var, response_vars, instruments, horizon, lags, B, residuals,
-               vcov, first_stage_F, first_stage_coef, T_eff, cov_estimator, varnames)
+               vcov, first_stage_F, first_stage_coef, T_eff, cov_estimator, varnames, dates)
     end
 end
 
@@ -138,6 +141,7 @@ B-spline basis functions.
 - `T_eff::Int`: Pooled observation count ``\\sum_h (T - h - p)`` across horizons.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -155,13 +159,15 @@ struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
     T_eff::Int  # pooled Σ_h (T−h−p); name kept for API stability (#536)
     cov_estimator::AbstractCovarianceEstimator
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
     function SmoothLPModel{T}(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
                               horizon::Int, lags::Int, spline_basis::BSplineBasis{T},
                               theta::Matrix{T}, vcov_theta::Matrix{T}, lambda::T,
                               irf_values::Matrix{T}, irf_se::Matrix{T}, residuals::Matrix{T},
                               T_eff::Int, cov_estimator::AbstractCovarianceEstimator,
-                              varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
+                              varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
         1 <= shock_var <= n || throw(ArgumentError(
             "SmoothLPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
@@ -174,7 +180,7 @@ struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
         size(theta, 2) == length(response_vars) || throw(DimensionMismatch(
             "SmoothLPModel: theta column count ($(size(theta, 2))) must equal length(response_vars)=$(length(response_vars))."))
         new{T}(Y, shock_var, response_vars, horizon, lags, spline_basis, theta,
-               vcov_theta, lambda, irf_values, irf_se, residuals, T_eff, cov_estimator, varnames)
+               vcov_theta, lambda, irf_values, irf_se, residuals, T_eff, cov_estimator, varnames, dates)
     end
 end
 
@@ -249,6 +255,7 @@ where ``F(z)`` is a smooth transition function separating expansion (`E`, high `
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -266,6 +273,7 @@ struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
     T_eff::Vector{Int}
     cov_estimator::AbstractCovarianceEstimator
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
     function StateLPModel{T}(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
                              horizon::Int, lags::Int, state::StateTransition{T},
@@ -273,7 +281,8 @@ struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
                              residuals::Vector{Matrix{T}}, vcov_expansion::Vector{Matrix{T}},
                              vcov_recession::Vector{Matrix{T}}, vcov_diff::Vector{Matrix{T}},
                              T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
-                             varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
+                             varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                             dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
         1 <= shock_var <= n || throw(ArgumentError(
             "StateLPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
@@ -287,7 +296,7 @@ struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
             "StateLPModel: length(B_recession)=$(length(B_recession)) does not match horizon + 1 = $(horizon + 1)."))
         new{T}(Y, shock_var, response_vars, horizon, lags, state, B_expansion,
                B_recession, residuals, vcov_expansion, vcov_recession, vcov_diff,
-               T_eff, cov_estimator, varnames)
+               T_eff, cov_estimator, varnames, dates)
     end
 end
 
@@ -360,6 +369,7 @@ Local Projection with Inverse Propensity Weighting or Doubly Robust adjustment
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
 - `estimator::Symbol`: Estimator variant (`:ipw` or `:doubly_robust`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -379,6 +389,7 @@ struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
     cov_estimator::AbstractCovarianceEstimator
     varnames::Vector{String}
     estimator::Symbol  # :ipw or :doubly_robust (#533)
+    dates::Union{Nothing,Vector{String}}
 
     function PropensityLPModel{T}(Y::Matrix{T}, treatment::AbstractVector{Bool}, response_vars::Vector{Int},
                                   covariates::Matrix{T}, horizon::Int, propensity_scores::Vector{T},
@@ -387,7 +398,8 @@ struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
                                   ate::Matrix{T}, ate_se::Matrix{T}, config::PropensityScoreConfig{T},
                                   T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
                                   varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
-                                  estimator::Symbol=:ipw) where {T<:AbstractFloat}
+                                  estimator::Symbol=:ipw,
+                                  dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
         length(treatment) == size(Y, 1) || throw(DimensionMismatch(
             "PropensityLPModel: treatment length ($(length(treatment))) must equal Y row count ($(size(Y, 1)))."))
@@ -407,7 +419,7 @@ struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
             "PropensityLPModel: unknown estimator :$estimator — choose :ipw or :doubly_robust."))
         new{T}(Y, collect(Bool, treatment), response_vars, covariates, horizon, propensity_scores,
                ipw_weights, B, residuals, vcov, ate, ate_se, config, T_eff, cov_estimator, varnames,
-               estimator)
+               estimator, dates)
     end
 end
 

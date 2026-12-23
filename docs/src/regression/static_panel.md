@@ -29,29 +29,21 @@ test_modified_wald(m_fe)             # Groupwise heteroskedasticity in FE residu
 
 ## Quick Start
 
-```@setup static_panel
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260504)
-pd_grun = load_example(:grunfeld)
-```
-
-Load the canonical Grunfeld corporate investment panel (`load_example(:grunfeld)`: 10 major US corporations observed annually from 1935 to 1954; [grunfeld1958](@cite)), fit one-way fixed effects and random effects, and display the within estimates with `report`:
+Load the canonical Grunfeld corporate investment panel (`load_example(:grunfeld)`: 10 major US corporations observed annually from 1935 to 1954; [grunfeld1958](@cite)), fit one-way fixed effects and random effects, evaluate the classical Hausman specification test under homoskedastic covariance, and test for entity-level heterogeneity:
 
 ```@example static_panel
+using MacroEconometricModels, DataFrames
+pd_grun = load_example(:grunfeld)
 m_fe = estimate_panel_reg(pd_grun, :invest, [:value, :capital];
                           model=:fe, cov_type=:cluster)
 m_re = estimate_panel_reg(pd_grun, :invest, [:value, :capital];
                           model=:re, cov_type=:cluster)
-report(m_fe)
-```
-
-Evaluate the classical Hausman specification test under homoskedastic covariance to compare fixed effects against random effects, and test for entity-level heterogeneity:
-
-```@example static_panel
 m_fe_ols = estimate_panel_reg(pd_grun, :invest, [:value, :capital];
                               model=:fe, cov_type=:ols)
 m_re_ols = estimate_panel_reg(pd_grun, :invest, [:value, :capital];
                               model=:re, cov_type=:ols)
+report(m_fe)
+report(m_re)
 report(test_hausman(m_fe_ols, m_re_ols))
 report(test_fixed_effects(m_fe))
 ```
@@ -101,6 +93,7 @@ df_prod.csh_i = df_pwt.csh_i[mask]
 pd_prod = xtset(df_prod, :country, :year)
 m_twfe = estimate_panel_reg(pd_prod, :ln_y, [:ln_k, :hc, :csh_i];
                             model=:fe, twoway=true, cov_type=:twoway)
+fig = plot_result(m_twfe)
 report(m_twfe)
 ```
 
@@ -122,6 +115,7 @@ m_be  = estimate_panel_reg(pd_grun, :invest, [:value, :capital];
                            model=:between, cov_type=:ols)
 report(m_cre)
 report(m_fd)
+report(m_be)
 ```
 
 In the `:cre` output, the within slopes on `value` and `capital` match the fixed-effects coefficients while the coefficients on `mean_value` and `mean_capital` test directly for correlation between firm fixed effects and regressors ([mundlak1978](@cite)).
@@ -138,13 +132,12 @@ pd_hdfe = xtset(df_hdfe, :country, :year)
 m_hdfe = estimate_panel_reg(pd_hdfe, :ln_y, [:ln_k, :hc, :csh_i];
                             model=:fe, absorb=[:entity, :time, :bloc],
                             cov_type=:twoway)
-report(m_hdfe)
-
 abs_res = absorb_fe(df_hdfe.ln_y, hcat(df_hdfe.ln_k, df_hdfe.hc, df_hdfe.csh_i),
                     [pd_hdfe.group_id, pd_hdfe.time_id])
 m_abs = estimate_reg(abs_res.y, abs_res.X; cov_type=:cluster,
                      clusters=pd_hdfe.group_id[abs_res.keep_mask],
                      varnames=["ln_k", "hc", "csh_i"])
+report(m_hdfe)
 report(m_abs)
 ```
 

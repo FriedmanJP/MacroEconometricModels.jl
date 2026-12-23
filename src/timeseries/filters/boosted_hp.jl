@@ -48,6 +48,7 @@ At each iteration, the cycle is decomposed again and the newly estimated
 - `stopping::Symbol=:bic`: Stopping criterion (`:adf`, `:bic`, or `:fixed`)
 - `max_iter::Int=100`: Maximum number of boosting iterations
 - `alpha::Real=0.05`: Significance level for ADF stopping criterion (`0 < alpha < 1`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `BoostedHPFilterResult{T}` with fields `trend`, `cycle`, `lambda`, `iterations`,
@@ -67,13 +68,15 @@ result = filter_boosted_hp(y; stopping=:fixed, max_iter=5)
 """
 function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
                            stopping::Symbol=:bic, max_iter::Int=100,
-                           alpha::Real=T(0.05)) where {T<:AbstractFloat}
+                           alpha::Real=T(0.05),
+                           dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("Boosted HP requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))
     max_iter < 1 && throw(ArgumentError("max_iter must be positive, got $max_iter"))
     (0 < alpha < 1) || throw(ArgumentError("alpha must lie in (0, 1), got $alpha"))
+    dts = _coerce_model_dates(dates; len=T_obs)
     stopping ∈ (:adf, :bic, :fixed) || throw(ArgumentError(
         "stopping must be :adf, :bic, or :fixed, got :$stopping"))
 
@@ -163,7 +166,7 @@ function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     end
 
     BoostedHPFilterResult(best_tau, best_cyc, lam, best_iter, stopping,
-                          bic_path, adf_pvals, T_obs)
+                          bic_path, adf_pvals, T_obs, dts)
 end
 
 # Float64 fallback for non-float input

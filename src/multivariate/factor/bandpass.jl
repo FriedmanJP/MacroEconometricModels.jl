@@ -727,8 +727,8 @@ end
 
 function Base.show(io::IO, res::BandPassGDFMResult{T}) where {T}
     T_obs, N = size(res.common_twosided)
-    w_lo = round(Float64(res.band[1]); digits=4)
-    w_hi = round(Float64(res.band[2]); digits=4)
+    w_lo = _fmt(Float64(res.band[1]); digits=4)
+    w_hi = _fmt(Float64(res.band[2]); digits=4)
     spec = Any[
         "Band [ω_low, ω_high]"  "[$w_lo, $w_hi]";
         "Observations (T)"      T_obs;
@@ -756,8 +756,8 @@ end
 
 function Base.show(io::IO, res::EurocoinResult{T}) where {T}
     T_obs = length(res.indicator)
-    w_c = round(Float64(res.cutoff); digits=4)
-    per = round(Float64(2π / res.cutoff); digits=1)
+    w_c = _fmt(Float64(res.cutoff); digits=4)
+    per = _fmt(Float64(2π / res.cutoff); digits=1)
     spec = Any[
         "Observations (T)"   T_obs;
         "Panel width (N)"    length(res.weights);
@@ -777,8 +777,8 @@ end
 
 function Base.show(io::IO, res::SpectralFEVDResult{T}) where {T}
     N, n_s = size(res.shares)
-    w_lo = round(Float64(res.band[1]); digits=4)
-    w_hi = round(Float64(res.band[2]); digits=4)
+    w_lo = _fmt(Float64(res.band[1]); digits=4)
+    w_hi = _fmt(Float64(res.band[2]); digits=4)
     n_show = min(N, 10)
     data = Matrix{Any}(undef, n_show, n_s + 1)
     for i in 1:n_show

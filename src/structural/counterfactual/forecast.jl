@@ -51,17 +51,20 @@ Forecast draws are carried through (gap-transformed) when present:
 - `targets::AbstractVector{<:Pair}=Pair{Symbol,Float64}[]`: per-outcome target levels subtracted from the forecast to produce gaps.
 - `H::Int=fc.horizon`: truncation horizon (at most `fc.horizon`).
 - `origin::AbstractString=""`: optional forecast-origin label (e.g. `"2021Q4"`).
+- `ci_method`: uncertainty-draw scheme (`:none`, `:bootstrap`, or `:theoretical`).
+- `n_boot`: number of bootstrap replications (`0` disables bootstrap draws).
 """
 function policy_forecast(fc::Union{VARForecast{T},BVARForecast{T}},
-                         outcomes::AbstractVector{<:Pair};
-                         targets::AbstractVector{<:Pair}=Pair{Symbol,Float64}[],
+                         outcomes::AbstractVector;
+                         targets::Union{AbstractVector{<:Pair},AbstractDict}=Pair{Symbol,Float64}[],
                          H::Int=fc.horizon,
                          origin::AbstractString="") where {T<:AbstractFloat}
     _cf_check_horizon(H, fc.horizon; what="forecast")
-    isempty(outcomes) && throw(ArgumentError("outcomes: expected at least one outcome"))
-    out_syms = Symbol[first(p) for p in outcomes]
-    out_idx = Int[_cf_resolve(last(p), fc.varnames, "variable") for p in outcomes]
-    tgt_map = Dict{Symbol,Any}(first(p) => last(p) for p in targets)
+    out_pairs = _cf_normalize_var_pairs(outcomes)
+    isempty(out_pairs) && throw(ArgumentError("outcomes: expected at least one outcome"))
+    out_syms = Symbol[first(p) for p in out_pairs]
+    out_idx = Int[_cf_resolve(last(p), fc.varnames, "variable") for p in out_pairs]
+    tgt_map = Dict{Symbol,Any}(Symbol(first(p)) => last(p) for p in targets)
     for k in keys(tgt_map)
         k in out_syms || throw(ArgumentError(
             "targets: :$k is not among the requested outcomes $(out_syms)"))
@@ -79,6 +82,31 @@ function policy_forecast(fc::Union{VARForecast{T},BVARForecast{T}},
     end
     PolicyForecast{T}(out_syms, values, draws, H, String(origin))  # deterministic path; no seed
 end
+
+function policy_forecast(m::VARModel, outcomes::AbstractVector;
+                         H::Int=12, targets=Pair{Symbol,Float64}[],
+                         origin::AbstractString="",
+                         ci_method::Symbol=:none, n_boot::Int=500,
+                         seed::Union{Integer,Nothing}=nothing,
+                         rng::AbstractRNG=Random.default_rng())
+    rng_use = _resolve_repro_rng(rng, seed)
+    fc = forecast(m, H; ci_method=ci_method, n_boot=n_boot, rng=rng_use)
+    return policy_forecast(fc, outcomes; targets=targets, H=H, origin=origin)
+end
+
+function policy_forecast(post::BVARPosterior, outcomes::AbstractVector;
+                         H::Int=12, targets=Pair{Symbol,Float64}[],
+                         origin::AbstractString="",
+                         store_draws::Bool=true,
+                         seed::Union{Integer,Nothing}=nothing,
+                         rng::AbstractRNG=Random.default_rng())
+    rng_use = _resolve_repro_rng(rng, seed)
+    fc = forecast(post, H; store_draws=store_draws, rng=rng_use)
+    return policy_forecast(fc, outcomes; targets=targets, H=H, origin=origin)
+end
+
+policy_forecast(vecm::VECMModel, outcomes::AbstractVector; kwargs...) =
+    policy_forecast(to_var(vecm), outcomes; kwargs...)
 
 """
     policy_forecast(outcomes, values; sd, rho=0.9, n_draws=1000,

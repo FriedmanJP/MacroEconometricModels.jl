@@ -2,46 +2,40 @@
 
 Bayesian stochastic volatility models (`estimate_sv`) treat log-conditional variance as an unobserved autoregressive latent state driven by its own innovation process, decoupling volatility shocks from past return realizations. This page documents Gaussian, leverage-augmented, and Student-``t`` stochastic volatility estimation via the Kim–Shephard–Chib Gibbs sampler alongside posterior predictive variance forecasting (`forecast`).
 
-```@setup svgrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-y_sv   = dgp_sv(rng; mu=-0.5, phi=0.35, sigma_eta=1.2, T=45, burn=50).y
-y_sv_t = dgp_sv(rng; mu=-0.4, phi=0.35, sigma_eta=1.2, rho_lev=-0.15, nu=10.0, T=45, burn=50).y
-```
-
 ## Syntax
 
 ```julia
 # Bayesian stochastic volatility (Gaussian, Student-t, and leverage variants)
 sv = estimate_sv(y; n_draws=2000, burnin=1000, dist=:normal, leverage=false,
-                 quantiles=DEFAULT_QUANTILES_MACRO, seed=nothing,
-                 rng=Random.default_rng())
+                 quantiles=DEFAULT_QUANTILES_MACRO, dates=nothing,
+                 seed=nothing, rng=Random.default_rng())
 
 # Posterior predictive variance forecast
 fc = forecast(sv, h; conf_level=DEFAULT_CI_MACRO,
               rng=Random.default_rng(), seed=nothing)
 
-# Diagnostics and simulation DGP
-sb  = test_sign_bias(sv)
-sim = dgp_sv(rng; mu=-0.5, phi=0.95, sigma_eta=0.2, rho_lev=0.0, nu=Inf, T=1500, burn=200)
+# Residual asymmetry diagnostic
+sb = test_sign_bias(sv)
 ```
 
 `estimate_sv` also accepts a single-column `TimeSeriesData` container directly.
 
 ## Quick Start
 
-Estimate a canonical Gaussian stochastic volatility model with a well-mixed Gibbs chain and print the posterior parameter summary:
+Estimate a canonical Gaussian stochastic volatility model on pre-pandemic postwar US quarterly GDP deflator inflation changes (`1960Q3–2019Q4`) from FRED-QD [mccracken_ng2020](@cite)—a zero-mean innovation proxy capturing the Great Inflation volatility surge and the Great Moderation—and generate a six-step-ahead posterior predictive conditional variance forecast with 68% credible intervals:
 
 ```@example svgrp
-sv_norm = estimate_sv(y_sv; n_draws=60000, burnin=5000, rng=Xoshiro(101))
-report(sv_norm)
-```
+using MacroEconometricModels, Random
 
-Generate a six-step-ahead posterior predictive conditional variance forecast with 68% credible intervals:
+qd = load_example(:fred_qd)
+qd_p = qd["1960Q1" => "2019Q4", ["GDPCTPI"]]
+pi_q = 400.0 .* diff(log.(qd_p[:, 1]))
+dpi = diff(pi_q)
+dpi_dts = dates(qd_p)[3:end]
 
-```@example svgrp
+sv_norm = estimate_sv(dpi; n_draws=26000, burnin=3000, dates=dpi_dts, rng=Xoshiro(101))
 fc_sv = forecast(sv_norm, 6; rng=Xoshiro(102))
+report(sv_norm)
 report(fc_sv)
 ```
 
@@ -68,33 +62,25 @@ where:
 
 ### Student-t Innovations with Leverage
 
-Financial return series frequently display both excess kurtosis beyond stochastic volatility and negative correlation between lagged returns and subsequent volatility. Enabling `dist=:student_t` augments each Gibbs sweep with scale-mixture variables ``\lambda_{1:T}`` and a Metropolis–Hastings update for degrees of freedom ``\nu > 2``, while `leverage=true` activates the correlated-innovation state equation:
+Macroeconomic and financial innovation series frequently exhibit both heavy tails (for instance, the 1973–1981 oil shocks and disinflation) and correlation between lagged shocks and subsequent volatility. Enabling `dist=:student_t` augments each Gibbs sweep with scale-mixture variables ``\lambda_{1:T}`` and a Metropolis–Hastings update for degrees of freedom ``\nu > 2``, while `leverage=true` activates the correlated-innovation state equation:
 
 ```@example svgrp
-sv_t = estimate_sv(y_sv_t; n_draws=95000, burnin=6000, dist=:student_t,
-                   leverage=true, rng=Xoshiro(103))
+sv_t = estimate_sv(dpi; n_draws=24000, burnin=3000, dist=:student_t,
+                   leverage=true, dates=dpi_dts, rng=Xoshiro(103))
 report(sv_t)
 ```
 
-Comparing `sv_norm` and `sv_t` shows how Student-``t`` innovations absorb isolated return outliers without forcing the latent volatility state ``h_t`` to spike unnecessarily, yielding a smoother posterior persistence estimate ``\bar{\phi}`` and smaller ``\hat{\sigma}_\eta``.
+Comparing `sv_norm` and `sv_t` shows how Student-``t`` innovations absorb isolated inflation jumps without forcing the latent volatility state ``h_t`` to spike sharply, moderating the estimated volatility-of-volatility ``\hat{\sigma}_\eta``.
 
 ### Residual Diagnostics
 
-The `conf_level` keyword of `report` adjusts the displayed parameter credible intervals on demand without re-running MCMC, and `test_sign_bias` [engle_ng1993](@cite) evaluates standardized residuals ``y_t / \sqrt{\bar{\sigma}_t^2}`` for unmodeled asymmetric news effects:
-
-```@example svgrp
-report(sv_norm; conf_level=0.90)
-```
+The `conf_level` keyword of `report` adjusts the displayed parameter credible intervals on demand without re-running MCMC, `test_sign_bias` [engle_ng1993](@cite) evaluates standardized residuals ``y_t / \sqrt{\bar{\sigma}_t^2}`` for unmodeled asymmetric news effects, and `plot_result` renders the smoothed posterior mean volatility path with credible band:
 
 ```@example svgrp
 sb_sv = test_sign_bias(sv_norm)
+fig = plot_result(sv_norm)
+report(sv_norm; conf_level=0.90)
 report(sb_sv)
-```
-
-Visualizing the smoothed posterior mean volatility path and credible band:
-
-```julia
-plot_result(sv_norm)
 ```
 
 ![Stochastic volatility posterior mean and credible band](../assets/plots/model_sv.svg)
@@ -110,6 +96,7 @@ plot_result(sv_norm)
 | `leverage` | `Bool` | `false` | Estimate return–volatility innovation correlation ``\rho \in (-1, 1)`` |
 | `quantiles` | `Vector{<:Real}` | `DEFAULT_QUANTILES_MACRO` | Posterior quantile levels (`[0.16, 0.5, 0.84]`) stored in `volatility_quantiles` |
 | `conf_level` | `Real` | `DEFAULT_CI_MACRO` | Credible band coverage (`0.68`) in `forecast` and `report` |
+| `dates` | `Union{Nothing,AbstractVector}` | `nothing` | Optional calendar date labels matching `length(y)` (populated automatically for `TimeSeriesData`) |
 | `repro` | `Bool` | `false` | Append reproducibility manifest footer in `report` when `seed` was supplied |
 | `seed` | `Union{Integer,Nothing}` | `nothing` | Optional integer seed recorded in `manifest` for exact `reproduce(sv)` replay |
 | `rng` | `AbstractRNG` | `Random.default_rng()` | Random number generator for Gibbs sampling and predictive simulation |
@@ -118,7 +105,7 @@ plot_result(sv_norm)
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `SVModel{T}` | `y`, `h_draws` (``n_{\text{draws}} \times T``), `mu_post`, `phi_post`, `sigma_eta_post`, `volatility_mean`, `volatility_quantiles`, `quantile_levels`, `dist`, `leverage`, `n_samples`, `manifest` | `report`, `coef`, `stderror`, `predict`, `residuals`, `nobs`, `persistence` (`== mean(phi_post)`), `unconditional_variance` (`== exp(mean(mu_post))`), `test_sign_bias`, `forecast`, `plot_result`, `reproduce` |
+| `SVModel{T}` | `y`, `h_draws` (``n_{\text{draws}} \times T``), `mu_post`, `phi_post`, `sigma_eta_post`, `volatility_mean`, `volatility_quantiles`, `quantile_levels`, `dist`, `leverage`, `n_samples`, `rho_post`, `nu_post`, `dates`, `manifest` | `report`, `coef`, `stderror`, `predict`, `residuals`, `nobs`, `persistence` (`== mean(phi_post)`), `unconditional_variance` (`== exp(μ̄ + σ̄_η² / (2(1 - φ̄²)))`), `test_sign_bias`, `forecast`, `plot_result`, `reproduce` |
 | `VolatilityForecast{T}` | `forecast`, `ci_lower`, `ci_upper`, `se`, `horizon`, `conf_level`, `model_type` (`:sv`) | `report`, `point_forecast`, `point_estimate`, `uncertainty_bounds`, `plot_result` |
 
 ## Methodology
@@ -157,4 +144,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Standard GARCH Models](@ref arch_garch), [Asymmetric GARCH Models](@ref asymmetric_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Time Series Data Generators](@ref dgp_time_series), [Reproducibility Provenance](@ref reproducibility_provenance), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [Standard GARCH Models](@ref arch_garch), [Asymmetric GARCH Models](@ref asymmetric_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Reproducibility Provenance](@ref reproducibility_provenance), [Univariate Time Series API](@ref api_timeseries).

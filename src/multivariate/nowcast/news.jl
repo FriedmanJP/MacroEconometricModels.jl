@@ -52,7 +52,9 @@ function _news_kernel(y_new::Matrix{T}, y_old::Matrix{T}, y_base::Matrix{T},
         i_new::Vector{CartesianIndex{2}}, i_rev::Vector{CartesianIndex{2}},
         target_period::Int, target_var::Int,
         groups::Union{Vector{Int},Nothing}, group_names::Union{Vector{String},Nothing},
-        unscale::T, level_shift::T) where {T<:AbstractFloat}
+        unscale::T, level_shift::T;
+        dates::Union{Nothing,Vector{String}}=nothing,
+        varnames::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     T_obs, N = size(y_new)
 
     # Baseline (revised-old) smoother: lagged cross-covariances are only needed when
@@ -98,7 +100,9 @@ function _news_kernel(y_new::Matrix{T}, y_old::Matrix{T}, y_base::Matrix{T},
         I_vec = zeros(T, n_releases)
         for k in 1:n_releases
             t_k, v_k = release_times[k], release_var[k]
-            push!(variable_names, "Var$(v_k)_t$(t_k)")
+            v_lbl = (varnames !== nothing && 1 <= v_k <= length(varnames)) ? varnames[v_k] : "Var$(v_k)"
+            t_lbl = (dates !== nothing && 1 <= t_k <= length(dates)) ? dates[t_k] : "t$(t_k)"
+            push!(variable_names, "$(v_lbl)_$(t_lbl)")
             I_vec[k] = y_new[t_k, v_k] - dot(@view(C[v_k, :]), @view(x_smooth_base[:, t_k]))
         end
         tmp = Vector{T}(undef, state_dim)
@@ -182,7 +186,8 @@ function _news_kernel(y_new::Matrix{T}, y_old::Matrix{T}, y_base::Matrix{T},
                 "number of variables ($N)",
             ))
         end
-        gn = group_names !== nothing ? group_names : ["Var$i" for i in 1:N]
+        gn = group_names !== nothing ? group_names :
+             (varnames !== nothing && length(varnames) == N ? copy(varnames) : ["Var$i" for i in 1:N])
     end
 
     return NowcastNews{T}(now_old, now_new, impact_news, impact_revision,
@@ -193,10 +198,34 @@ end
 # Public API
 # =============================================================================
 
+function _resolve_news_target_period(tp::Int, ::Union{Nothing,Vector{String}}, ::Int)
+    return tp
+end
+
+function _resolve_news_target_period(tp::Union{AbstractString,Dates.Date,Dates.DateTime},
+                                     dts::Union{Nothing,Vector{String}},
+                                     T_obs::Int)
+    (dts === nothing || isempty(dts)) && throw(ArgumentError(
+        "Calendar target_period '$tp' requires attached `dates` on the model, TimeSeriesData, or `dates=` keyword"))
+    st = tp isa Union{Dates.Date,Dates.DateTime} ? Dates.format(Dates.Date(tp), "yyyy-mm-dd") : strip(String(tp))
+    idx = findfirst(==(st), dts)
+    if idx === nothing
+        dt = tryparse(Dates.Date, st)
+        if dt !== nothing
+            for freq in (Monthly, Quarterly, Yearly, Daily)
+                idx = findfirst(==(_format_date(dt, freq)), dts)
+                idx !== nothing && break
+            end
+        end
+    end
+    idx === nothing && throw(ArgumentError("target_period '$tp' not found in dates ($(first(dts)) – $(last(dts)))"))
+    return idx
+end
+
 """
     nowcast_news(model::NowcastDFM, X_old, X_new, target_period;
                  target_var=size(X_new,2), groups=nothing,
-                 group_names=nothing) -> NowcastNews{T}
+                 group_names=nothing, dates=nothing, varnames=nothing) -> NowcastNews{T}
 
 Compute news decomposition between two data vintages.
 
@@ -208,38 +237,45 @@ joint impact is the difference between the nowcast under `X_old` and the nowcast
 revision terms leave unexplained is attributed to parameter re-estimation.
 
 # Arguments
-- `model::NowcastDFM` — estimated DFM model
-- `X_old::AbstractMatrix` — old data vintage (T_obs × N, more NaN)
-- `X_new::AbstractMatrix` — new data vintage (same size)
-- `target_period::Int` — time period for which to compute nowcast
+- `model::NowcastDFM`: estimated DFM model.
+- `X_old`: old data vintage (`T_obs × N` matrix or `TimeSeriesData`, with more `NaN` entries).
+- `X_new`: new data vintage (same dimensions as `X_old`).
+- `target_period`: integer period index or calendar date label/`Date` for the nowcast target.
 
 # Keyword Arguments
-- `target_var::Int` — target variable index (default: last column)
-- `groups::Union{Vector{Int},Nothing}` — group assignment per variable (for aggregation)
-- `group_names::Union{Vector{String},Nothing}` — labels for each group
-  (auto-generated if omitted)
+- `target_var::Int=size(X_new, 2)`: target variable column index (or variable name on `TimeSeriesData`).
+- `groups::Union{Vector{Int},Nothing}=nothing`: group assignment per variable for release aggregation.
+- `group_names::Union{Vector{String},Nothing}=nothing`: labels for each group (auto-generated if omitted).
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels overriding `model.dates`.
+- `varnames::Union{Nothing,Vector{String}}=nothing`: optional variable names overriding `model.varnames`.
 
 # Returns
-`NowcastNews{T}` with per-release impacts and total decomposition.
+- `NowcastNews{T}`: per-release impacts and total revision decomposition.
 
 # References
-- Bańbura, M. & Modugno, M. (2014). Maximum Likelihood Estimation of Factor
-  Models on Datasets with Arbitrary Pattern of Missing Data.
+- Bańbura, Marta, and Michele Modugno. 2014. "Maximum Likelihood Estimation of Factor Models on Datasets with Arbitrary Pattern of Missing Data." *Journal of Applied Econometrics* 29 (1): 133–160.
 """
 function nowcast_news(
     model::NowcastDFM{T},
     X_old::AbstractMatrix,
     X_new::AbstractMatrix,
-    target_period::Int;
+    target_period::Union{Int,AbstractString,Dates.Date,Dates.DateTime};
     target_var::Int=size(X_new, 2),
     groups::Union{Vector{Int},Nothing}=nothing,
     group_names::Union{Vector{String},Nothing}=nothing,
+    dates::Union{Nothing,AbstractVector}=nothing,
+    varnames::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
     N == model.nM + model.nQ || throw(ArgumentError(
         "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
-    1 <= target_period <= T_obs || throw(ArgumentError("target_period out of range"))
+    dts_eff = dates !== nothing ? _coerce_model_dates(dates; len=T_obs) :
+              (model.dates !== nothing && length(model.dates) == T_obs ? model.dates : nothing)
+    vns_eff = varnames !== nothing ? varnames :
+              (model.varnames !== nothing && length(model.varnames) == N ? model.varnames : nothing)
+    tp_idx = _resolve_news_target_period(target_period, dts_eff, T_obs)
+    1 <= tp_idx <= T_obs || throw(ArgumentError("target_period out of range"))
     1 <= target_var <= N || throw(ArgumentError("target_var out of range"))
     if groups !== nothing
         length(groups) == N || throw(ArgumentError(
@@ -261,8 +297,9 @@ function nowcast_news(
     A, C, Q, R = model.A, model.C, model.Q, model.R
     Z_0, V_0 = model.Z_0, model.V_0
     return _news_kernel(x_new, x_old, x_base, A, C, Q, R, Z_0, V_0,
-        i_new, i_rev, target_period, target_var, groups, group_names,
-        model.Wx[target_var], model.Mx[target_var])
+        i_new, i_rev, tp_idx, target_var, groups, group_names,
+        model.Wx[target_var], model.Mx[target_var];
+        dates=dts_eff, varnames=vns_eff)
 end
 
 """
@@ -303,16 +340,23 @@ function nowcast_news(
     model::NowcastBVAR{T},
     X_old::AbstractMatrix,
     X_new::AbstractMatrix,
-    target_period::Int;
+    target_period::Union{Int,AbstractString,Dates.Date,Dates.DateTime};
     target_var::Int=size(X_new, 2),
     groups::Union{Vector{Int},Nothing}=nothing,
     group_names::Union{Vector{String},Nothing}=nothing,
+    dates::Union{Nothing,AbstractVector}=nothing,
+    varnames::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
     N == model.nM + model.nQ || throw(ArgumentError(
         "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
-    1 <= target_period <= T_obs || throw(ArgumentError("target_period out of range"))
+    dts_eff = dates !== nothing ? _coerce_model_dates(dates; len=T_obs) :
+              (model.dates !== nothing && length(model.dates) == T_obs ? model.dates : nothing)
+    vns_eff = varnames !== nothing ? varnames :
+              (model.varnames !== nothing && length(model.varnames) == N ? model.varnames : nothing)
+    tp_idx = _resolve_news_target_period(target_period, dts_eff, T_obs)
+    1 <= tp_idx <= T_obs || throw(ArgumentError("target_period out of range"))
     1 <= target_var <= N || throw(ArgumentError("target_var out of range"))
     if groups !== nothing
         length(groups) == N || throw(ArgumentError(
@@ -333,6 +377,7 @@ function nowcast_news(
     y_old = X_old_mat .- mu'
     y_base = X_base .- mu'
     return _news_kernel(y_new, y_old, y_base, A, C, Q, R, x0, P0,
-        i_new, i_rev, target_period, target_var, groups, group_names,
-        one(T), mu[target_var])
+        i_new, i_rev, tp_idx, target_var, groups, group_names,
+        one(T), mu[target_var];
+        dates=dts_eff, varnames=vns_eff)
 end

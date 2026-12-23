@@ -12,17 +12,14 @@ ms = identify_max_share(model; target, horizons=nothing, band=nothing,
 
 ## Quick Start
 
-```@setup svar_maxshare_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260414)
-mp = load_example(:mp_shocks)
-us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
-var_fit = estimate_var(us_mp, 4)
-```
-
 Extract the dominant medium-run business-cycle shock explaining the largest share of US output-gap forecast-error variance over horizons 0–16 quarters on the quarterly monetary VAR from [mckay_wolf2023](@citet) and display the identification summary:
 
 ```@example svar_maxshare_page
+using MacroEconometricModels
+
+mp = load_example(:mp_shocks)
+us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
+var_fit = estimate_var(us_mp, 4)
 ms_time = identify_max_share(var_fit; target="ygap", horizons=0:16,
                              shock_names=["MainCycle", "Unid 1", "Unid 2"])
 report(ms_time)
@@ -55,18 +52,14 @@ where:
 
 ### Business-Cycle Frequency-Domain Identification
 
-Targeting business-cycle frequencies ``[2\pi / 32,\, 2\pi / 6]`` (periodicities between 6 and 32 quarters) directly isolates the "main business-cycle shock" of [angeletos_collard_dellas2020](@citet) without choosing an arbitrary finite forecast horizon:
+Targeting business-cycle frequencies ``[2\pi / 32,\, 2\pi / 6]`` (periodicities between 6 and 32 quarters) directly isolates the "main business-cycle shock" of [angeletos_collard_dellas2020](@citet) without choosing an arbitrary finite forecast horizon. Passing `method=:max_share` with the same `target` and `band` to `irf` traces out the co-movement of output gap, inflation, and the federal funds rate induced by the main business-cycle shock (for point impulse arrays from a precomputed rotation matrix, call `compute_irf(var_fit, ms_freq.Q, 12)`):
 
 ```@example svar_maxshare_page
 ms_freq = identify_max_share(var_fit; target="ygap",
                              band=(2pi / 32, 2pi / 6),
                              shock_names=["MBC", "Unid 1", "Unid 2"])
 report(ms_freq)
-```
 
-Passing `method=:max_share` with the same `target` and `band` to `irf` traces out the co-movement of output gap, inflation, and the federal funds rate induced by the main business-cycle shock (for point impulse arrays from a precomputed rotation matrix, call `compute_irf(var_fit, ms_freq.Q, 12)`):
-
-```@example svar_maxshare_page
 ir_mbc = irf(var_fit, 12; method=:max_share, target="ygap",
              band=(2pi / 32, 2pi / 6), shock_names=ms_freq.shock_names)
 report(ir_mbc)

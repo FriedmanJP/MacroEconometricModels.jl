@@ -2,21 +2,6 @@
 
 Spectral density estimation decomposes the variance of a stationary time series across angular frequencies ``\omega \in [0, \pi]``, revealing dominant business-cycle periodicities, seasonal peaks, and departures from white noise. This page documents the tapered periodogram ([`periodogram`](@ref)), consistent nonparametric and parametric estimators ([`spectral_density`](@ref) with `:welch`, `:smoothed`, and `:ar`), integrated frequency-band power ([`band_power`](@ref)), and exact frequency-domain white-noise tests ([`test_fisher`](@ref), [`test_bartlett_white_noise`](@ref)).
 
-```@setup spec_dens
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-gdp_g = 100.0 .* diff(log.(filter(isfinite, qd[:, "GDPC1"])))
-
-# Stationary AR(2) process with cyclical spectral peak at period 16 (ω₀ = 2π/16 ≈ 0.393)
-ar2_sim = dgp_ar2_peak(rng; period=16.0, modulus=0.85, sigma=1.0, T=256)
-y_cyc = ar2_sim.y
-
-# Pure Gaussian white noise for spectral diagnostic contrast
-y_wn = randn(rng, 256)
-```
-
 ## Syntax
 
 ```julia
@@ -46,6 +31,11 @@ r_bart = test_bartlett_white_noise(y)
 Estimate the power spectral density of quarterly U.S. real GDP growth (`GDPC1` from `:fred_qd`) using Welch's overlapping-segment estimator:
 
 ```@example spec_dens
+using MacroEconometricModels, Random
+
+qd = load_example(:fred_qd)
+gdp_g = 100.0 .* diff(log.(filter(isfinite, qd[:, "GDPC1"])))
+
 r_gdp_welch = spectral_density(gdp_g; method=:welch)
 report(r_gdp_welch)
 ```
@@ -90,6 +80,7 @@ Evaluating the Hann-tapered raw periodogram on quarterly real GDP growth provide
 
 ```@example spec_dens
 r_per = periodogram(gdp_g; window=:hann)
+fig = plot_result(r_gdp_welch)
 report(r_per)
 ```
 
@@ -101,6 +92,10 @@ report(r_per)
 Applying Daniell smoothing (`method=:smoothed`) to the cyclical AR(2) benchmark (`y_cyc`, whose population peak lies at period 16, ``\omega_0 = 2\pi / 16 \approx 0.393``) reduces periodogram variance by averaging ``2m + 1`` adjacent Fourier bins:
 
 ```@example spec_dens
+rng = Xoshiro(2026)
+ar2_sim = dgp_ar2_peak(rng; period=16.0, modulus=0.85, sigma=1.0, T=256)
+y_cyc = ar2_sim.y
+
 r_smth = spectral_density(y_cyc; method=:smoothed, bandwidth=4)
 report(r_smth)
 ```
@@ -124,6 +119,7 @@ report(r_fish_cyc)
 ```
 
 ```@example spec_dens
+y_wn = randn(rng, 256)
 r_bart_wn = test_bartlett_white_noise(y_wn)
 report(r_bart_wn)
 ```

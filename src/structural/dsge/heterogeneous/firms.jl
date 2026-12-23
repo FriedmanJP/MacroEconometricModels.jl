@@ -905,17 +905,17 @@ function Base.show(io::IO, fs::FirmSystem{T}) where {T}
 end
 
 function Base.show(io::IO, ss::KhanThomasSteadyState{T}) where {T}
-    print(io, "KhanThomasSteadyState{$T}(K=", round(ss.K; digits=4),
-          ", Y=", round(ss.Y; digits=4),
-          ", I/K=", round(ss.I / max(ss.K, eps(T)); digits=4),
-          ", inaction=", round(ss.inaction; digits=4),
+    print(io, "KhanThomasSteadyState{$T}(K=", _fmt(ss.K; digits=4),
+          ", Y=", _fmt(ss.Y; digits=4),
+          ", I/K=", _fmt(ss.I / max(ss.K, eps(T)); digits=4),
+          ", inaction=", _fmt(ss.inaction; digits=4),
           ", method=:", ss.method, ")")
 end
 
 function Base.show(io::IO, tr::KhanThomasTransition{T}) where {T}
     print(io, "KhanThomasTransition{$T}: ", length(tr.Z), " periods, method=:",
-          tr.method, ", Y: ", round(tr.Y[1]; digits=4), " → ",
-          round(tr.Y[end]; digits=4), ", converged=", tr.converged)
+          tr.method, ", Y: ", _fmt(tr.Y[1]; digits=4), " → ",
+          _fmt(tr.Y[end]; digits=4), ", converged=", tr.converged)
 end
 
 function report(io::IO, ss::KhanThomasSteadyState{T}) where {T}

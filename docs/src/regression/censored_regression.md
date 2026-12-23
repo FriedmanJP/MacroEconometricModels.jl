@@ -7,9 +7,11 @@ Estimates Type-I censored (Tobit) regression models with left, right, or two-sid
 ```julia
 # Type-I censored regression (matrix or CrossSectionData)
 m_tb = estimate_tobit(y, X; lower=0.0, upper=Inf, dist=:normal,
-                      varnames=nothing, max_iter=1000, tol=1e-8, depvar="y")
+                      cov_type=:mle, clusters=nothing, varnames=nothing,
+                      max_iter=1000, tol=default_abstol(T), depvar="y")
 m_tb = estimate_tobit(cs, depvar, indepvars; intercept=true, lower=0.0,
-                      upper=Inf, dist=:normal, max_iter=1000, tol=1e-8)
+                      upper=Inf, dist=:normal, cov_type=:mle, clusters=nothing,
+                      max_iter=1000, tol=default_abstol(T))
 
 # McDonald-Moffitt marginal effects (:unconditional, :conditional, :probability)
 me = marginal_effects(m_tb; type=:ame, target=:unconditional,
@@ -18,9 +20,10 @@ me = marginal_effects(m_tb; type=:ame, target=:unconditional,
 
 ## Quick Start
 
-```@setup tobit_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260510)
+Estimate a left-censored Tobit model of married women's annual labor supply in thousands of hours (`hours_k = hours / 1000`, left-censored at `0.0` for 325 of 753 women) in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate units for clean Hessian conditioning across all error distributions:
+
+```@example tobit_ex
+using MacroEconometricModels, Statistics
 mroz = load_example(:mroz)
 mroz_tb = CrossSectionData(
     hcat(
@@ -35,11 +38,7 @@ mroz_tb = CrossSectionData(
     varnames=["hours_k", "nwifeinc_10k", "educ_c", "exper_dec", "age_dec", "kidslt6", "kidsge6"],
 )
 covs = [:nwifeinc_10k, :educ_c, :exper_dec, :age_dec, :kidslt6, :kidsge6]
-```
 
-Estimate a left-censored Tobit model of married women's annual labor supply in thousands of hours (`hours_k = hours / 1000`, left-censored at `0.0` for 325 of 753 women) in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate units for clean Hessian conditioning across all error distributions:
-
-```@example tobit_ex
 m_tb = estimate_tobit(mroz_tb, :hours_k, covs; lower=0.0)
 report(m_tb)
 ```
@@ -91,11 +90,8 @@ In [mroz1987](@cite), 43 percent of married women report zero annual hours worke
 
 ```@example tobit_ex
 me_cond = marginal_effects(m_tb; type=:ame, target=:conditional)
-report(me_cond)
-```
-
-```@example tobit_ex
 me_prob = marginal_effects(m_tb; type=:ame, target=:probability)
+report(me_cond)
 report(me_prob)
 ```
 
@@ -112,19 +108,18 @@ report(m_tb_log)
 
 ### Two-Sided Interval Censoring
 
-When data are both bottom-coded and top-coded—such as capped earnings or survey expenditure brackets ``y_i \in [0, 3]``—specify both `lower` and `upper`:
+When data are both bottom-coded and top-coded—such as annual labor supply capped at a standard full-time schedule of `2,000` hours (`hours_cap ∈ [0.0, 2.0]` thousand hours)—specify both `lower` and `upper` on the [mroz1987](@cite) sample (`325` non-participants at `0.0`, `356` strictly interior workers, and `72` full-time/overtime workers right-censored at `2.0`):
 
 ```@example tobit_ex
-n_c = 350
-X_c = hcat(ones(n_c), randn(rng, n_c, 2))
-ystar_c = X_c * [1.2, 1.0, -0.7] .+ 1.1 .* randn(rng, n_c)
-y_c = clamp.(ystar_c, 0.0, 3.0)
-m_two = estimate_tobit(y_c, X_c; lower=0.0, upper=3.0,
-                       varnames=["const", "x1", "x2"], depvar="y_capped")
+mroz_cap = CrossSectionData(
+    hcat(clamp.(mroz_tb[:, "hours_k"], 0.0, 2.0), mroz_tb.data[:, 2:end]);
+    varnames=vcat(["hours_cap"], mroz_tb.varnames[2:end]),
+)
+m_two = estimate_tobit(mroz_cap, :hours_cap, covs; lower=0.0, upper=2.0)
 report(m_two)
 ```
 
-Two-sided Tobit records both `n_censored_left` and `n_censored_right` and recovers the true latent slopes ``(1.2, 1.0, -0.7)`` and error scale ``\sigma \approx 1.1`` accurately.
+Two-sided Tobit records both `n_censored_left = 325` and `n_censored_right = 72` and accounts simultaneously for non-participation at zero and top-coding at full-time hours when estimating the latent labor-supply slopes and scale ``\hat{\sigma}``.
 
 ## Options
 
@@ -135,9 +130,11 @@ Two-sided Tobit records both `n_censored_left` and `n_censored_right` and recove
 | `lower` | `Real` | `0.0` | Left-censoring threshold ``L`` (`-Inf` disables left censoring). |
 | `upper` | `Real` | `Inf` | Right-censoring threshold ``U`` (`Inf` disables right censoring). |
 | `dist` | `Symbol` | `:normal` | Latent error distribution: `:normal`, `:logistic`, or `:extreme_value`. |
+| `cov_type` | `Symbol` | `:mle` | Covariance estimator: `:mle`, `:ols`, `:hc0`, `:hc1`, or `:cluster`. |
+| `clusters` | `Union{Nothing,AbstractVector}` | `nothing` | Cluster membership vector required when `cov_type = :cluster`. |
 | `varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Regressor labels matching the columns of `X`. |
 | `max_iter` | `Int` | `1000` | Maximum L-BFGS optimization iterations. |
-| `tol` | `Real` | `1e-8` | Gradient convergence tolerance (`default_abstol(T)`). |
+| `tol` | `Real` | `default_abstol(T)` | Gradient convergence tolerance for L-BFGS optimization. |
 | `depvar` | `String` | `"y"` | Dependent variable label displayed in `report`. |
 | `intercept` | `Bool` | `true` | Prepend a constant column when calling the `CrossSectionData` method. |
 

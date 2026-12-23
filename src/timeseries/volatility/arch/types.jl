@@ -33,6 +33,7 @@ ARCH(q) model (Engle 1982): εₜ = σₜ zₜ, σ²ₜ = ω + α₁ε²ₜ₋�
 - `method::Symbol`: Estimation method
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct ARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
@@ -50,7 +51,19 @@ struct ARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARCHModel{T}(y, q, mu, omega, alpha, conditional_variance, standardized_residuals,
+             residuals, fitted, loglik, aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
+    ARCHModel{T}(y, q, mu, omega, alpha, conditional_variance, standardized_residuals,
+                 residuals, fitted, loglik, aic, bic, method, converged, iterations, nothing)
+ARCHModel(y::Vector{T}, q::Int, mu::T, omega::T, alpha::Vector{T},
+          conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+          residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+          method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    ARCHModel{T}(y, q, mu, omega, alpha, conditional_variance, standardized_residuals,
+                 residuals, fitted, loglik, aic, bic, method, converged, iterations, nothing)
 
 # =============================================================================
 # Volatility Forecast Result (shared across all volatility models)
@@ -69,6 +82,7 @@ Forecast result from a volatility model.
 - `horizon::Int`: Forecast horizon
 - `conf_level::T`: Confidence level (e.g., 0.95)
 - `model_type::Symbol`: Source model type (:arch, :garch, :egarch, :gjr_garch, :sv)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct VolatilityForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -78,7 +92,14 @@ struct VolatilityForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     model_type::Symbol
+    dates::Union{Nothing,Vector{String}}
 end
+
+VolatilityForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, model_type) where {T<:AbstractFloat} =
+    VolatilityForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, model_type, nothing)
+VolatilityForecast(forecast::Vector{T}, ci_lower::Vector{T}, ci_upper::Vector{T},
+                   se::Vector{T}, horizon::Int, conf_level::T, model_type::Symbol) where {T<:AbstractFloat} =
+    VolatilityForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, model_type, nothing)
 
 # =============================================================================
 # Type Accessors

@@ -973,6 +973,9 @@ plus deterministic trends.
 Note: Bootstrap uncertainty keywords on reduced-form VAR/SVAR `historical_decomposition`
 methods (`ci_method`, `n_boot`, `bootstrap`, `block_length`, `wild_dist`,
 `stationary_only`) do not apply to `CointegratedGDFM` point decompositions.
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function historical_decomposition(
     m::CointegratedGDFM{T},
@@ -1169,7 +1172,7 @@ end
 function Base.show(io::IO, m::CointegratedGDFM{T}) where {T}
     T_obs, N = size(m.X)
     T_eff = effective_nobs(m)
-    mean_p = round(mean(m.p_blocks); digits=2)
+    mean_p = _fmt(mean(m.p_blocks); digits=2)
     max_p = maximum(m.p_blocks)
     spec = Any[
         "Dynamic shocks (q)"     m.q;

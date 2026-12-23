@@ -17,9 +17,10 @@ Each entry in `eqs` is a tuple `(y_j, X_j)` or `(y_j, X_j, varnames_j)` sharing 
 
 ## Quick Start
 
-```@setup sys_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260506)
+Estimate the classic two-firm Grunfeld [grunfeld1958](@cite) investment system (General Electric and Westinghouse, 1935–1954) by two-step SUR ([`estimate_sur`](@ref)):
+
+```@example sys_ex
+using MacroEconometricModels
 pd_g = load_example(:grunfeld)
 ge = group_data(pd_g, "General Electric")
 wh = group_data(pd_g, "Westinghouse")
@@ -27,11 +28,7 @@ X_ge = hcat(ones(20), ge.data[:, 2], ge.data[:, 3])
 X_wh = hcat(ones(20), wh.data[:, 2], wh.data[:, 3])
 eqs_g = [(ge.data[:, 1], X_ge, ["const", "value", "capital"]),
          (wh.data[:, 1], X_wh, ["const", "value", "capital"])]
-```
 
-Estimate the classic two-firm Grunfeld [grunfeld1958](@cite) investment system (General Electric and Westinghouse, 1935–1954) by two-step SUR ([`estimate_sur`](@ref)):
-
-```@example sys_ex
 m_sur = estimate_sur(eqs_g; eqnames=["GE", "Westinghouse"])
 report(m_sur)
 ```
@@ -80,31 +77,70 @@ m_sur_r = estimate_sur(eqs_g; restrict=(R_eq, r_eq), eqnames=["GE", "Westinghous
 report(m_sur_r)
 ```
 
-Imposing equal market-value slopes pools information across both firms while updating the restricted covariance matrix ``\hat{A}_R = \hat{A} - \hat{A} R' (R \hat{A} R')^{-1} R \hat{A}``.
-
-### Simultaneous Market Equilibrium via 3SLS
-
-When endogenous outcomes appear as right-hand-side regressors across equations, OLS and SUR are inconsistent. Consider a calibrated simultaneous supply–demand system over ``T = 200`` markets where price ``p_t`` and quantity ``q_t`` are jointly determined, with cost shifter ``w_t`` excluded from demand and income shifter ``z_t`` excluded from supply, plus correlated structural disturbances ``\operatorname{Corr}(\varepsilon_d, \varepsilon_s) = 0.45``:
+Imposing equal market-value slopes pools information across both firms while updating the restricted covariance matrix ``\hat{A}_R = \hat{A} - \hat{A} R' (R \hat{A} R')^{-1} R \hat{A}``. Expanding to a four-firm industrial investment system adds General Motors and US Steel:
 
 ```@example sys_ex
-T_sd = 200
-w_cost = randn(rng, T_sd)
-z_inc  = randn(rng, T_sd)
-u_raw  = randn(rng, T_sd, 2) * cholesky([1.0 0.45; 0.45 1.0]).U
-u_d, u_s = u_raw[:, 1], u_raw[:, 2]
-# Demand: q = 2.0 - 0.8 p + 0.7 z + u_d
-# Supply: q = 0.5 + 1.1 p - 0.6 w + u_s
-p_eq = ((2.0 - 0.5) .+ 0.7 .* z_inc .+ 0.6 .* w_cost .+ (u_d .- u_s)) ./ (0.8 + 1.1)
-q_eq = 2.0 .- 0.8 .* p_eq .+ 0.7 .* z_inc .+ u_d
-
-eqs_sd = [(q_eq, hcat(ones(T_sd), p_eq, z_inc), ["const", "price", "income"]),
-          (q_eq, hcat(ones(T_sd), p_eq, w_cost), ["const", "price", "cost"])]
-Z_sd = hcat(ones(T_sd), z_inc, w_cost)
-m_sd_3sls = estimate_3sls(eqs_sd, Z_sd; eqnames=["Demand", "Supply"])
-report(m_sd_3sls)
+gm = group_data(pd_g, "General Motors")
+us = group_data(pd_g, "US Steel")
+X_gm = hcat(ones(20), gm.data[:, 2], gm.data[:, 3])
+X_us = hcat(ones(20), us.data[:, 2], us.data[:, 3])
+eqs_g4 = vcat(eqs_g, [(gm.data[:, 1], X_gm, ["const", "value", "capital"]),
+                      (us.data[:, 1], X_us, ["const", "value", "capital"])])
+m_sur4 = estimate_sur(eqs_g4; eqnames=["GE", "Westinghouse", "GM", "US Steel"])
+report(m_sur4)
 ```
 
-Three-stage least squares recovers both the downward-sloping demand elasticity (``\approx -0.8``) and upward-sloping supply elasticity (``\approx 1.1``) while exploiting the cross-equation error covariance for asymptotic efficiency [zellner_theil1962](@cite), [henningsen_hamann2007](@cite).
+### Macroeconomic Simultaneous System via 3SLS
+
+When endogenous outcomes appear contemporaneously on the right-hand side across equations, OLS and SUR are inconsistent. Estimate a three-equation quarterly US New Keynesian simultaneous system—IS curve, Phillips curve, and Taylor rule—on the McKay–Wolf monetary dataset (`load_example(:mp_shocks)`, ``1969\text{Q}3``–``2013\text{Q}1``, ``T = 175``; [mckay_wolf2023](@cite)) using predetermined lags and lagged commodity inflation as common instruments [zellner_theil1962](@cite), [henningsen_hamann2007](@cite):
+
+```@example sys_ex
+mp = load_example(:mp_shocks)
+yg, inf_q, ffr_q, lpc = mp[:, "ygap"], mp[:, "infl"], mp[:, "ffr"], mp[:, "lpcom"]
+t_nk = 39:213
+n_nk = length(t_nk)
+dlpc_l1 = 400.0 .* (lpc[t_nk .- 1] .- lpc[t_nk .- 2])
+
+eqs_nk = [
+    (yg[t_nk], hcat(ones(n_nk), ffr_q[t_nk] .- inf_q[t_nk], yg[t_nk .- 1]),
+     ["const", "real_rate", "ygap_L1"]),
+    (inf_q[t_nk], hcat(ones(n_nk), yg[t_nk], inf_q[t_nk .- 1], dlpc_l1),
+     ["const", "ygap", "infl_L1", "dlpc_L1"]),
+    (ffr_q[t_nk], hcat(ones(n_nk), inf_q[t_nk], yg[t_nk], ffr_q[t_nk .- 1]),
+     ["const", "infl", "ygap", "ffr_L1"]),
+]
+Z_nk = hcat(ones(n_nk), yg[t_nk .- 1], inf_q[t_nk .- 1], ffr_q[t_nk .- 1],
+            yg[t_nk .- 2], inf_q[t_nk .- 2], dlpc_l1)
+m_nk_3sls = estimate_3sls(eqs_nk, Z_nk; eqnames=["IS", "Phillips", "Taylor"])
+report(m_nk_3sls)
+```
+
+All three equations have strong first-stage instruments (partial ``F > 80``) and textbook signs: the IS curve slopes downward in the real interest rate, the Phillips curve slopes upward in the output gap and lagged commodity inflation, and the Taylor rule implies a long-run inflation response above unity.
+
+### Dual-Earner Wage System via 3SLS
+
+On the 428 working married women in the Mroz [mroz1987](@cite) cross-section, estimate a two-equation household log-wage system where the wife's schooling (`educ`) is treated as endogenous and instrumented by parental schooling (`motheduc`, `fatheduc`) and predetermined household covariates alongside the husband's log-wage equation:
+
+```@example sys_ex
+mroz_all = load_example(:mroz)
+mroz_w = keeprows(mroz_all, mroz_all[:, "inlf"] .== 1.0)
+n_mw = mroz_w.N_obs
+ex2_c = mroz_w[:, "expersq"] ./ 100.0
+eqs_hh = [
+    (mroz_w[:, "lwage"], hcat(ones(n_mw), mroz_w[:, "educ"], mroz_w[:, "exper"], ex2_c),
+     ["const", "educ", "exper", "expersq_c"]),
+    (log.(mroz_w[:, "huswage"]),
+     hcat(ones(n_mw), mroz_w[:, "huseduc"], mroz_w[:, "husage"], mroz_w[:, "city"]),
+     ["const", "huseduc", "husage", "city"]),
+]
+Z_hh = hcat(ones(n_mw), mroz_w[:, "exper"], ex2_c, mroz_w[:, "huseduc"],
+            mroz_w[:, "husage"], mroz_w[:, "city"],
+            mroz_w[:, "motheduc"], mroz_w[:, "fatheduc"])
+m_hh_3sls = estimate_3sls(eqs_hh, Z_hh; eqnames=["Wife Wage", "Husband Wage"])
+report(m_hh_3sls)
+```
+
+Cross-equation error correlation captures unobserved household earnings shocks shared by both spouses, tightening precision relative to equation-by-equation 2SLS.
 
 ## Options
 

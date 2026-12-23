@@ -23,8 +23,10 @@ Estimation routines and filter bandwidths remain explicitly parameterized.
 
 # Values
 - [`Daily`](@ref): Daily observation frequency (business days or calendar days)
+- [`Weekly`](@ref): Weekly observation frequency
 - [`Monthly`](@ref): Monthly observation frequency (e.g., FRED-MD)
 - [`Quarterly`](@ref): Quarterly observation frequency (e.g., FRED-QD)
+- [`SemiAnnual`](@ref): Semi-annual (half-yearly) observation frequency
 - [`Yearly`](@ref): Annual observation frequency (e.g., Penn World Table)
 - [`Mixed`](@ref): Mixed-frequency data combining series with different sampling intervals
 - [`Other`](@ref): Unspecified, irregular, or custom observation frequency (default)
@@ -36,6 +38,8 @@ Estimation routines and filter bandwidths remain explicitly parameterized.
     Yearly
     Mixed
     Other
+    Weekly
+    SemiAnnual
 end
 
 """
@@ -99,38 +103,209 @@ no explicit frequency is specified.
 """
 Other
 
+"""
+    Weekly
+
+Weekly observation frequency instance of [`Frequency`](@ref).
+
+Used for weekly macroeconomic, financial, and high-frequency indicator series.
+
+# See Also
+[`Frequency`](@ref), [`Daily`](@ref), [`Monthly`](@ref)
+"""
+Weekly
+
+"""
+    SemiAnnual
+
+Semi-annual (half-yearly, `H1`/`H2`) observation frequency instance of [`Frequency`](@ref).
+
+Used for datasets sampled twice per calendar year.
+
+# See Also
+[`Frequency`](@ref), [`Quarterly`](@ref), [`Yearly`](@ref)
+"""
+SemiAnnual
+
 
 # =============================================================================
-# Date Vector Type Aliases & Helpers
+# Date Vector Type Aliases & Canonical Frequency-Aware Formatting
 # =============================================================================
 
 const _DateVector = Union{Vector{String}, Vector{Dates.Date}, Vector{Dates.DateTime}}
 const _OptionalDateVector = Union{Vector{String}, Vector{Dates.Date}, Vector{Dates.DateTime}, Nothing}
-const _DateInput = Union{AbstractVector{<:AbstractString}, AbstractVector{Dates.Date}, AbstractVector{Dates.DateTime}, Nothing}
+const _DateInput = Union{
+    AbstractVector{<:AbstractString},
+    AbstractVector{Dates.Date},
+    AbstractVector{Dates.DateTime},
+    AbstractVector{<:Real},
+    Nothing,
+}
 
-function _normalize_dates(dates::Nothing, T_obs::Int)
+"""
+    _format_date(dt, freq::Frequency=Other) -> String
+
+Format a calendar date, timestamp, string, or numeric/fractional period into a canonical
+frequency-aware calendar label (`"YYYYQn"` for `Quarterly`, `"YYYYHn"` for `SemiAnnual`,
+`"YYYY-MM"` for `Monthly`, `"YYYY"` for `Yearly`, `"YYYY-MM-DD"` for `Daily`/`Weekly`).
+"""
+function _format_date(dt::Dates.Date, freq::Frequency=Other)::String
+    y = Dates.year(dt)
+    m = Dates.month(dt)
+    if freq == Quarterly
+        return "$(y)Q$(cld(m, 3))"
+    elseif freq == SemiAnnual
+        return "$(y)H$(cld(m, 6))"
+    elseif freq == Monthly
+        return Printf.@sprintf("%04d-%02d", y, m)
+    elseif freq == Yearly
+        return string(y)
+    else
+        return Dates.format(dt, "yyyy-mm-dd")
+    end
+end
+
+function _format_date(dt::Dates.DateTime, freq::Frequency=Other)::String
+    if freq in (Quarterly, SemiAnnual, Monthly, Yearly, Daily, Weekly)
+        return _format_date(Dates.Date(dt), freq)
+    end
+    return Dates.Time(dt) == Dates.Time(0) ? Dates.format(Dates.Date(dt), "yyyy-mm-dd") : string(dt)
+end
+
+function _format_date(x::Bool, ::Frequency=Other)::String
+    throw(ArgumentError("Boolean value cannot be formatted as a calendar date"))
+end
+
+function _format_date(x::Integer, ::Frequency=Other)::String
+    return string(Int(x))
+end
+
+function _format_date(x::Real, freq::Frequency=Other)::String
+    xf = Float64(x)
+    isfinite(xf) || throw(ArgumentError("Date period must be finite, got $x"))
+    if freq == Quarterly
+        tq = round(Int, xf * 4)
+        return "$(fld(tq, 4))Q$(mod(tq, 4) + 1)"
+    elseif freq == SemiAnnual
+        th = round(Int, xf * 2)
+        return "$(fld(th, 2))H$(mod(th, 2) + 1)"
+    elseif freq == Monthly
+        tm = round(Int, xf * 12)
+        return Printf.@sprintf("%04d-%02d", fld(tm, 12), mod(tm, 12) + 1)
+    elseif freq == Yearly
+        return isinteger(xf) ? string(round(Int, xf)) : string(xf)
+    else
+        isinteger(xf) && return string(round(Int, xf))
+        if 1000.0 <= xf <= 3000.0 && abs(xf * 4 - round(xf * 4)) < 1e-6
+            tq = round(Int, xf * 4)
+            return "$(fld(tq, 4))Q$(mod(tq, 4) + 1)"
+        elseif 1000.0 <= xf <= 3000.0 && abs(xf * 12 - round(xf * 12)) < 1e-5
+            tm = round(Int, xf * 12)
+            return Printf.@sprintf("%04d-%02d", fld(tm, 12), mod(tm, 12) + 1)
+        end
+        return string(xf)
+    end
+end
+
+function _format_date(s::AbstractString, freq::Frequency=Other)::String
+    st = strip(s)
+    if freq in (Quarterly, SemiAnnual, Monthly, Yearly) && occursin(r"^\d{4}-\d{2}-\d{2}$", st)
+        dt = tryparse(Dates.Date, st)
+        dt !== nothing && return _format_date(dt, freq)
+    end
+    return String(s)
+end
+
+function _format_period_vector(vals::AbstractVector{<:Real}, freq::Frequency=Other)::Vector{String}
+    eltype(vals) === Bool && throw(ArgumentError("Boolean vector is not a valid date vector"))
+    any(x -> x isa Bool, vals) && throw(ArgumentError("Boolean values are not valid calendar dates"))
+    isempty(vals) && return String[]
+    all(isfinite, vals) || throw(ArgumentError("Numeric date periods must be finite"))
+    eff_freq = freq
+    if freq == Other && !(eltype(vals) <: Integer) && any(v -> !isinteger(Float64(v)), vals)
+        if all(v -> 1000.0 <= Float64(v) <= 3000.0 && abs(Float64(v) * 4 - round(Float64(v) * 4)) < 1e-6, vals)
+            has_q24 = any(v -> let r = mod(round(Int, Float64(v) * 4), 4); r == 1 || r == 3 end, vals)
+            eff_freq = has_q24 ? Quarterly : SemiAnnual
+        elseif all(v -> 1000.0 <= Float64(v) <= 3000.0 && abs(Float64(v) * 12 - round(Float64(v) * 12)) < 1e-5, vals)
+            eff_freq = Monthly
+        end
+    end
+    return String[_format_date(v, eff_freq) for v in vals]
+end
+
+function _normalize_dates(::Nothing, ::Int, ::Frequency=Other)
     return String[]
 end
 
-function _normalize_dates(dates::AbstractVector{Dates.Date}, T_obs::Int)
+function _normalize_dates(dates::AbstractVector{Dates.Date}, T_obs::Int, ::Frequency=Other)
     dt = Vector{Dates.Date}(dates)
     !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
         "dates length ($(length(dt))) must match T_obs ($T_obs)"))
     return dt
 end
 
-function _normalize_dates(dates::AbstractVector{Dates.DateTime}, T_obs::Int)
+function _normalize_dates(dates::AbstractVector{Dates.DateTime}, T_obs::Int, ::Frequency=Other)
     dt = Vector{Dates.DateTime}(dates)
     !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
         "dates length ($(length(dt))) must match T_obs ($T_obs)"))
     return dt
 end
 
-function _normalize_dates(dates::AbstractVector{<:AbstractString}, T_obs::Int)
+function _normalize_dates(dates::AbstractVector{<:AbstractString}, T_obs::Int, ::Frequency=Other)
     dt = String[String(x) for x in dates]
     !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
         "dates length ($(length(dt))) must match T_obs ($T_obs)"))
     return dt
+end
+
+function _normalize_dates(::AbstractVector{Bool}, ::Int, ::Frequency=Other)
+    throw(ArgumentError("Boolean vector is not a valid date vector"))
+end
+
+function _normalize_dates(dates::AbstractVector{<:Real}, T_obs::Int, freq::Frequency=Other)
+    !isempty(dates) && length(dates) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dates))) must match T_obs ($T_obs)"))
+    isempty(dates) && return String[]
+    return _format_period_vector(dates, freq)
+end
+
+"""
+    _coerce_model_dates(dates; len=nothing, frequency=Other) -> Union{Nothing,Vector{String}}
+
+Coerce an optional date vector (`Vector{String}`, `Vector{Date}`, `Vector{DateTime}`, or
+numeric/fractional period vector) into a canonical `Vector{String}` for model/result storage.
+Returns `nothing` when `dates === nothing` or empty. Validates `length == len` when `len !== nothing`.
+"""
+_coerce_model_dates(::Nothing; len::Union{Int,Nothing}=nothing, frequency::Frequency=Other) = nothing
+
+function _coerce_model_dates(dates::AbstractVector;
+                             len::Union{Int,Nothing}=nothing,
+                             frequency::Frequency=Other)::Union{Nothing,Vector{String}}
+    isempty(dates) && return nothing
+    out = if eltype(dates) <: Real
+        _format_period_vector(dates, frequency)
+    else
+        String[_format_date(d, frequency) for d in dates]
+    end
+    if len !== nothing && length(out) != len
+        throw(ArgumentError("dates length ($(length(out))) must match sample length ($len)"))
+    end
+    return out
+end
+
+"""
+    _attach_dates(x, dts::Union{Nothing,Vector{String}})
+
+Rebuild an immutable model or result struct `x` replacing its `:dates` field with `dts`,
+preserving trailing `:manifest` and all other fields intact.
+"""
+function _attach_dates(x, dts::Union{Nothing,Vector{String}})
+    dts === nothing && return x
+    Tx = typeof(x)
+    hasfield(Tx, :dates) || return x
+    ns = fieldnames(Tx)
+    args = ntuple(i -> ns[i] === :dates ? dts : getfield(x, i), length(ns))
+    return Tx(args...)
 end
 
 # =============================================================================
@@ -179,7 +354,7 @@ TimeSeriesData(df::DataFrame; frequency=Other, varnames=nothing, tcode=nothing,
 - `source_refs::Vector{Symbol}=Symbol[]`: bibliographic citation keys.
 - `dates=nothing`: date labels (`Vector{String}`) or typed calendar dates (`Vector{Dates.Date}` / `Vector{Dates.DateTime}`).
 """
-struct TimeSeriesData{T<:AbstractFloat} <: AbstractMacroData
+mutable struct TimeSeriesData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
     varnames::Vector{String}
     frequency::Frequency
@@ -227,7 +402,7 @@ function TimeSeriesData(data::AbstractMatrix{T};
     all(t -> 1 <= t <= 7, tc) || throw(ArgumentError("tcode values must be in 1:7"))
     ti = something(time_index, collect(1:T_obs))
     length(ti) != T_obs && throw(ArgumentError("time_index length ($(length(ti))) must match T_obs ($T_obs)"))
-    dt = _normalize_dates(dates, T_obs)
+    dt = _normalize_dates(dates, T_obs, frequency)
     vd = something(vardesc, Dict{String,String}())
     TimeSeriesData{T}(Matrix{T}(data), vn, frequency, tc, ti, T_obs, n_vars, String(desc), vd, source_refs, dt)
 end
@@ -241,14 +416,16 @@ end
 function TimeSeriesData(data::AbstractVector{T};
                         varname::String="x1",
                         frequency::Frequency=Other,
-                        tcode::Int=1,
+                        tcode::Union{Int,AbstractVector{<:Integer}}=1,
                         time_index::Union{Vector{Int},Nothing}=nothing,
                         desc::AbstractString="",
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
                         dates::_DateInput=nothing) where {T<:AbstractFloat}
+    tc_vec = tcode isa Integer ? Int[Int(tcode)] : Int[Int(x) for x in tcode]
+    length(tc_vec) == 1 || throw(ArgumentError("tcode length must be 1 for univariate TimeSeriesData"))
     TimeSeriesData(reshape(data, :, 1); varnames=[varname], frequency=frequency,
-                   tcode=[tcode], time_index=time_index, desc=desc, vardesc=vardesc,
+                   tcode=tc_vec, time_index=time_index, desc=desc, vardesc=vardesc,
                    source_refs=source_refs, dates=dates)
 end
 
@@ -309,6 +486,22 @@ function TimeSeriesData(df::DataFrame;
     TimeSeriesData(mat; varnames=vn, frequency=frequency, tcode=tcode,
                    time_index=time_index, desc=desc, vardesc=vardesc,
                    source_refs=source_refs, dates=dt)
+end
+
+"""
+    _ts_dates(d::TimeSeriesData) -> Union{Nothing,Vector{String}}
+
+Extract canonical frequency-aware calendar date strings from a [`TimeSeriesData`](@ref)
+container (falling back to 4-digit calendar years stored in `d.time_index` when `d.dates`
+is empty, e.g. annual series extracted from integer-year panels).
+"""
+function _ts_dates(d::TimeSeriesData)::Union{Nothing,Vector{String}}
+    if !isempty(d.dates)
+        return String[_format_date(x, d.frequency) for x in d.dates]
+    elseif !isempty(d.time_index) && (d.frequency == Yearly || all(y -> 1000 <= y <= 3000, d.time_index))
+        return String[string(y) for y in d.time_index]
+    end
+    return nothing
 end
 
 # =============================================================================
@@ -401,14 +594,27 @@ end
 Container for cross-sectional data (single time point, multiple observations).
 
 # Fields
-- `data::Matrix{T}` — N_obs × n_vars data matrix
-- `varnames::Vector{String}` — variable names
-- `obs_id::Vector{Int}` — observation identifiers
-- `N_obs::Int` — number of observations
-- `n_vars::Int` — number of variables
-- `desc::String` — dataset description (use [`with_desc`](@ref) to update)
-- `vardesc::Dict{String,String}` — per-variable descriptions keyed by variable name
-- `source_refs::Vector{Symbol}` — reference keys for bibliographic citations (see `refs()`)
+- `data::Matrix{T}`: `N_obs × n_vars` data matrix.
+- `varnames::Vector{String}`: variable names (`n_vars`).
+- `obs_id::Vector{Int}`: integer observation identifiers (`N_obs`).
+- `N_obs::Int`: number of observations.
+- `n_vars::Int`: number of variables.
+- `desc::String`: dataset description (use [`with_desc`](@ref) to update).
+- `vardesc::Dict{String,String}`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}`: reference keys for bibliographic citations (see `refs()`).
+- `obs_labels::Vector{String}`: string observation labels (e.g. ISO codes, FIPS, tickers; empty when unlabelled).
+- `weights::Union{Nothing,Vector{T}}`: optional non-negative sampling/survey weights (`N_obs`).
+
+# Keyword Arguments
+- `varnames::Union{Vector{String},Nothing}=nothing`: variable names for matrix or `DataFrame` constructors.
+- `obs_id::Union{Vector{Int},Nothing}=nothing`: integer observation identifiers (defaults to `1:N_obs`).
+- `obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing`: optional string observation labels.
+- `weights::Union{AbstractVector{<:Real},Nothing}=nothing`: optional finite non-negative sampling/survey weights.
+- `id_col::Union{Symbol,AbstractString,Nothing}=nothing`: `DataFrame` column name extracted into `obs_labels` and excluded from numeric columns.
+- `weight_col::Union{Symbol,AbstractString,Nothing}=nothing`: `DataFrame` column name extracted into `weights` and excluded from numeric columns.
+- `desc::AbstractString=""`: dataset description.
+- `vardesc::Union{Dict{String,String},Nothing}=nothing`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}=Symbol[]`: bibliographic citation keys.
 """
 struct CrossSectionData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
@@ -419,24 +625,56 @@ struct CrossSectionData{T<:AbstractFloat} <: AbstractMacroData
     desc::String
     vardesc::Dict{String,String}
     source_refs::Vector{Symbol}
+    obs_labels::Vector{String}
+    weights::Union{Nothing,Vector{T}}
 
     function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                                 desc::AbstractString, vardesc,
-                                 source_refs) where {T<:AbstractFloat}
-        new{T}(data, varnames, obs_id, N_obs, n_vars, String(desc), vardesc, source_refs)
+                                 desc::AbstractString, vardesc, source_refs,
+                                 obs_labels::AbstractVector{<:AbstractString},
+                                 weights::Union{Nothing,AbstractVector}) where {T<:AbstractFloat}
+        lbls = String[String(s) for s in obs_labels]
+        (isempty(lbls) || length(lbls) == N_obs) ||
+            throw(ArgumentError("obs_labels length ($(length(lbls))) must be 0 or match N_obs ($N_obs)"))
+        w_vec = if weights === nothing
+            nothing
+        else
+            length(weights) == N_obs ||
+                throw(ArgumentError("weights length ($(length(weights))) must match N_obs ($N_obs)"))
+            wv = T[T(x) for x in weights]
+            all(x -> isfinite(x) && x >= zero(T), wv) ||
+                throw(DataValidationError("CrossSectionData weights must be finite and non-negative"))
+            sum(wv) > zero(T) ||
+                throw(DataValidationError("CrossSectionData weights must have positive sum"))
+            wv
+        end
+        new{T}(Matrix{T}(data), Vector{String}(varnames), Vector{Int}(obs_id),
+               Int(N_obs), Int(n_vars), String(desc), Dict{String,String}(vardesc),
+               Vector{Symbol}(source_refs), lbls, w_vec)
     end
 end
 
 function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                             desc::AbstractVector{<:AbstractString}, vardesc,
-                             source_refs) where {T<:AbstractFloat}
+                             desc::AbstractVector{<:AbstractString}, vardesc, source_refs,
+                             obs_labels::AbstractVector{<:AbstractString},
+                             weights::Union{Nothing,AbstractVector}) where {T<:AbstractFloat}
     CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                        isempty(desc) ? "" : String(first(desc)), vardesc, source_refs)
+                        isempty(desc) ? "" : String(first(desc)), vardesc, source_refs,
+                        obs_labels, weights)
+end
+
+function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
+                             desc::Union{AbstractString,AbstractVector{<:AbstractString}},
+                             vardesc, source_refs) where {T<:AbstractFloat}
+    d_str = desc isa AbstractString ? String(desc) : (isempty(desc) ? "" : String(first(desc)))
+    CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars, d_str, vardesc, source_refs,
+                        String[], nothing)
 end
 
 function CrossSectionData(data::AbstractMatrix{T};
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
+                          obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                          weights::Union{AbstractVector{<:Real},Nothing}=nothing,
                           desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[]) where {T<:AbstractFloat}
@@ -447,8 +685,10 @@ function CrossSectionData(data::AbstractMatrix{T};
     length(vn) != n_vars && throw(ArgumentError("varnames length must match n_vars"))
     oid = something(obs_id, collect(1:N_obs))
     length(oid) != N_obs && throw(ArgumentError("obs_id length must match N_obs"))
+    lbls = obs_labels === nothing ? String[] : String[String(s) for s in obs_labels]
     vd = something(vardesc, Dict{String,String}())
-    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, String(desc), vd, source_refs)
+    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, String(desc), vd,
+                        source_refs, lbls, weights)
 end
 
 function CrossSectionData(data::AbstractMatrix; kwargs...)
@@ -458,10 +698,39 @@ end
 function CrossSectionData(df::DataFrame;
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
+                          obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                          weights::Union{AbstractVector{<:Real},Nothing}=nothing,
+                          id_col::Union{Symbol,AbstractString,Nothing}=nothing,
+                          weight_col::Union{Symbol,AbstractString,Nothing}=nothing,
                           desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[])
-    num_cols = [n for n in names(df) if let et = Base.nonmissingtype(eltype(df[!, n]))
+    id_name = id_col === nothing ? nothing : String(id_col)
+    wt_name = weight_col === nothing ? nothing : String(weight_col)
+    if id_name !== nothing && !(id_name in names(df))
+        throw(ArgumentError("id_col '$id_name' not found in DataFrame columns $(names(df))"))
+    end
+    if wt_name !== nothing && !(wt_name in names(df))
+        throw(ArgumentError("weight_col '$wt_name' not found in DataFrame columns $(names(df))"))
+    end
+    lbls = if obs_labels !== nothing
+        String[String(s) for s in obs_labels]
+    elseif id_name !== nothing
+        String[ismissing(v) ? "" : string(v) for v in df[!, id_name]]
+    else
+        String[]
+    end
+    wts = if weights !== nothing
+        Float64[Float64(x) for x in weights]
+    elseif wt_name !== nothing
+        Float64[ismissing(v) ? NaN : Float64(v) for v in df[!, wt_name]]
+    else
+        nothing
+    end
+    excluded = Set{String}()
+    id_name !== nothing && push!(excluded, id_name)
+    wt_name !== nothing && push!(excluded, wt_name)
+    num_cols = [n for n in names(df) if !(n in excluded) && let et = Base.nonmissingtype(eltype(df[!, n]))
         et <: Number && !(et <: Bool)
     end]
     isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
@@ -473,8 +742,8 @@ function CrossSectionData(df::DataFrame;
         end
     end
     vn = something(varnames, num_cols)
-    CrossSectionData(mat; varnames=vn, obs_id=obs_id, desc=desc, vardesc=vardesc,
-                     source_refs=source_refs)
+    CrossSectionData(mat; varnames=vn, obs_id=obs_id, obs_labels=lbls, weights=wts,
+                     desc=desc, vardesc=vardesc, source_refs=source_refs)
 end
 
 # =============================================================================
@@ -848,18 +1117,27 @@ function _resolve_ts_row_index(d::TimeSeriesData, row::Integer)
     return Int(row)
 end
 
-function _find_date_index(dts::_DateVector, target::AbstractString)
-    if dts isa Vector{String}
-        return findfirst(==(target), dts)
+function _find_date_index(dts::_DateVector, target::AbstractString, freq::Frequency=Other)
+    idx = if dts isa Vector{String}
+        findfirst(==(target), dts)
     else
-        return findfirst(x -> string(x) == target, dts)
+        findfirst(x -> string(x) == target, dts)
     end
+    if idx === nothing && freq != Other
+        idx = findfirst(x -> _format_date(x, freq) == target, dts)
+    end
+    return idx
 end
 
-function _find_date_index(dts::_DateVector, target::Union{Dates.Date, Dates.DateTime})
+function _find_date_index(dts::_DateVector, target::Union{Dates.Date, Dates.DateTime}, freq::Frequency=Other)
     if dts isa Vector{String}
         tstr = string(target)
-        return findfirst(==(tstr), dts)
+        idx = findfirst(==(tstr), dts)
+        if idx === nothing && freq != Other
+            tfmt = _format_date(target, freq)
+            idx = findfirst(==(tfmt), dts)
+        end
+        return idx
     else
         return findfirst(==(target), dts)
     end
@@ -867,7 +1145,7 @@ end
 
 function _resolve_ts_row_index(d::TimeSeriesData, row::Union{AbstractString, Dates.Date, Dates.DateTime})
     isempty(d.dates) && throw(ArgumentError("No dates set. Use `with_dates` or `set_dates!` first."))
-    idx = _find_date_index(d.dates, row)
+    idx = _find_date_index(d.dates, row, d.frequency)
     idx === nothing && throw(ArgumentError(
         "Date '$row' not found. Available: $(d.dates[1]):$(d.dates[end])",
     ))
@@ -907,7 +1185,7 @@ function _resolve_ts_row_indices(d::TimeSeriesData,
     isempty(rows) && throw(ArgumentError("No rows selected"))
     idxs = Vector{Int}(undef, length(rows))
     @inbounds for (i, dt) in enumerate(rows)
-        idx = _find_date_index(d.dates, dt)
+        idx = _find_date_index(d.dates, dt, d.frequency)
         idx === nothing && throw(ArgumentError("Date '$dt' not found."))
         idxs[i] = idx
     end
@@ -1035,6 +1313,8 @@ function Base.getindex(
     sub_vd = Dict{String,String}(
         k => d.vardesc[k] for k in sub_varnames if haskey(d.vardesc, k)
     )
+    sub_lbls = isempty(d.obs_labels) ? String[] : d.obs_labels[row_idxs]
+    sub_wts = d.weights === nothing ? nothing : d.weights[row_idxs]
     return CrossSectionData{T}(
         d.data[row_idxs, col_idxs],
         sub_varnames,
@@ -1044,6 +1324,8 @@ function Base.getindex(
         d.desc,
         sub_vd,
         copy(d.source_refs),
+        sub_lbls,
+        sub_wts,
     )
 end
 
@@ -1280,23 +1562,20 @@ dates(d2)
 ```
 """
 function with_dates(d::TimeSeriesData{T}, dt::_DateInput) where {T}
-    new_dt = _normalize_dates(dt, d.T_obs)
+    new_dt = _normalize_dates(dt, d.T_obs, d.frequency)
     return TimeSeriesData{T}(
-        d.data, copy(d.varnames), d.frequency, copy(d.tcode), copy(d.time_index),
+        copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode), copy(d.time_index),
         d.T_obs, d.n_vars, d.desc, copy(d.vardesc), copy(d.source_refs), new_dt,
     )
 end
 
 """
-    set_dates!(d::TimeSeriesData, dates::AbstractVector{<:AbstractString})
-    set_dates!(d::TimeSeriesData, dates::AbstractVector{Dates.Date})
-    set_dates!(d::TimeSeriesData, dates::AbstractVector{Dates.DateTime})
+    set_dates!(d::TimeSeriesData, dates) -> TimeSeriesData
 
-Set the date labels for a `TimeSeriesData` container in place when the element type
-matches the existing `d.dates` storage (`Vector{String}`, `Vector{Date}`, or
-`Vector{DateTime}`). Length must match `T_obs`, or pass an empty vector to clear dates.
-To switch date element types (for example, assigning `Vector{Date}` to a container with
-empty `String[]`), use [`with_dates`](@ref).
+Set or replace the calendar dates on `d` in place (`Vector{String}`, `Vector{Date}`,
+`Vector{DateTime}`, numeric/fractional period vectors, or empty vector / `nothing` to clear).
+Upgrades the underlying `d.dates` storage seamlessly across date element types (e.g.,
+upgrading a default `String[]`-initialized `TimeSeriesData` to `Vector{Date}`).
 
 # Examples
 ```julia
@@ -1305,37 +1584,15 @@ set_dates!(d, ["2020Q1", "2020Q2", "2020Q3", "2020Q4"])
 dates(d)  # ["2020Q1", "2020Q2", "2020Q3", "2020Q4"]
 ```
 """
-function set_dates!(d::TimeSeriesData, dt::AbstractVector{<:AbstractString})
-    dt_norm = _normalize_dates(dt, d.T_obs)
-    if !(d.dates isa Vector{String})
-        throw(ArgumentError(
-            "Cannot mutate $(typeof(d.dates)) in place with Vector{String}; use `with_dates(d, dt)` instead."))
+function set_dates!(d::TimeSeriesData, dt::_DateInput)
+    dt_norm = _normalize_dates(dt, d.T_obs, d.frequency)
+    if typeof(d.dates) === typeof(dt_norm)
+        resize!(d.dates, length(dt_norm))
+        copy!(d.dates, dt_norm)
+    else
+        d.dates = dt_norm
     end
-    resize!(d.dates, length(dt_norm))
-    copy!(d.dates, dt_norm)
-    d
-end
-
-function set_dates!(d::TimeSeriesData, dt::AbstractVector{Dates.Date})
-    dt_norm = _normalize_dates(dt, d.T_obs)
-    if !(d.dates isa Vector{Dates.Date})
-        throw(ArgumentError(
-            "Cannot mutate $(typeof(d.dates)) in place with Vector{Date}; use `with_dates(d, dt)` instead."))
-    end
-    resize!(d.dates, length(dt_norm))
-    copy!(d.dates, dt_norm)
-    d
-end
-
-function set_dates!(d::TimeSeriesData, dt::AbstractVector{Dates.DateTime})
-    dt_norm = _normalize_dates(dt, d.T_obs)
-    if !(d.dates isa Vector{Dates.DateTime})
-        throw(ArgumentError(
-            "Cannot mutate $(typeof(d.dates)) in place with Vector{DateTime}; use `with_dates(d, dt)` instead."))
-    end
-    resize!(d.dates, length(dt_norm))
-    copy!(d.dates, dt_norm)
-    d
+    return d
 end
 
 """
@@ -1352,13 +1609,13 @@ desc(d2)  # "US macroeconomic quarterly data 1959-2024"
 ```
 """
 function with_desc(d::TimeSeriesData{T}, text::AbstractString) where {T}
-    TimeSeriesData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+    TimeSeriesData{T}(copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode),
                       copy(d.time_index), d.T_obs, d.n_vars, String(text),
                       copy(d.vardesc), copy(d.source_refs), copy(d.dates))
 end
 
 function with_desc(d::PanelData{T}, text::AbstractString) where {T}
-    PanelData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+    PanelData{T}(copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode),
                  copy(d.group_id), copy(d.time_id),
                  d.cohort_id === nothing ? nothing : copy(d.cohort_id),
                  copy(d.group_names), d.n_groups, d.n_vars, d.T_obs, d.balanced,
@@ -1367,8 +1624,10 @@ function with_desc(d::PanelData{T}, text::AbstractString) where {T}
 end
 
 function with_desc(d::CrossSectionData{T}, text::AbstractString) where {T}
-    CrossSectionData{T}(d.data, copy(d.varnames), copy(d.obs_id), d.N_obs, d.n_vars,
-                        String(text), copy(d.vardesc), copy(d.source_refs))
+    CrossSectionData{T}(copy(d.data), copy(d.varnames), copy(d.obs_id), d.N_obs, d.n_vars,
+                        String(text), copy(d.vardesc), copy(d.source_refs),
+                        copy(d.obs_labels),
+                        d.weights === nothing ? nothing : copy(d.weights))
 end
 
 """

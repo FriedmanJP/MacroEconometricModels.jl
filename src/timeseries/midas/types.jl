@@ -160,6 +160,7 @@ Direct `h`-step MIDAS forecast with a Gaussian NLS prediction interval.
 - `se::Vector{T}` — prediction standard error(s)
 - `horizon::Int` — direct forecast horizon
 - `conf_level::T` — nominal coverage (e.g. 0.95)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -168,4 +169,11 @@ struct MIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     se::Vector{T}
     horizon::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level) where {T<:AbstractFloat} =
+    MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)
+MIDASForecast(forecast::Vector{T}, ci_lower::Vector{T}, ci_upper::Vector{T},
+              se::Vector{T}, horizon::Int, conf_level::T) where {T<:AbstractFloat} =
+    MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)

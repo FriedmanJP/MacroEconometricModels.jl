@@ -26,12 +26,13 @@ fv_p  = fevd(pvar, horizon)
 
 ## Quick Start
 
-```@setup pvar_page
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
+Estimate a two-step forward-orthogonal-deviations Panel VAR(1) on annual real GDP growth and employment growth across 38 OECD countries from Penn World Table 10.01 [feenstra_etal2015](@cite) with collapsed GMM instruments and inspect the fitted model:
+
+```@example pvar_page
+using MacroEconometricModels, DataFrames, Random
+
 rng = Xoshiro(20260409)
 pwt = load_example(:pwt)
-
-# Construct a balanced 38-country OECD macro panel (1996-2023): annual real GDP & employment growth
 rows_id = String[]; rows_t = Int[]; d_gdp = Float64[]; d_emp = Float64[]
 for g in groups(pwt)
     ts = group_data(pwt, g)
@@ -45,11 +46,6 @@ for g in groups(pwt)
 end
 pd_oecd = PanelData(DataFrame(id=rows_id, year=rows_t,
                               gdp_growth=d_gdp, emp_growth=d_emp), :id, :year)
-```
-
-Estimate a two-step forward-orthogonal-deviations Panel VAR(1) on annual real GDP growth and employment growth across 38 OECD countries from Penn World Table 10.01 [feenstra_etal2015](@cite) with collapsed GMM instruments and inspect the fitted model:
-
-```@example pvar_page
 pvar_fod = estimate_pvar(pd_oecd, 1; transformation=:fod, steps=:two_step,
                          max_lag_endo=5, collapse=true)
 report(pvar_fod)
@@ -105,6 +101,7 @@ Companion-matrix eigenvalue stability is verified via `check_stability`:
 
 ```@example pvar_page
 stab_res = check_stability(pvar_fod)
+fig_stab = plot_result(pvar_fod; view=:stability)
 report(stab_res)
 ```
 
@@ -120,6 +117,7 @@ Calling generic `irf` on `PVARModel` computes Cholesky orthogonalized (`method=:
 ```@example pvar_page
 ir_pvar = irf(pvar_fod, 8; method=:oirf, ci_method=:bootstrap,
               n_boot=100, conf_level=0.68, rng=rng)
+fig_pvar_irf = plot_result(pvar_fod; view=:oirf, horizon=8, show_bands=ir_pvar)
 report(ir_pvar)
 ```
 

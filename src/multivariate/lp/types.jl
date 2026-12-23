@@ -71,6 +71,7 @@ The LP regression for horizon ``h`` is
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -84,12 +85,14 @@ struct LPModel{T<:AbstractFloat} <: AbstractLPModel
     T_eff::Vector{Int}
     cov_estimator::AbstractCovarianceEstimator
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
-    function LPModel(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
-                     horizon::Int, lags::Int, B::Vector{Matrix{T}},
-                     residuals::Vector{Matrix{T}}, vcov::Vector{Matrix{T}},
-                     T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
-                     varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
+    function LPModel{T}(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
+                        horizon::Int, lags::Int, B::Vector{Matrix{T}},
+                        residuals::Vector{Matrix{T}}, vcov::Vector{Matrix{T}},
+                        T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
+                        varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
         1 <= shock_var <= n || throw(ArgumentError(
             "LPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
@@ -107,20 +110,29 @@ struct LPModel{T<:AbstractFloat} <: AbstractLPModel
             "LPModel: length(vcov)=$(length(vcov)) does not match horizon + 1 = $(horizon + 1) — supply one covariance matrix per horizon 0:$horizon."))
         length(T_eff) == horizon + 1 || throw(DimensionMismatch(
             "LPModel: length(T_eff)=$(length(T_eff)) does not match horizon + 1 = $(horizon + 1) — supply one effective sample size per horizon 0:$horizon."))
-        new{T}(Y, shock_var, response_vars, horizon, lags, B, residuals, vcov, T_eff, cov_estimator, varnames)
+        new{T}(Y, shock_var, response_vars, horizon, lags, B, residuals, vcov, T_eff, cov_estimator, varnames, dates)
     end
 end
+
+LPModel(Y::Matrix{T}, shock_var::Int, response_vars::Vector{Int},
+        horizon::Int, lags::Int, B::Vector{Matrix{T}},
+        residuals::Vector{Matrix{T}}, vcov::Vector{Matrix{T}},
+        T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
+        varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    LPModel{T}(Y, shock_var, response_vars, horizon, lags, B, residuals, vcov, T_eff, cov_estimator, varnames, dates)
 
 # Convenience constructor with type promotion
 function LPModel(Y::AbstractMatrix, shock_var::Int, response_vars::Vector{Int},
                  horizon::Int, lags::Int, B::Vector{<:AbstractMatrix},
                  residuals::Vector{<:AbstractMatrix}, vcov::Vector{<:AbstractMatrix},
                  T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
-                 varnames::Vector{String}=["y$i" for i in 1:size(Y,2)])
+                 varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                 dates::Union{Nothing,Vector{String}}=nothing)
     T = promote_type(eltype(Y), eltype(first(B)))
-    LPModel(Matrix{T}(Y), shock_var, response_vars, horizon, lags,
-            [Matrix{T}(b) for b in B], [Matrix{T}(r) for r in residuals],
-            [Matrix{T}(v) for v in vcov], T_eff, cov_estimator, varnames)
+    LPModel{T}(Matrix{T}(Y), shock_var, response_vars, horizon, lags,
+               [Matrix{T}(b) for b in B], [Matrix{T}(r) for r in residuals],
+               [Matrix{T}(v) for v in vcov], T_eff, cov_estimator, varnames, dates)
 end
 
 # Accessors
@@ -217,6 +229,10 @@ and using them as regressors in LP regressions (Plagborg-Møller & Wolf 2021).
 - `n_effective::Int`: Number of usable bootstrap draws retained.
 - `n_failed::Int`: Number of dropped bootstrap draws.
 - `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StructuralLP{T<:AbstractFloat} <: AbstractFrequentistResult
     irf::ImpulseResponse{T}
@@ -233,13 +249,19 @@ struct StructuralLP{T<:AbstractFloat} <: AbstractFrequentistResult
     n_requested::Int
     n_effective::Int
     n_failed::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models,
-                n_requested, n_effective, n_failed; manifest=nothing) where {T} =
+                n_requested, n_effective, n_failed; dates=nothing, manifest=nothing) where {T} =
     StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models,
-                    n_requested, n_effective, n_failed, manifest)
+                    n_requested, n_effective, n_failed, dates, manifest)
+
+StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models,
+                n_requested, n_effective, n_failed, manifest::Union{ReproManifest,Nothing}) where {T} =
+    StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models,
+                    n_requested, n_effective, n_failed, nothing, manifest)
 
 # Accessors
 nvars(slp::StructuralLP) = nvars(slp.var_model)
@@ -268,6 +290,7 @@ the causal shock-path convolution ``\\hat{y}_{T+h} = \\hat{\\alpha}_h + \\hat{\\
 - `conf_level::T`: Nominal confidence level.
 - `ci_method::Symbol`: Confidence interval method (`:analytical`, `:bootstrap`, or `:none`).
 - `varnames::Vector{String}`: Variable names.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}
@@ -281,11 +304,14 @@ struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     conf_level::T
     ci_method::Symbol
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
-    function LPForecast(forecast::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
-                        se::Matrix{T}, horizon::Int, response_vars::Vector{Int},
-                        shock_var::Int, shock_path::Vector{T}, conf_level::T,
-                        ci_method::Symbol, varnames::Vector{String}=["y$i" for i in 1:max(maximum(response_vars), shock_var)]) where {T<:AbstractFloat}
+    function LPForecast{T}(forecast::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
+                           se::Matrix{T}, horizon::Int, response_vars::Vector{Int},
+                           shock_var::Int, shock_path::Vector{T}, conf_level::T,
+                           ci_method::Symbol,
+                           varnames::Vector{String}=["y$i" for i in 1:max(maximum(response_vars), shock_var)],
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         size(forecast) == size(ci_lower) == size(ci_upper) == size(se) || throw(DimensionMismatch(
             "LPForecast: forecast $(size(forecast)), ci_lower $(size(ci_lower)), ci_upper $(size(ci_upper)), and se $(size(se)) must have identical dimensions."))
         size(forecast, 1) == horizon || throw(DimensionMismatch(
@@ -299,9 +325,18 @@ struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
         ci_method ∈ (:analytical, :bootstrap, :none) || throw(ArgumentError(
             "LPForecast: unknown ci_method :$ci_method — choose :analytical, :bootstrap, or :none."))
         new{T}(forecast, ci_lower, ci_upper, se, horizon, response_vars,
-               shock_var, shock_path, conf_level, ci_method, varnames)
+               shock_var, shock_path, conf_level, ci_method, varnames, dates)
     end
 end
+
+LPForecast(forecast::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
+           se::Matrix{T}, horizon::Int, response_vars::Vector{Int},
+           shock_var::Int, shock_path::Vector{T}, conf_level::T,
+           ci_method::Symbol,
+           varnames::Vector{String}=["y$i" for i in 1:max(maximum(response_vars), shock_var)],
+           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    LPForecast{T}(forecast, ci_lower, ci_upper, se, horizon, response_vars,
+                  shock_var, shock_path, conf_level, ci_method, varnames, dates)
 
 # =============================================================================
 # LP-FEVD Type (Gorodnichenko & Lee 2019)

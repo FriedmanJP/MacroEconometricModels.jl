@@ -13,6 +13,35 @@ cycle components, aligns output to a common valid range, and preserves metadata.
 """
 
 # =============================================================================
+# Polynomial / Linear Detrend Filter Helper (#1119)
+# =============================================================================
+
+struct _PolynomialFilterResult{T<:AbstractFloat} <: AbstractFilterResult
+    trend::Vector{T}
+    cycle::Vector{T}
+    degree::Int
+    coefs::Vector{T}
+    T_obs::Int
+end
+
+trend(r::_PolynomialFilterResult) = r.trend
+cycle(r::_PolynomialFilterResult) = r.cycle
+
+function _filter_polynomial(y::AbstractVector{T}; degree::Int=1,
+                            breaks=nothing) where {T<:AbstractFloat}
+    degree >= 0 || throw(ArgumentError("degree must be >= 0, got $degree"))
+    n = length(y)
+    n >= 1 || throw(DataValidationError("Input series must be non-empty"))
+    t_vals = collect(1:n)
+    brk = _resolve_break_positions(breaks, t_vals, nothing, Other)
+    tr_vec, cyc_vec, coefs, _ = _fit_poly_trend(y, degree; breaks=brk, t_vals=t_vals)
+    return _PolynomialFilterResult{T}(tr_vec, cyc_vec, degree, coefs, n)
+end
+
+_filter_polynomial(y::AbstractVector{<:Real}; kwargs...) = _filter_polynomial(Float64.(y); kwargs...)
+_filter_linear(y::AbstractVector; breaks=nothing) = _filter_polynomial(y; degree=1, breaks=breaks)
+
+# =============================================================================
 # Filter symbol → function mapping
 # =============================================================================
 
@@ -24,6 +53,8 @@ const _FILTER_MAP = Dict{Symbol, Function}(
     :boosted_hp       => filter_boosted_hp,
     :x13              => filter_x13,
     :bandpass         => filter_bandpass,
+    :polynomial       => _filter_polynomial,
+    :linear           => _filter_linear,
 )
 
 # =============================================================================
@@ -37,6 +68,7 @@ _filter_valid_range(r::BaxterKingFilterResult)      = r.valid_range
 _filter_valid_range(r::BoostedHPFilterResult)       = 1:r.T_obs
 _filter_valid_range(r::X13FilterResult)             = 1:r.T_obs
 _filter_valid_range(r::BandpassFilterResult)        = 1:r.T_obs
+_filter_valid_range(r::_PolynomialFilterResult)     = 1:r.T_obs
 
 # =============================================================================
 # Extract component from a filter result
@@ -105,7 +137,7 @@ end
 Apply per-variable filter specifications to a `TimeSeriesData` container.
 
 Each element of `specs` can be:
-- `Symbol` — filter name (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`)
+- `Symbol` — filter name (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`, `:polynomial`, `:linear`)
 - `AbstractFilterResult` — a pre-computed filter result
 - `Tuple{filter, Symbol}` — filter with per-variable component override (e.g., `(:hp, :trend)`)
 - `nothing` — pass-through (no filtering for this variable)
@@ -222,7 +254,7 @@ Variables not in `vars` are passed through unchanged.
 
 # Arguments
 - `d::TimeSeriesData` — input data
-- `spec` — filter symbol (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`) or pre-computed result
+- `spec` — filter symbol (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`, `:polynomial`, `:linear`) or pre-computed result
 
 # Keyword Arguments
 - `component::Symbol=:cycle` — component to extract (`:cycle` or `:trend`)
@@ -350,4 +382,580 @@ function apply_filter(d::PanelData{T}, spec;
                  new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
                  d.n_groups, n_v, total_rows, balanced,
                  d.desc, copy(d.vardesc), copy(d.source_refs), new_time_labels)
+end
+
+# =============================================================================
+# Forecast & IRF invert_transform Dispatches (#1119)
+# (Placed here in data/includes_late.jl after all forecast & IRF types exist.)
+# =============================================================================
+
+function _match_var_cols(names::Vector{String}, tr_names::Vector{String})::Vector{Int}
+    lookup = Dict{String,Int}(nm => i for (i, nm) in enumerate(tr_names))
+    cols = Vector{Int}(undef, length(names))
+    for (k, nm) in enumerate(names)
+        idx = get(lookup, nm, 0)
+        idx == 0 && throw(ArgumentError(
+            "Variable '$nm' not found in DataTransform varnames $tr_names"))
+        cols[k] = idx
+    end
+    return cols
+end
+
+function _assert_global_stage(tr::DataTransform, s::Int)
+    (isempty(tr.group_keys[s]) && isempty(tr.time_keys[s]) && size(tr.centers[s], 1) == 1) ||
+        throw(ArgumentError(
+            "Cannot invert group- or time-indexed DataTransform stage on a forecast/IRF object"))
+end
+
+function _cumsum_matrix_op(H1::Int, order::Int)::Matrix{Float64}
+    L = Matrix(LowerTriangular(ones(Float64, H1, H1)))
+    return order == 1 ? L : (L * L)
+end
+
+# Invert a single stage on an h × k matrix mapped to columns `cols` of `tr`
+function _invert_forecast_matrix_stage(mat::Matrix{T}, tr::DataTransform, s::Int,
+                                       cols::Vector{Int}, kind::Symbol;
+                                       is_bound::Bool=false,
+                                       is_se::Bool=false,
+                                       point_ref::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
+    sk = tr.stage_kinds[s]
+    h, _ = size(mat)
+    out = copy(mat)
+    if sk == :scale || sk == :rebase
+        _assert_global_stage(tr, s)
+        active = tr.active_masks[s]
+        cmat = tr.centers[s]
+        smat = tr.scales[s]
+        @inbounds for (local_j, j) in enumerate(cols)
+            active[j] || continue
+            sj = T(smat[1, j])
+            if is_se
+                asj = abs(sj)
+                for r in 1:h
+                    isfinite(out[r, local_j]) && (out[r, local_j] *= asj)
+                end
+            else
+                cj = (kind == :levels) ? T(cmat[1, j]) : zero(T)
+                for r in 1:h
+                    isfinite(out[r, local_j]) && (out[r, local_j] = cj + sj * out[r, local_j])
+                end
+            end
+        end
+    elseif sk == :detrend
+        if kind == :levels && !is_se
+            haskey(tr.trend_coefs[s], "__ts__") || throw(ArgumentError(
+                "Cannot invert panel detrend stage on a forecast object"))
+            meta = tr.trend_meta[s]["__ts__"]
+            t_last = Float64(meta[3])
+            step_est = Float64(meta[4])
+            t_oos = t_last .+ step_est .* (1:h)
+            tmat = _eval_trend_matrix(tr, s, "__ts__", t_oos)
+            active = tr.active_masks[s]
+            @inbounds for (local_j, j) in enumerate(cols)
+                active[j] || continue
+                for r in 1:h
+                    isfinite(out[r, local_j]) && (out[r, local_j] += T(tmat[r, j]))
+                end
+            end
+        end
+    elseif sk == :tcode
+        eff_tc = tr.tcodes[s]
+        if kind == :irf
+            for (local_j, j) in enumerate(cols)
+                tc = eff_tc[j]
+                if tc in (2, 5)
+                    if is_se
+                        fill!(@view(out[:, local_j]), T(NaN))
+                    else
+                        out[:, local_j] = cumsum(@view(out[:, local_j]))
+                    end
+                elseif tc in (3, 6)
+                    if is_se
+                        fill!(@view(out[:, local_j]), T(NaN))
+                    else
+                        out[:, local_j] = cumsum(cumsum(@view(out[:, local_j])))
+                    end
+                end
+            end
+        else
+            xp_dict = tr.x_prevs[s]
+            xp = get(xp_dict, "__tail__", get(xp_dict, "__ts__", nothing))
+            for (local_j, j) in enumerate(cols)
+                tc = eff_tc[j]
+                if is_se
+                    if tc == 4 && point_ref !== nothing
+                        @inbounds for r in 1:h
+                            out[r, local_j] = exp(point_ref[r, local_j]) * out[r, local_j]
+                        end
+                    elseif tc != 1
+                        fill!(@view(out[:, local_j]), T(NaN))
+                    end
+                else
+                    xpj = xp === nothing ? nothing : @view(xp[:, j])
+                    out[:, local_j] = inverse_tcode(@view(out[:, local_j]), tc; x_prev=xpj)
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _invert_forecast_arrays(fc_mat::Matrix{T}, lo_mat::Union{Nothing,Matrix{T}},
+                                 hi_mat::Union{Nothing,Matrix{T}}, se_mat::Union{Nothing,Matrix{T}},
+                                 draws::Union{Nothing,Array{T,3}},
+                                 tr::DataTransform, cols::Vector{Int}, kind::Symbol) where {T<:AbstractFloat}
+    cur_fc = copy(fc_mat)
+    cur_lo = lo_mat === nothing ? nothing : copy(lo_mat)
+    cur_hi = hi_mat === nothing ? nothing : copy(hi_mat)
+    cur_se = se_mat === nothing ? nothing : copy(se_mat)
+    cur_dr = draws === nothing ? nothing : copy(draws)
+
+    for s in length(tr.stage_kinds):-1:1
+        ref_fc = copy(cur_fc)
+        cur_fc = _invert_forecast_matrix_stage(cur_fc, tr, s, cols, kind)
+        if cur_lo !== nothing && cur_hi !== nothing
+            cur_lo = _invert_forecast_matrix_stage(cur_lo, tr, s, cols, kind; is_bound=true)
+            cur_hi = _invert_forecast_matrix_stage(cur_hi, tr, s, cols, kind; is_bound=true)
+            @inbounds for j in axes(cur_lo, 2), r in axes(cur_lo, 1)
+                if isfinite(cur_lo[r, j]) && isfinite(cur_hi[r, j]) && cur_lo[r, j] > cur_hi[r, j]
+                    cur_lo[r, j], cur_hi[r, j] = cur_hi[r, j], cur_lo[r, j]
+                end
+            end
+        end
+        if cur_se !== nothing
+            cur_se = _invert_forecast_matrix_stage(cur_se, tr, s, cols, kind;
+                                                   is_se=true, point_ref=ref_fc)
+        end
+        if cur_dr !== nothing
+            nd = size(cur_dr, 1)
+            new_dr = similar(cur_dr)
+            for d in 1:nd
+                slice = Matrix{T}(@view(cur_dr[d, :, :]))
+                new_dr[d, :, :] = _invert_forecast_matrix_stage(slice, tr, s, cols, kind)
+            end
+            cur_dr = new_dr
+        end
+    end
+    return cur_fc, cur_lo, cur_hi, cur_se, cur_dr
+end
+
+function _invert_forecast_vec(fc_v::Vector{T}, lo_v::Union{Nothing,Vector{T}},
+                              hi_v::Union{Nothing,Vector{T}}, se_v::Union{Nothing,Vector{T}},
+                              tr::DataTransform, kind::Symbol) where {T<:AbstractFloat}
+    length(tr.varnames) == 1 || throw(ArgumentError(
+        "Univariate forecast inversion requires a 1-variable DataTransform, got $(length(tr.varnames))"))
+    fc_m, lo_m, hi_m, se_m, _ = _invert_forecast_arrays(
+        reshape(fc_v, :, 1),
+        lo_v === nothing ? nothing : reshape(lo_v, :, 1),
+        hi_v === nothing ? nothing : reshape(hi_v, :, 1),
+        se_v === nothing ? nothing : reshape(se_v, :, 1),
+        nothing, tr, [1], kind)
+    return vec(fc_m),
+           lo_m === nothing ? nothing : vec(lo_m),
+           hi_m === nothing ? nothing : vec(hi_m),
+           se_m === nothing ? nothing : vec(se_m)
+end
+
+function invert_transform(fc::VARForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(fc.varnames, tr.varnames)
+    has_ci = fc.ci_method != :none
+    f_out, lo_out, hi_out, _, dr_out = _invert_forecast_arrays(
+        fc.forecast, has_ci ? fc.ci_lower : nothing, has_ci ? fc.ci_upper : nothing,
+        nothing, fc._draws, tr, cols, kind)
+    return VARForecast{T}(f_out,
+                          has_ci ? lo_out : copy(fc.ci_lower),
+                          has_ci ? hi_out : copy(fc.ci_upper),
+                          fc.horizon, fc.ci_method, fc.conf_level,
+                          copy(fc.varnames), dr_out,
+                          fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::BVARForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(fc.varnames, tr.varnames)
+    f_out, lo_out, hi_out, _, dr_out = _invert_forecast_arrays(
+        fc.forecast, fc.ci_lower, fc.ci_upper, nothing, fc._draws, tr, cols, kind)
+    return BVARForecast{T}(f_out, lo_out, hi_out, fc.horizon, fc.conf_level,
+                           fc.point_estimate, copy(fc.varnames), dr_out,
+                           fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::VECMForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(fc.varnames, tr.varnames)
+    has_ci = fc.ci_method != :none
+    f_out, lo_out, hi_out, _, _ = _invert_forecast_arrays(
+        fc.levels, has_ci ? fc.ci_lower : nothing, has_ci ? fc.ci_upper : nothing,
+        nothing, nothing, tr, cols, kind)
+    return VECMForecast{T}(f_out, copy(fc.differences),
+                           has_ci ? lo_out : copy(fc.ci_lower),
+                           has_ci ? hi_out : copy(fc.ci_upper),
+                           fc.horizon, fc.ci_method, fc.conf_level,
+                           copy(fc.varnames),
+                           fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::FactorForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    size(fc.observables, 2) == length(tr.varnames) || throw(ArgumentError(
+        "FactorForecast observable count ($(size(fc.observables, 2))) must match DataTransform n_vars ($(length(tr.varnames)))"))
+    cols = collect(1:length(tr.varnames))
+    has_ci = fc.ci_method != :none
+    obs_out, lo_out, hi_out, se_out, _ = _invert_forecast_arrays(
+        fc.observables, has_ci ? fc.observables_lower : nothing,
+        has_ci ? fc.observables_upper : nothing, fc.observables_se,
+        nothing, tr, cols, kind)
+    return FactorForecast{T}(copy(fc.factors), obs_out,
+                             copy(fc.factors_lower), copy(fc.factors_upper),
+                             has_ci ? lo_out : copy(fc.observables_lower),
+                             has_ci ? hi_out : copy(fc.observables_upper),
+                             copy(fc.factors_se), se_out,
+                             fc.horizon, fc.conf_level, fc.ci_method,
+                             fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::LPForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    resp_names = length(fc.varnames) == length(fc.response_vars) ? fc.varnames :
+                 fc.varnames[fc.response_vars]
+    cols = _match_var_cols(resp_names, tr.varnames)
+    has_ci = fc.ci_method != :none
+    f_out, lo_out, hi_out, se_out, _ = _invert_forecast_arrays(
+        fc.forecast, has_ci ? fc.ci_lower : nothing, has_ci ? fc.ci_upper : nothing,
+        fc.se, nothing, tr, cols, kind)
+    return LPForecast{T}(f_out,
+                         has_ci ? lo_out : copy(fc.ci_lower),
+                         has_ci ? hi_out : copy(fc.ci_upper),
+                         se_out, fc.horizon, copy(fc.response_vars),
+                         fc.shock_var, copy(fc.shock_path), fc.conf_level,
+                         fc.ci_method, copy(fc.varnames),
+                         fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::StateSpaceForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    size(fc.mean, 2) == length(tr.varnames) || throw(ArgumentError(
+        "StateSpaceForecast observable count ($(size(fc.mean, 2))) must match DataTransform n_vars ($(length(tr.varnames)))"))
+    cols = collect(1:length(tr.varnames))
+    m_out, lo_out, hi_out, se_out, _ = _invert_forecast_arrays(
+        fc.mean, fc.ci_lower, fc.ci_upper, fc.se, nothing, tr, cols, kind)
+    return StateSpaceForecast{T}(m_out, se_out, lo_out, hi_out,
+                                 copy(fc.state), copy(fc.state_cov), copy(fc.obs_cov),
+                                 fc.horizon, fc.conf_level,
+                                 fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::ConditionalForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(fc.varnames, tr.varnames)
+    f_out, lo_out, hi_out, _, _ = _invert_forecast_arrays(
+        fc.forecast, fc.ci_lower, fc.ci_upper, nothing, nothing, tr, cols, kind)
+    u_out, _, _, _, _ = _invert_forecast_arrays(
+        fc.unconditional, nothing, nothing, nothing, nothing, tr, cols, kind)
+    return ConditionalForecast{T}(f_out, lo_out, hi_out, fc.horizon, fc.conf_level,
+                                  copy(fc.varnames), copy(fc.conditions), u_out,
+                                  copy(fc.shocks), fc.identification, fc.n_draws,
+                                  copy(fc.driving_shocks), fc.kl_divergence,
+                                  fc.kl_plausibility, fc.manifest)
+end
+
+function invert_transform(fc::NowcastForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    if fc.values isa AbstractVector
+        idx = if fc.target_var !== nothing
+            [fc.target_var]
+        else
+            length(tr.varnames) == 1 ? [1] :
+                throw(ArgumentError("Vector NowcastForecast requires target_var or 1-variable DataTransform"))
+        end
+        m_out, _, _, _, _ = _invert_forecast_arrays(
+            reshape(fc.values, :, 1), nothing, nothing, nothing, nothing, tr, idx, kind)
+        v_out = vec(m_out)
+    else
+        cols = fc.varnames !== nothing ? _match_var_cols(fc.varnames, tr.varnames) :
+               (size(fc.values, 2) == length(tr.varnames) ? collect(1:length(tr.varnames)) :
+                throw(ArgumentError("NowcastForecast column count does not match DataTransform")))
+        v_out, _, _, _, _ = _invert_forecast_arrays(
+            fc.values, nothing, nothing, nothing, nothing, tr, cols, kind)
+    end
+    return NowcastForecast{T}(v_out, fc.h, fc.target_var,
+                              fc.varnames === nothing ? nothing : copy(fc.varnames),
+                              fc.dates === nothing ? nothing : copy(fc.dates),
+                              fc.frequency)
+end
+
+function invert_transform(fc::ARIMAForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return ARIMAForecast{T}(f_out, lo_out, hi_out, se_out, fc.horizon, fc.conf_level,
+                            fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::ThresholdForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return ThresholdForecast{T}(f_out, lo_out, hi_out, se_out, fc.horizon, fc.conf_level,
+                                fc.reps, fc.dates === nothing ? nothing : copy(fc.dates),
+                                fc.manifest)
+end
+
+function invert_transform(fc::STARForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return STARForecast{T}(f_out, lo_out, hi_out, se_out, fc.horizon, fc.conf_level,
+                           fc.reps, fc.dates === nothing ? nothing : copy(fc.dates),
+                           fc.manifest)
+end
+
+function invert_transform(fc::MSForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return MSForecast{T}(f_out, lo_out, hi_out, se_out, copy(fc.regime_prob),
+                         fc.horizon, fc.conf_level, fc.reps,
+                         fc.dates === nothing ? nothing : copy(fc.dates),
+                         fc.manifest)
+end
+
+function invert_transform(fc::MIDASForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return MIDASForecast{T}(f_out, lo_out, hi_out, se_out, fc.horizon, fc.conf_level,
+                            fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::VolatilityForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    f_out, lo_out, hi_out, se_out = _invert_forecast_vec(
+        fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, tr, kind)
+    return VolatilityForecast{T}(f_out, lo_out, hi_out, se_out, fc.horizon, fc.conf_level,
+                                 fc.model_type, fc.dates === nothing ? nothing : copy(fc.dates))
+end
+
+function invert_transform(fc::AbstractForecastResult, ::DataTransform; kind::Symbol=:levels)
+    throw(ArgumentError("invert_transform does not support forecast type $(typeof(fc))"))
+end
+
+function _invert_irf_3d_stage(arr::Array{T,3}, tr::DataTransform, s::Int,
+                              cols::Vector{Int}, kind::Symbol) where {T<:AbstractFloat}
+    sk = tr.stage_kinds[s]
+    H, _, ns = size(arr)
+    out = copy(arr)
+    if sk == :scale || sk == :rebase
+        _assert_global_stage(tr, s)
+        active = tr.active_masks[s]
+        cmat = tr.centers[s]
+        smat = tr.scales[s]
+        @inbounds for (lj, j) in enumerate(cols)
+            active[j] || continue
+            cj = (kind == :levels) ? T(cmat[1, j]) : zero(T)
+            sj = T(smat[1, j])
+            for sh in 1:ns, h in 1:H
+                v = out[h, lj, sh]
+                isfinite(v) && (out[h, lj, sh] = cj + sj * v)
+            end
+        end
+    elseif sk == :detrend
+        if kind == :levels
+            haskey(tr.trend_coefs[s], "__ts__") || throw(ArgumentError(
+                "Cannot invert panel detrend stage on an IRF object"))
+            meta = tr.trend_meta[s]["__ts__"]
+            t_oos = Float64(meta[3]) .+ Float64(meta[4]) .* (1:H)
+            tmat = _eval_trend_matrix(tr, s, "__ts__", t_oos)
+            active = tr.active_masks[s]
+            @inbounds for (lj, j) in enumerate(cols)
+                active[j] || continue
+                for sh in 1:ns, h in 1:H
+                    v = out[h, lj, sh]
+                    isfinite(v) && (out[h, lj, sh] = v + T(tmat[h, j]))
+                end
+            end
+        end
+    elseif sk == :tcode
+        eff_tc = tr.tcodes[s]
+        for (lj, j) in enumerate(cols)
+            tc = eff_tc[j]
+            if tc in (2, 5)
+                for sh in 1:ns
+                    out[:, lj, sh] = cumsum(@view(out[:, lj, sh]))
+                end
+            elseif tc in (3, 6)
+                for sh in 1:ns
+                    out[:, lj, sh] = cumsum(cumsum(@view(out[:, lj, sh])))
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _swap_inverted_bounds_3d!(lo::Array{T,3}, hi::Array{T,3}) where {T}
+    @inbounds for i in eachindex(lo, hi)
+        if isfinite(lo[i]) && isfinite(hi[i]) && lo[i] > hi[i]
+            lo[i], hi[i] = hi[i], lo[i]
+        end
+    end
+    return lo, hi
+end
+
+function invert_transform(ir::ImpulseResponse{T}, tr::DataTransform; kind::Symbol=:irf) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(ir.variables, tr.varnames)
+    has_ci = ir.ci_type != :none
+    vals = copy(ir.values)
+    lo = copy(ir.ci_lower)
+    hi = copy(ir.ci_upper)
+    dr = ir._draws === nothing ? nothing : copy(ir._draws)
+
+    for s in length(tr.stage_kinds):-1:1
+        vals = _invert_irf_3d_stage(vals, tr, s, cols, kind)
+        if has_ci
+            lo = _invert_irf_3d_stage(lo, tr, s, cols, kind)
+            hi = _invert_irf_3d_stage(hi, tr, s, cols, kind)
+            _swap_inverted_bounds_3d!(lo, hi)
+        end
+        if dr !== nothing
+            nd = size(dr, 1)
+            new_dr = similar(dr)
+            for d in 1:nd
+                new_dr[d, :, :, :] = _invert_irf_3d_stage(Array{T,3}(@view(dr[d, :, :, :])), tr, s, cols, kind)
+            end
+            dr = new_dr
+        end
+    end
+    w = _get_irf_weights(ir)
+    return ImpulseResponse{T}(vals, lo, hi, ir.horizon, copy(ir.variables),
+                              copy(ir.shocks), ir.ci_type, dr, ir._conf_level;
+                              _weights=w, manifest=ir.manifest)
+end
+
+function invert_transform(ir::BayesianImpulseResponse{T}, tr::DataTransform; kind::Symbol=:irf) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(ir.variables, tr.varnames)
+    pe = copy(ir.point_estimate)
+    qs = copy(ir.quantiles)
+    dr = ir._draws === nothing ? nothing : copy(ir._draws)
+    nq = size(qs, 4)
+
+    for s in length(tr.stage_kinds):-1:1
+        pe = _invert_irf_3d_stage(pe, tr, s, cols, kind)
+        new_qs = similar(qs)
+        for q in 1:nq
+            new_qs[:, :, :, q] = _invert_irf_3d_stage(Array{T,3}(@view(qs[:, :, :, q])), tr, s, cols, kind)
+        end
+        if tr.stage_kinds[s] in (:scale, :rebase) && any(<(0), @view(tr.scales[s][1, cols]))
+            @inbounds for sh in axes(new_qs, 3), j in axes(new_qs, 2), h in axes(new_qs, 1)
+                sort!(@view(new_qs[h, j, sh, :]))
+            end
+        end
+        qs = new_qs
+        if dr !== nothing
+            nd = size(dr, 1)
+            new_dr = similar(dr)
+            for d in 1:nd
+                new_dr[d, :, :, :] = _invert_irf_3d_stage(Array{T,3}(@view(dr[d, :, :, :])), tr, s, cols, kind)
+            end
+            dr = new_dr
+        end
+    end
+    return BayesianImpulseResponse{T}(qs, pe, ir.horizon, copy(ir.variables),
+                                      copy(ir.shocks), copy(ir.quantile_levels), dr,
+                                      ir.n_requested, ir.n_effective, ir.n_failed,
+                                      ir._weights === nothing ? nothing : copy(ir._weights),
+                                      ir._draw_indices === nothing ? nothing : copy(ir._draw_indices))
+end
+
+function invert_transform(ir::LPImpulseResponse{T}, tr::DataTransform; kind::Symbol=:irf) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(ir.response_vars, tr.varnames)
+    v_out, lo_out, hi_out, se_out, _ = _invert_forecast_arrays(
+        ir.values, ir.ci_lower, ir.ci_upper, ir.se, nothing, tr, cols, kind)
+    H1 = size(ir.values, 1)
+    cc_out = if ir._cross_cov === nothing
+        nothing
+    else
+        res = Vector{Matrix{T}}(undef, length(cols))
+        for (lj, j) in enumerate(cols)
+            cc_j = Matrix{Float64}(ir._cross_cov[lj])
+            cur_fc_j = Matrix{T}(@view(ir.values[:, lj:lj]))
+            for s in length(tr.stage_kinds):-1:1
+                sk = tr.stage_kinds[s]
+                ref_fc_j = copy(cur_fc_j)
+                cur_fc_j = _invert_forecast_matrix_stage(cur_fc_j, tr, s, [j], kind)
+                if sk in (:scale, :rebase) && tr.active_masks[s][j]
+                    sc = Float64(tr.scales[s][1, j])
+                    cc_j .*= (sc * sc)
+                elseif sk == :tcode
+                    tc = tr.tcodes[s][j]
+                    if kind == :irf
+                        if tc in (2, 5)
+                            L = _cumsum_matrix_op(H1, 1)
+                            cc_j = L * cc_j * L'
+                            cc_j .= 0.5 .* (cc_j .+ cc_j')
+                        elseif tc in (3, 6)
+                            L2 = _cumsum_matrix_op(H1, 2)
+                            cc_j = L2 * cc_j * L2'
+                            cc_j .= 0.5 .* (cc_j .+ cc_j')
+                        end
+                    else
+                        if tc == 4
+                            D = Diagonal(exp.(Float64.(vec(ref_fc_j))))
+                            cc_j = Matrix{Float64}(D * cc_j * D)
+                            cc_j .= 0.5 .* (cc_j .+ cc_j')
+                        elseif tc in (2, 3)
+                            L = _cumsum_matrix_op(H1, tc == 2 ? 1 : 2)
+                            cc_j = L * cc_j * L'
+                            cc_j .= 0.5 .* (cc_j .+ cc_j')
+                        elseif tc in (5, 6, 7)
+                            fill!(cc_j, NaN)
+                        end
+                    end
+                end
+            end
+            res[lj] = T.(cc_j)
+            se_out[:, lj] = T[isfinite(cc_j[h, h]) ? sqrt(max(cc_j[h, h], 0.0)) : NaN for h in 1:H1]
+        end
+        res
+    end
+    return LPImpulseResponse{T}(v_out, lo_out, hi_out, se_out, ir.horizon,
+                                copy(ir.response_vars), ir.shock_var,
+                                ir.cov_type, ir.conf_level, cc_out)
+end
+
+function invert_transform(ir::QuantileImpulseResponse{T}, tr::DataTransform; kind::Symbol=:irf) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(ir.variables, tr.varnames)
+    has_ci = ir.ci_type != :none
+    vals = copy(ir.values)
+    lo = copy(ir.ci_lower)
+    hi = copy(ir.ci_upper)
+    for s in length(tr.stage_kinds):-1:1
+        vals = _invert_irf_3d_stage(vals, tr, s, cols, kind)
+        if has_ci
+            lo = _invert_irf_3d_stage(lo, tr, s, cols, kind)
+            hi = _invert_irf_3d_stage(hi, tr, s, cols, kind)
+            _swap_inverted_bounds_3d!(lo, hi)
+        end
+    end
+    return QuantileImpulseResponse{T}(vals, lo, hi, ir.horizon, copy(ir.tau_profile),
+                                      ir.baseline_tau, ir.shock_size, ir.method,
+                                      ir.ci_type, ir.conf_level,
+                                      copy(ir.variables), copy(ir.shocks))
+end
+
+function invert_transform(ir::OccBinIRF{T}, tr::DataTransform; kind::Symbol=:irf) where {T}
+    kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
+    cols = _match_var_cols(ir.varnames, tr.varnames)
+    lin_out, _, _, _, _ = _invert_forecast_arrays(ir.linear, nothing, nothing, nothing, nothing, tr, cols, kind)
+    pw_out, _, _, _, _ = _invert_forecast_arrays(ir.piecewise, nothing, nothing, nothing, nothing, tr, cols, kind)
+    return OccBinIRF{T}(lin_out, pw_out, copy(ir.regime_history), copy(ir.varnames), ir.shock_name)
+end
+
+function invert_transform(ir::AbstractImpulseResponse, ::DataTransform; kind::Symbol=:irf)
+    throw(ArgumentError("invert_transform does not support impulse response type $(typeof(ir))"))
 end

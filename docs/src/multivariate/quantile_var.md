@@ -17,18 +17,17 @@ qirf = irf(qvar, H; shock=nothing, shock_size=1.0, tau_profile=0.10,
 
 ## Quick Start
 
-```@setup qvar_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260406)
-mp = load_example(:mp_shocks)
-us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
-```
-
 Estimate a 2-lag recursive Quantile VAR at the 10th, 50th, and 90th conditional percentiles on the quarterly US monetary block (`ygap`, `infl`, `ffr`) from [mckay_wolf2023](@citet) and display the estimated quantile system:
 
 ```@example qvar_page
+using MacroEconometricModels, Random
+
+rng = Xoshiro(20260406)
+mp = load_example(:mp_shocks)
+us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 qvar_fit = estimate_qvar(us_mp, 2, [0.10, 0.50, 0.90];
                          cov_type=:asymptotic, rng=rng)
+fig = plot_result(qvar_fit; eq=1)
 report(qvar_fit)
 ```
 

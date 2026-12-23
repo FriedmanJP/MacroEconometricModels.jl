@@ -52,6 +52,7 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
 - `theta_cross0::Union{Real,Nothing}=nothing` — initial cross-variable relative tightness. `:litterman` only;
   passing it under `:conjugate` throws, because no dummy-observation prior can express it.
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result.
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastBVAR{T}` with smoothed data and posterior parameters.
@@ -77,7 +78,8 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
                       miu0::Real=1.0, alpha0::Real=2.0,
                       prior::Symbol=:conjugate,
                       theta_cross0::Union{Real,Nothing}=nothing,
-                      dates::Union{Nothing,Vector{String}}=nothing)
+                      dates::Union{Nothing,AbstractVector}=nothing,
+                      varnames::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
     nQ >= 0 || throw(ArgumentError("nQ must be >= 0, got $nQ"))
@@ -226,10 +228,12 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     (!converged || !result.converged) && _warn_nonconvergence(
         "nowcast_bvar", result.iterations, iters; metric=ml)
 
+    dts = _coerce_model_dates(dates; len=T_obs)
+    vns = varnames === nothing ? nothing : (length(varnames) == N ? Vector{String}(varnames) :
+          throw(ArgumentError("varnames length ($(length(varnames))) must match N ($N)")))
     return NowcastBVAR{Tf}(X_sm, beta, sigma, lambda_opt, theta_opt, miu_opt,
                            alpha_opt, lags, ml, nM, nQ, Ymat, converged,
-                           Tf(theta_cross_opt), prior,
-                           dates === nothing ? nothing : copy(dates))
+                           Tf(theta_cross_opt), prior, dts, vns)
 end
 
 # =============================================================================

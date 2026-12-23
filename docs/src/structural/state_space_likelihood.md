@@ -1,32 +1,36 @@
 # [State-Space Likelihood Estimation](@id state_space_likelihood)
 
-Structural macroeconomic estimation separates economic theory ([`Economy`](@ref)) from empirical measurement ([`@observe`](@ref) and [`ObservationModel`](@ref)), prior beliefs ([`@priors`](@ref) and [`PriorSpec`](@ref)), and likelihood-based inference ([`EstimationProblem`](@ref)) [an_schorfheide2007, smets_wouters2007, herbst_schorfheide2015](@cite). `MacroEconometricModels.jl` compiles solved representative-agent, heterogeneous-agent, and rational-inattention models into exact linear Gaussian state spaces [durbin_koopman2012, harvey1989](@cite) with static parameter partitioning (`PartitionedLikelihood`), exact forward-mode automatic differentiation for maximum likelihood (`MLE`) and Laplace posterior modes (`estimate_mode`), local rank identification (`identify`), Rauch–Tung–Striebel Kalman smoothing (`smoother`), and historical shock decomposition (`historical_decomposition`).
+Structural macroeconomic estimation separates economic theory ([`Economy`](@ref)) from empirical measurement ([`@observe`](@ref) and [`ObservationModel`](@ref)), prior beliefs ([`@priors`](@ref) and [`PriorSpec`](@ref)), and likelihood-based inference ([`EstimationProblem`](@ref)) [an_schorfheide2007, smets_wouters2007, herbst_schorfheide2015](@cite). `MacroEconometricModels.jl` compiles solved representative-agent, heterogeneous-agent, and rational-inattention models into exact linear Gaussian state spaces [durbin_koopman2012, harvey1989](@cite) with static parameter partitioning (`PartitionedLikelihood`), exact forward-mode automatic differentiation for maximum likelihood (`MLE`) and Laplace posterior modes (`estimate_mode`), local rank identification (`identify`), Rauch–Tung–Striebel state smoothing (`smoother`), and dated shock decompositions (`historical_decomposition`).
 
 ## Syntax
 
 ```julia
 # 1. Orthogonal observation equations and data binding
-obs = @observe NKObs begin
+obs = @observe AnSchorfheideObs begin
     @parameters begin
-        mu_y = 0.4
+        gamma_q  = 0.80
+        pi_A     = 2.45
+        r_A      = 2.85
         sigma_me = 0.05
     end
     @prefilter :none
-    dy_obs[t]     ~ 100.0 * (y[t] - y[t - 1]) + mu_y + Normal(0, sigma_me)
-    pi_obs[t]     ~ 400.0 * pi[t] + Normal(0, sigma_me)
-    pi_exp_obs[t] ~ 400.0 * 𝔼[pi[t + 1] | :firms] + Normal(0, sigma_me)
+    dy_obs[t]  ~ (y[t] - y[t - 1]) + z[t] + gamma_q + Normal(0, sigma_me)
+    pi_obs[t]  ~ 4.0 * pi[t] + pi_A + Normal(0, sigma_me)
+    ffr_obs[t] ~ 4.0 * R[t] + pi_A + r_A + Normal(0, sigma_me)
 end
 obs_prog = ObservationModel(observables; measurement_error=nothing, trends=nothing,
                             prefilter=:none, hp_lambda=1600.0, name=:obs)
 bound    = bind_data(obs, data; prefilter=obs.prefilter, hp_lambda=obs.hp_lambda)
 comp     = compile_observation(obs, sol, theta_obs; T_obs=0, econ=nothing, data=nothing)
 
-# 2. Moment-matched univariate and joint priors
+# 2. Moment-matched univariate priors with optional truncation bounds
 priors = @priors begin
-    rho_a   ~ BetaMS(0.70, 0.10)
-    sigma_a ~ InvGamma1MS(0.01, 0.01)
-    mu_y    ~ NormalMS(0.40, 0.20)
-    (a, b)  ~ MvNormal([0.5, 0.5], [0.04 0.01; 0.01 0.04]) in (0.0, 0.99)
+    tau     ~ GammaMS(2.0, 0.5)
+    kappa   ~ GammaMS(0.33, 0.15)
+    psi1    ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
+    rho_r   ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
+    sigma_r ~ InvGamma1MS(0.15, 0.10)
+    mu_y    ~ NormalMS(0.80, 0.20)
 end
 
 # 3. Unified estimation container, likelihood optimization, smoothing, and diagnostics
@@ -43,79 +47,105 @@ hd   = historical_decomposition(prob; theta=pm.mode)
 
 ## Quick Start
 
-```@setup ss_lik
-using MacroEconometricModels, Distributions, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202607)
+Declare an orthogonal [`@observe`](@ref) measurement block linking US quarterly real GDP growth (`GDPC1`), annualized GDP-deflator inflation (`GDPCTPI`), and the effective federal funds rate (`FEDFUNDS`) over the Great Moderation (1984Q1–2007Q4, 96 quarters) to the three-shock An and Schorfheide (2007) New Keynesian [`Economy`](@ref), compute the exact `ForwardDiff` Laplace posterior mode via [`estimate_mode`](@ref), and extract latent states via [`smoother`](@ref):
 
-nk_econ = @model LikNK begin
+```@example ss_lik
+using MacroEconometricModels
+
+as_nk = @model AS2007NK begin
     @parameters begin
-        beta = 0.99
-        kappa = 0.15
-        phi_pi = 1.5
-        rho_a = 0.75
-        sigma_a = 0.01
+        beta  = 0.99
+        tau   = 2.0
+        kappa = 0.33
+        psi1  = 1.50
+        psi2  = 0.125
+        rho_r   = 0.75
+        rho_g   = 0.85
+        rho_z   = 0.65
+        sigma_r = 0.15
+        sigma_g = 0.50
+        sigma_z = 0.40
     end
-    @variables y, pi, r, a
-    @shocks eps_a ~ Normal(0, sigma_a)
+    @variables y, pi, R, g, z
+    @shocks begin
+        eps_r ~ Normal(0, sigma_r)
+        eps_g ~ Normal(0, sigma_g)
+        eps_z ~ Normal(0, sigma_z)
+    end
     @equations begin
-        :is     => y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + a[t]
-        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t]
-        :taylor => r[t] = phi_pi * pi[t]
-        :tfp    => a[t] = rho_a * a[t - 1] + eps_a[t]
+        :is     => y[t] = 𝔼[y[t + 1]] - (1.0 / tau) * (R[t] - 𝔼[pi[t + 1]] - 𝔼[z[t + 1]]) + g[t] - 𝔼[g[t + 1]]
+        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * (y[t] - g[t])
+        :taylor => R[t] = rho_r * R[t - 1] + (1.0 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + eps_r[t]
+        :gov    => g[t] = rho_g * g[t - 1] + eps_g[t]
+        :tech   => z[t] = rho_z * z[t - 1] + eps_z[t]
     end
     @steady_state begin
-        y = 0.0
-        pi = 0.0
-        r = 0.0
-        a = 0.0
+        y = 0.0; pi = 0.0; R = 0.0; g = 0.0; z = 0.0
     end
 end
 
-sol_true = solve(nk_econ, Perturbation(; order=1))
-T_sim = 120
-sim_raw = simulate(sol_true, T_sim + 1; rng=rng)
-G1_pi = sol_true.G1[2, :]
-dy_obs = [100.0 * (sim_raw[t, 1] - sim_raw[t - 1, 1]) + 0.4 + 0.05 * randn(rng) for t in 2:(T_sim + 1)]
-pi_obs = [400.0 * sim_raw[t, 2] + 0.05 * randn(rng) for t in 2:(T_sim + 1)]
-pi_exp = [400.0 * dot(G1_pi, sim_raw[t, :]) + 0.05 * randn(rng) for t in 2:(T_sim + 1)]
-data_nk = TimeSeriesData(hcat(dy_obs, pi_obs, pi_exp);
-                         varnames=["dy_obs", "pi_obs", "pi_exp_obs"])
-```
+qd_all = load_example(:fred_qd)
+qd_raw = qd_all["1983Q4" => "2007Q4", ["GDPC1", "GDPCTPI", "FEDFUNDS"]]
+X_raw  = to_matrix(qd_raw)
+Y_us   = hcat(100.0 .* diff(log.(X_raw[:, 1])),
+              400.0 .* diff(log.(X_raw[:, 2])),
+              X_raw[2:end, 3])
+data_us = TimeSeriesData(Y_us;
+                         varnames=["dy_obs", "pi_obs", "ffr_obs"],
+                         dates=string.(qd_raw.dates[2:end]),
+                         frequency=Quarterly)
 
-Declare an orthogonal [`@observe`](@ref) measurement block linking first-differenced output growth, annualized inflation, and one-step-ahead survey expectations to the compiled New Keynesian [`Economy`](@ref), then assemble [`EstimationProblem`](@ref) and compute the exact `ForwardDiff` Laplace posterior mode via [`estimate_mode`](@ref):
-
-```@example ss_lik
-obs_nk = @observe NKObs begin
+obs_as = @observe AnSchorfheideObs begin
     @parameters begin
-        mu_y = 0.4
+        gamma_q  = 0.80
+        pi_A     = 2.45
+        r_A      = 2.85
         sigma_me = 0.05
     end
-    dy_obs[t]     ~ 100.0 * (y[t] - y[t - 1]) + mu_y + Normal(0, sigma_me)
-    pi_obs[t]     ~ 400.0 * pi[t] + Normal(0, sigma_me)
-    pi_exp_obs[t] ~ 400.0 * 𝔼[pi[t + 1] | :firms] + Normal(0, sigma_me)
+    dy_obs[t]  ~ (y[t] - y[t - 1]) + z[t] + gamma_q + Normal(0, sigma_me)
+    pi_obs[t]  ~ 4.0 * pi[t] + pi_A + Normal(0, sigma_me)
+    ffr_obs[t] ~ 4.0 * R[t] + pi_A + r_A + Normal(0, sigma_me)
 end
 
-pr_nk = @priors begin
-    rho_a   ~ BetaMS(0.70, 0.10)
-    sigma_a ~ InvGamma1MS(0.01, 0.01)
-    mu_y    ~ NormalMS(0.40, 0.20)
+pr_as = @priors begin
+    tau     ~ GammaMS(2.0, 0.5)
+    kappa   ~ GammaMS(0.33, 0.15)
+    psi1    ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
+    rho_r   ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
+    rho_g   ~ BetaMS(0.80, 0.10; lower=0.05, upper=0.95)
+    rho_z   ~ BetaMS(0.65, 0.12; lower=0.05, upper=0.95)
+    sigma_r ~ InvGamma1MS(0.15, 0.10)
+    sigma_g ~ InvGamma1MS(0.50, 0.30)
+    sigma_z ~ InvGamma1MS(0.40, 0.25)
 end
 
-prob_nk = EstimationProblem(nk_econ, obs_nk, data_nk; priors=pr_nk)
-pm_nk = estimate_mode(prob_nk)
-report(pm_nk)
-```
+prob_as = EstimationProblem(as_nk, obs_as, data_us; priors=pr_as)
+pm_as = estimate_mode(prob_as)
+report(pm_as)
 
-Evaluate the Rauch–Tung–Striebel Kalman smoother at the posterior mode to extract latent states, structural shocks, and the prediction-error log-likelihood:
-
-```@example ss_lik
-sm_nk = smoother(prob_nk; theta=pm_nk.mode)
-report(sm_nk)
+sm_as = smoother(prob_as; theta=pm_as.mode)
+report(sm_as)
 ```
 
 ## Model Specification
 
-Given a solved first-order structural model and an [`ObservationModel`](@ref), [`compile_observation`](@ref) constructs an observation-augmented linear Gaussian state space whose parameter vector partitions statically into four disjoint blocks ``\theta = (\theta_{\text{ss}}, \theta_{\text{dyn}}, \theta_{\text{shock}}, \theta_{\text{obs}})``:
+In the three-shock New Keynesian economy of [an_schorfheide2007](@citet), deviations of output ``\hat{y}_t``, quarterly inflation ``\hat{\pi}_t``, and the quarterly nominal policy rate ``\hat{R}_t`` from their balanced-growth steady state evolve under monetary-policy (``\varepsilon_{r,t}``), government-demand (``\varepsilon_{g,t}``), and technology-growth (``\varepsilon_{z,t}``) innovations:
+
+```math
+\begin{aligned}
+\hat{y}_t &= \mathbb{E}_t[\hat{y}_{t+1}] - \frac{1}{\tau}\bigl(\hat{R}_t - \mathbb{E}_t[\hat{\pi}_{t+1}] - \mathbb{E}_t[\hat{z}_{t+1}]\bigr) + \hat{g}_t - \mathbb{E}_t[\hat{g}_{t+1}], \\
+\hat{\pi}_t &= \beta \mathbb{E}_t[\hat{\pi}_{t+1}] + \kappa(\hat{y}_t - \hat{g}_t), \\
+\hat{R}_t &= \rho_r \hat{R}_{t-1} + (1 - \rho_r)(\psi_1 \hat{\pi}_t + \psi_2 \hat{y}_t) + \varepsilon_{r,t},
+\end{aligned}
+```
+
+where:
+- ``\tau > 0`` is the inverse intertemporal elasticity of substitution and ``\beta \in (0, 1)`` is the household discount factor,
+- ``\kappa > 0`` is the New Keynesian Phillips curve slope linking inflation to marginal cost ``\hat{y}_t - \hat{g}_t``,
+- ``\rho_r \in [0, 1)``, ``\psi_1 > 1``, and ``\psi_2 \ge 0`` govern interest-rate smoothing and Taylor-rule responses to inflation and output,
+- ``\hat{g}_t = \rho_g \hat{g}_{t-1} + \varepsilon_{g,t}`` and ``\hat{z}_t = \rho_z \hat{z}_{t-1} + \varepsilon_{z,t}`` follow stationary AR(1) processes driven by i.i.d. Gaussian innovations with standard deviations ``(\sigma_r, \sigma_g, \sigma_z)``.
+
+Given a solved first-order model and [`ObservationModel`](@ref), [`compile_observation`](@ref) constructs an observation-augmented linear Gaussian state space whose parameter vector partitions statically into four disjoint blocks ``\theta = (\theta_{\text{ss}}, \theta_{\text{dyn}}, \theta_{\text{shock}}, \theta_{\text{obs}})``:
 
 ```math
 \begin{aligned}
@@ -127,11 +157,11 @@ y_t^{\text{obs}} &= d(\theta_{\text{ss}}, \theta_{\text{obs}}) + \tau_t(\theta_{
 ```
 
 where:
-- ``\tilde{x}_t`` is the observation-augmented state vector (core structural states plus observation-side lag states ``s_{t-k}``, impact feed-through states, or channel-conditioned expectation states created without mutating `Economy`),
+- ``\tilde{x}_t`` is the observation-augmented state vector (core structural states plus observation-side lag states such as ``\hat{y}_{t-1}`` created without mutating `Economy`),
 - ``\tilde{G}_1`` and ``\tilde{B}`` are the state transition and shock-impact matrices with structural innovation covariance ``Q(\theta_{\text{shock}})``,
-- ``y_t^{\text{obs}} \in \mathbb{R}^{n_{\text{obs}}}`` is the observed data vector matched by series name when binding a [`TimeSeriesData`](@ref) (handling `NaN` missing entries via partial Kalman updates [durbin_koopman2012](@cite)),
-- ``d(\theta_{\text{ss}}, \theta_{\text{obs}})`` collects steady-state offsets and constant drift terms while ``\tau_t(\theta_{\text{obs}})`` represents optional linear or quadratic deterministic trends,
-- ``Z(\theta_{\text{ss}}, \theta_{\text{dyn}}, \theta_{\text{obs}})`` maps latent states, lags, and survey expectations ``\mathbb{E}[x_{t+h} \mid \text{channel}, t-k]`` to observables, and ``H(\theta_{\text{obs}}) \succeq 0`` is the measurement-error covariance.
+- ``y_t^{\text{obs}} \in \mathbb{R}^{n_{\text{obs}}}`` holds the observed US series matched by name (`dy_obs`, `pi_obs`, `ffr_obs`), handling `NaN` missing entries via partial Kalman updates [durbin_koopman2012](@cite),
+- ``d(\theta_{\text{ss}}, \theta_{\text{obs}}) = (\gamma_q, \pi_A, \pi_A + r_A)'`` collects steady-state growth, inflation, and nominal-rate offsets while ``\tau_t(\theta_{\text{obs}})`` represents optional deterministic trends,
+- ``Z(\theta_{\text{ss}}, \theta_{\text{dyn}}, \theta_{\text{obs}})`` maps latent states, lags, and expectations to observables, and ``H(\theta_{\text{obs}}) \succeq 0`` is the measurement-error covariance.
 
 The Kalman prediction-error decomposition yields the exact Gaussian log-likelihood
 
@@ -147,25 +177,25 @@ where:
 
 ### Orthogonal Measurement Specification
 
-Because measurement equations reside exclusively inside [`@observe`](@ref), changing growth definitions, switching from diagonal `+ Normal(0, sigma_me)` errors to a correlated `@covariance cholesky [l11 0.0; l21 l22]` matrix, or swapping the estimated parameter list never recompiles `nk_econ`. Six moment-matched prior constructors (`NormalMS`, `BetaMS`, `GammaMS`, `InvGamma1MS`, `InvGamma2MS`, `UniformMS`) plus multivariate [`JointPrior`](@ref) entries compile into [`PriorSpec`](@ref) with exact truncated log-normalizing constants when bounded by `in (lo, hi)`:
+Because measurement equations reside exclusively inside [`@observe`](@ref), changing growth definitions, switching from diagonal `+ Normal(0, sigma_me)` errors to a correlated `@covariance cholesky [l11 0.0; l21 l22]` matrix, or changing the estimated parameter list never recompiles `as_nk`. Six native moment-matched prior constructors (`NormalMS`, `BetaMS`, `GammaMS`, `InvGamma1MS`, `InvGamma2MS`, `UniformMS`) compile directly into [`PriorSpec`](@ref) with exact truncated log-normalizing constants when bounded by `in (lo, hi)`:
 
 ```@example ss_lik
-report(prob_nk)
+report(prob_as)
 ```
 
 ### Pure Maximum Likelihood
 
-Omitting `priors` in [`EstimationProblem`](@ref) estimates parameters by frequentist maximum likelihood using `MLE()`, returning the exact Hessian-based inverse Fisher covariance alongside the maximized Kalman log-likelihood:
+Omitting `priors` in [`EstimationProblem`](@ref) estimates the persistence and shock-scale parameters by frequentist maximum likelihood using `MLE()`, returning the exact Hessian-based inverse Fisher covariance alongside the maximized Kalman log-likelihood while fixing the weakly curved structural slopes ``(\tau, \kappa, \psi_1)`` at their baseline calibration:
 
 ```@example ss_lik
-prob_mle = EstimationProblem(nk_econ, obs_nk, data_nk;
-                             param_names=[:rho_a, :sigma_a, :mu_y],
-                             theta0=[0.70, 0.012, 0.35])
+prob_mle = EstimationProblem(as_nk, obs_as, data_us;
+                             param_names=[:rho_r, :rho_g, :rho_z, :sigma_r, :sigma_g, :sigma_z],
+                             theta0=[0.75, 0.80, 0.65, 0.15, 0.50, 0.40])
 fit_mle = estimate(prob_mle, MLE(; optimizer=:lbfgs, transform=true))
 report(fit_mle)
 ```
 
-Both the frequentist MLE (`fit_mle`) and the penalized posterior mode (`pm_nk`) closely recover the data-generating values ``(\rho_a, \sigma_a, \mu_y) = (0.75, 0.01, 0.40)`` with clean L-BFGS convergence.
+The estimated Great Moderation sample exhibits strong monetary-policy inertia (``\hat{\rho}_r``), persistent demand shocks (``\hat{\rho}_g``), and moderate quarterly productivity-growth persistence (``\hat{\rho}_z``), matching the empirical findings of [an_schorfheide2007](@citet).
 
 ### Local Identification Rank Test
 
@@ -173,24 +203,28 @@ Before sampling a posterior, [`identify`](@ref) evaluates the local-identificati
 
 ```@example ss_lik
 pr_id = @priors begin
-    kappa   ~ GammaMS(0.15, 0.05)
-    rho_a   ~ BetaMS(0.70, 0.10)
-    sigma_a ~ InvGamma1MS(0.01, 0.01)
+    rho_r   ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
+    rho_g   ~ BetaMS(0.80, 0.10; lower=0.05, upper=0.95)
+    rho_z   ~ BetaMS(0.65, 0.12; lower=0.05, upper=0.95)
+    sigma_r ~ InvGamma1MS(0.15, 0.10)
+    sigma_g ~ InvGamma1MS(0.50, 0.30)
+    sigma_z ~ InvGamma1MS(0.40, 0.25)
 end
-prob_id = EstimationProblem(nk_econ, obs_nk, data_nk; priors=pr_id)
-idd = identify(prob_id; n_lags=2)
+prob_id = EstimationProblem(as_nk, obs_as, data_us; priors=pr_id)
+idd = identify(prob_id; n_lags=4)
 report(idd)
 ```
 
-Full column rank (`rank == 3`, `identified == true`) confirms that `(kappa, rho_a, sigma_a)` are locally identified from the joint second moments of output growth, inflation, and expected inflation.
+Full column rank confirms that all six persistence and volatility parameters are locally identified from the joint autocovariances of US output growth, inflation, and the federal funds rate.
 
-### Historical Shock Decomposition
+### Dated Historical Shock Decomposition
 
-Evaluating [`historical_decomposition`](@ref) at the posterior mode propagates the RTS-smoothed structural innovations forward through the state-space transition to attribute observed fluctuations period by period to each shock and initial condition:
+Evaluating [`historical_decomposition`](@ref) at the posterior mode propagates the RTS-smoothed monetary, demand, and technology innovations forward along the calendar-dated Great Moderation window (`1984-03-01` through `2007-12-01`) to attribute US output growth, inflation, and interest-rate movements period by period:
 
 ```@example ss_lik
-hd_nk = historical_decomposition(prob_nk; theta=pm_nk.mode)
-report(hd_nk)
+hd_as = historical_decomposition(prob_as; theta=pm_as.mode)
+fig_hd = plot_result(hd_as)
+report(hd_as)
 ```
 
 ![Historical shock decomposition attributing observed fluctuations to structural shocks](../assets/plots/dsge_hd.svg)
@@ -218,7 +252,7 @@ report(hd_nk)
 | `transform` | `Bool` | `true` | Optimize bounded parameters in unconstrained space via `ParameterTransform` with exact log-Jacobian. |
 | `f_reltol` | `Real` | `1e-8` | Relative objective-change convergence tolerance in `MLE` and `estimate_mode`. |
 | `max_iter` | `Int` | `500` | Maximum optimization iterations in `MLE` and `estimate_mode`. |
-| `n_lags` | `Int` | `5` | Autocovariance lags differentiated in `identify(prob)` (`2` in `identification_diagnostics(spec, ...)`). |
+| `n_lags` | `Int` | `5` | Autocovariance lags differentiated in `identify(prob)`. |
 | `tol_rel` | `Real` | `1e-6` | Relative singular-value threshold for numerical column rank in `identify(prob)`. |
 
 ## Stored Results
@@ -249,7 +283,7 @@ On flat first-order representative-agent economies, [`PartitionedLikelihood`](@r
 where:
 - ``J_{\text{lead}}, J_{\text{cur}}, J_{\text{lag}}`` are exact residual Jacobians with respect to ``y_{t+1}, y_t, y_{t-1}`` evaluated at ``(y^*, \theta)``,
 - ``\mathrm{d}J_{\text{lead}}, \mathrm{d}J_{\text{cur}}, \mathrm{d}J_{\text{lag}}`` are total directional derivatives along ``(\mathrm{d}y^*, \mathrm{d}\theta)``,
-- the generalized Sylvester equation for ``\mathrm{d}G_1`` is solved by Kronecker LU for ``n \le 24`` and complex Schur back-substitution for larger systems, feeding machine-precision dual state-space matrices directly into the Kalman recursion and Laplace Hessian [an_schorfheide2007](@cite).
+- the generalized Sylvester equation for ``\mathrm{d}G_1`` is solved by Kronecker LU for ``n \le 24`` and real Bartels–Stewart Schur back-substitution for larger systems, feeding machine-precision dual state-space matrices directly into the Kalman recursion and Laplace Hessian [an_schorfheide2007](@cite).
 
 ### Error Diagnostics
 

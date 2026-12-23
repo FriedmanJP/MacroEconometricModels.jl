@@ -220,7 +220,7 @@ function plot_result(d::TimeSeriesData{T};
                      shade::Union{AbstractVector,Nothing}=nothing,
                      fit::Symbol=:ols, n_bins::Int=0,
                      bw::Real=0, n_grid::Int=200,
-                     tcodes::Union{Vector{Int},Int,Nothing}=nothing,
+                     tcodes::Union{AbstractVector{<:Integer},Int,Nothing}=nothing,
                      x=nothing, y=nothing,
                      controls::Union{AbstractVector,Nothing}=nothing) where {T}
     view in _TS_VIEWS || throw(ArgumentError(
@@ -259,17 +259,17 @@ function plot_result(d::TimeSeriesData{T};
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :growth
-        tc = tcodes === nothing ? d.tcode :
-             (tcodes isa Int ? fill(tcodes, d.n_vars) : tcodes)
-        dg = apply_tcode(d, tc)
-        # Note any tcode that fell back (log-based → first difference) on a
-        # non-positive column: apply_tcode records the *effective* tcode in dg.tcode.
-        fell = [dg.varnames[j] for j in 1:dg.n_vars if dg.tcode[j] != tc[j]]
+        tc = tcodes === nothing ? copy(d.tcode) :
+             (tcodes isa Int ? fill(tcodes, d.n_vars) : collect(Int, tcodes))
+        # Call _apply_tcode_ts_with_codes directly because apply_tcode resets
+        # dg.tcode to 1 (idempotency) and direct eff_tc avoids string-tag matching.
+        dg, _, eff_tc = _apply_tcode_ts_with_codes(d, tc)
+        fell = [dg.varnames[j] for j in 1:dg.n_vars if eff_tc[j] != tc[j]]
         note = isempty(fell) ? "" :
             "Log transform fell back to first difference on: $(join(fell, ", "))."
         return _ts_line(dg; vars=vars, ncols=ncols, title=title,
                         save_path=save_path, shade=shade, note=note,
-                        subtitle_tcode=true)
+                        subtitle_tcode=true, tcode_labels=eff_tc)
     else  # :line
         return _ts_line(d; vars=vars, ncols=ncols, title=title,
                         save_path=save_path, shade=shade, note="")
@@ -277,16 +277,19 @@ function plot_result(d::TimeSeriesData{T};
 end
 
 """
-    _ts_line(d; vars, ncols, title, save_path, shade, note, subtitle_tcode=false)
+    _ts_line(d; vars, ncols, title, save_path, shade, note, subtitle_tcode=false,
+             tcode_labels=nothing)
 
 The `:line`/`:growth` panel assembler: one date-axis line per selected variable,
 capped at 12 with a `C7` note, optional shaded x-regions. `subtitle_tcode` appends
-the per-variable FRED transform label to the panel title (used by `:growth`).
+the per-variable FRED transform label to the panel title (used by `:growth`),
+using `tcode_labels` when supplied instead of `d.tcode`.
 """
 function _ts_line(d::TimeSeriesData{T}; vars::Union{AbstractVector,Nothing},
                   ncols::Int, title::String, save_path::Union{AbstractString,Nothing},
                   shade::Union{AbstractVector,Nothing}, note::String,
-                  subtitle_tcode::Bool=false) where {T}
+                  subtitle_tcode::Bool=false,
+                  tcode_labels::Union{Vector{Int},Nothing}=nothing) where {T}
     idxs = _resolve_vars(vars, d.varnames)
     total = length(idxs)
     shown = min(total, 12)
@@ -296,6 +299,7 @@ function _ts_line(d::TimeSeriesData{T}; vars::Union{AbstractVector,Nothing},
     x_ticks_json = _x_ticks_json(d.time_index, labels)
     xlabel = labels === nothing ? "Time" : "Date"
     regions = _resolve_shade_regions(shade, d.time_index, labels; color="#d9d9d9", alpha=0.35)
+    eff_tcs = tcode_labels === nothing ? d.tcode : tcode_labels
 
     panels = _PanelSpec[]
     for vi in idxs
@@ -309,7 +313,7 @@ function _ts_line(d::TimeSeriesData{T}; vars::Union{AbstractVector,Nothing},
         js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
                              x_ticks_json=x_ticks_json, regions_json=regions,
                              integer_x=(labels === nothing))
-        ptitle = subtitle_tcode ? "$(d.varnames[vi]) [$(_tcode_label(d.tcode[vi]))]" :
+        ptitle = subtitle_tcode ? "$(d.varnames[vi]) [$(_tcode_label(eff_tcs[vi]))]" :
                                   d.varnames[vi]
         push!(panels, _PanelSpec(id, ptitle, js))
     end

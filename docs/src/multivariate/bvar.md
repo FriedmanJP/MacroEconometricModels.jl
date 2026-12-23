@@ -22,17 +22,16 @@ bfc   = forecast(post, h; n_draws=nothing, conf_level=0.68, point_estimate=:mean
 
 ## Quick Start
 
-```@setup bvar_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a 4-lag Minnesota Bayesian VAR on the quarterly US monetary block from [mckay_wolf2023](@citet) with automatic Giannone–Lenza–Primiceri hyperparameter selection [giannone_lenza_primiceri2015](@cite) and inspect the posterior summary:
+
+```@example bvar_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260402)
 mp = load_example(:mp_shocks)
 us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 Y_mp = to_matrix(us_mp)
-```
 
-Estimate a 4-lag Minnesota Bayesian VAR on the quarterly US monetary block from [mckay_wolf2023](@citet) with automatic Giannone–Lenza–Primiceri hyperparameter selection [giannone_lenza_primiceri2015](@cite) and inspect the posterior summary:
-
-```@example bvar_page
 bvar_post = estimate_bvar(us_mp, 4; prior=:minnesota, hyperopt=:glp,
                           n_draws=300, rng=rng)
 report(bvar_post)
@@ -82,6 +81,7 @@ With `sampler=:direct` (default), `estimate_bvar` draws exact independent sample
 post_gibbs = estimate_bvar(us_mp, 4; prior=:minnesota, hyper=glp.hyper,
                            sampler=:gibbs, n_draws=600, burnin=200, rng=rng)
 mean_mod = posterior_mean_model(post_gibbs)
+fig_trace = plot_result(post_gibbs; view=:trace, params=[1, 2, 3])
 report(mean_mod)
 ```
 
@@ -96,6 +96,7 @@ Forecasting directly from `BVARPosterior` draws one future shock trajectory per 
 
 ```@example bvar_page
 bvar_fc = forecast(bvar_post, 8; conf_level=0.68, point_estimate=:mean, rng=rng)
+fig_fc = plot_result(bvar_fc)
 report(bvar_fc)
 ```
 

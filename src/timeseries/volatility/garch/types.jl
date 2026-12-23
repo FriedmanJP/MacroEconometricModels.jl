@@ -39,6 +39,7 @@ GARCH(p,q) model (Bollerslev 1986):
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization (transform) space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (degrees of freedom for `:student_t`, tail shape for `:ged`, `NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `GARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -64,34 +65,42 @@ struct GARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
-    # `dist`/`shape` are trailing keywords with defaults, so every existing positional
+    # `dist`/`shape`/`dates` are trailing keywords with defaults, so every existing positional
     # construction site keeps working. `shape` is `NaN` under the Gaussian likelihood,
     # where there is no shape parameter to report.
     function GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                            standardized_residuals, residuals, fitted, loglik, aic, bic,
                            method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         new{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                standardized_residuals, residuals, fitted, loglik, aic, bic,
-               method, converged, iterations, param_vcov, dist, T(shape))
+               method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor. `dist`/`shape` are keywords on the inner
-# constructor, which is what keeps older positional call sites working — but it
-# leaves NO method taking every field positionally, and the generic serializer
-# rebuilds a struct by splatting `fieldnames(T)` in order. Without this,
-# load_model on a GARCH family model throws MethodError. (#505 + T264/#363)
+GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+              standardized_residuals, residuals, fitted, loglik, aic, bic,
+              method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+                  standardized_residuals, residuals, fitted, loglik, aic, bic,
+                  method, converged, iterations, param_vcov;
+                  dist=dist, shape=shape, dates=dates)
+
 GARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
            alpha::Vector{T}, beta::Vector{T},
            conditional_variance::Vector{T}, standardized_residuals::Vector{T},
            residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
            method::Symbol, converged::Bool, iterations::Int,
-           param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+           param_vcov::Matrix{T}, dist::Symbol, shape::T,
+           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                   standardized_residuals, residuals, fitted, loglik, aic, bic,
-                  method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                  method, converged, iterations, param_vcov;
+                  dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # EGARCH Model Type
@@ -128,6 +137,7 @@ and γᵢ captures leverage effects (typically γ < 0).
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `EGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs an `EGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -154,25 +164,36 @@ struct EGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
     # Trailing keywords with defaults, so existing positional call sites are unchanged.
     function EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
-        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape))
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor — required by the generic serializer, which
-# splats every field in `fieldnames(T)` order. See the GARCHModel note above.
+EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+               standardized_residuals, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+               dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                   standardized_residuals, residuals, fitted, loglik, aic, bic,
+                   method, converged, iterations, param_vcov;
+                   dist=dist, shape=shape, dates=dates)
+
 EGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
             alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
             conditional_variance::Vector{T}, standardized_residuals::Vector{T},
             residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
             method::Symbol, converged::Bool, iterations::Int,
-            param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+            param_vcov::Matrix{T}, dist::Symbol, shape::T,
+            dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
                    standardized_residuals, residuals, fitted, loglik, aic, bic,
-                   method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                   method, converged, iterations, param_vcov;
+                   dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # GJR-GARCH Model Type
@@ -208,6 +229,7 @@ GJR-GARCH(p,q) model (Glosten, Jagannathan & Runkle 1993):
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `GJRGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GJRGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -234,25 +256,36 @@ struct GJRGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
     # Trailing keywords with defaults, so existing positional call sites are unchanged.
     function GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
-        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape))
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor — required by the generic serializer, which
-# splats every field in `fieldnames(T)` order. See the GARCHModel note above.
+GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                 standardized_residuals, residuals, fitted, loglik, aic, bic,
+                 method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+                 dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                     standardized_residuals, residuals, fitted, loglik, aic, bic,
+                     method, converged, iterations, param_vcov;
+                     dist=dist, shape=shape, dates=dates)
+
 GJRGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
               alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
               conditional_variance::Vector{T}, standardized_residuals::Vector{T},
               residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
               method::Symbol, converged::Bool, iterations::Int,
-              param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+              param_vcov::Matrix{T}, dist::Symbol, shape::T,
+              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
                      standardized_residuals, residuals, fitted, loglik, aic, bic,
-                     method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                     method, converged, iterations, param_vcov;
+                     dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # GARCH-MIDAS Model Type (EV-02, #410)
@@ -302,6 +335,7 @@ where `i` indexes the high-frequency observation, `t` its low-frequency block,
 - `converged::Bool` / `iterations::Int`
 - `param_vcov::Matrix{T}` — 6×6 QMLE sandwich covariance in optimization space,
   ordered `[μ, log α, log β, m, θ, w̃]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle, Ghysels & Sohn (2013). *Review of Economics and Statistics* 95(3), 776-797.
@@ -335,7 +369,30 @@ struct GARCHMIDASModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                   conditional_variance, ret_idx, residuals, standardized_residuals,
+                   variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                   method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                       conditional_variance, ret_idx, residuals, standardized_residuals,
+                       variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                       method, converged, iterations, param_vcov, nothing)
+
+GARCHMIDASModel(y::Vector{T}, x_lf::Vector{T}, mu::T, alpha::T, beta::T, m_const::T,
+                theta::T, w::T, weights::Vector{T}, tau::Vector{T}, g::Vector{T},
+                conditional_variance::Vector{T}, ret_idx::Vector{Int},
+                residuals::Vector{T}, standardized_residuals::Vector{T},
+                variance_ratio::T, K::Int, m::Int, n_blocks::Int, rv::Symbol,
+                span::Symbol, loglik::T, aic::T, bic::T, method::Symbol,
+                converged::Bool, iterations::Int,
+                param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                       conditional_variance, ret_idx, residuals, standardized_residuals,
+                       variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                       method, converged, iterations, param_vcov, nothing)
 
 """
     GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
@@ -348,13 +405,22 @@ Out-of-sample `h`-step-ahead conditional variance forecast returned by
 - `long_run::Vector{T}`: long-run variance component `τ` (length `h`)
 - `short_run::Vector{T}`: short-run mean-reverting component `g` (length `h`)
 - `horizon::Int`: forecast horizon `h`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
     long_run::Vector{T}
     short_run::Vector{T}
     horizon::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon) where {T<:AbstractFloat} =
+    GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon, nothing)
+
+GARCHMIDASForecast(forecast::Vector{T}, long_run::Vector{T}, short_run::Vector{T},
+                   horizon::Int) where {T<:AbstractFloat} =
+    GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon, nothing)
 
 point_forecast(fc::GARCHMIDASForecast) = fc.forecast
 point_estimate(fc::GARCHMIDASForecast) = fc.forecast
@@ -431,6 +497,7 @@ conditions) guarantees a well-defined variance process; a violation is **warned*
 - `converged::Bool` / `iterations::Int`
 - `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in
   optimization (transform) space, ordered `[μ, log ω, logit φ, logit β, logit d]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Baillie, Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 74(1), 3–30.
@@ -458,7 +525,29 @@ struct FIGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                standardized_residuals, residuals, fitted, loglik, aic, bic,
+                truncation, n_neg_lambda, method, converged, iterations,
+                param_vcov) where {T<:AbstractFloat} =
+    FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                    standardized_residuals, residuals, fitted, loglik, aic, bic,
+                    truncation, n_neg_lambda, method, converged, iterations,
+                    param_vcov, nothing)
+
+FIGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, phi::Vector{T},
+             beta::Vector{T}, d::T, lambda::Vector{T},
+             conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+             residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+             truncation::Int, n_neg_lambda::Int, method::Symbol,
+             converged::Bool, iterations::Int,
+             param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                    standardized_residuals, residuals, fitted, loglik, aic, bic,
+                    truncation, n_neg_lambda, method, converged, iterations,
+                    param_vcov, nothing)
 
 """
     FIEGARCHModel{T} <: AbstractVolatilityModel
@@ -499,6 +588,7 @@ built from `_frac_diff_weights(−d, truncation)` convolved with `φ(L)/(1−β(
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of optimizer iterations
 - `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in optimization space, ordered `[μ, ω, θ, γ, logit φ, logit β, logit(2d)]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 73(1), 151–184.
@@ -527,7 +617,28 @@ struct FIEGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                 conditional_variance, standardized_residuals, residuals, fitted,
+                 loglik, aic, bic, truncation, method, converged, iterations,
+                 param_vcov) where {T<:AbstractFloat} =
+    FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                     conditional_variance, standardized_residuals, residuals, fitted,
+                     loglik, aic, bic, truncation, method, converged, iterations,
+                     param_vcov, nothing)
+
+FIEGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, theta::T, gamma::T,
+              phi::Vector{T}, beta::Vector{T}, d::T, psi::Vector{T},
+              conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+              residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+              truncation::Int, method::Symbol, converged::Bool, iterations::Int,
+              param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                     conditional_variance, standardized_residuals, residuals, fitted,
+                     loglik, aic, bic, truncation, method, converged, iterations,
+                     param_vcov, nothing)
 
 # =============================================================================
 # Type Accessors
@@ -939,6 +1050,7 @@ free (`dof = 1 + q + p`: μ, ω, and `q+p-1` simplex logits).
 - `conditional_variance,standardized_residuals,residuals,fitted` — fitted series
 - `loglik,aic,bic,method,converged,iterations`
 - `param_vcov` — cached QMLE sandwich covariance in the free (`1+q+p`) transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle & Bollerslev (1986). *Econometric Reviews* 5(1), 1–50.
@@ -962,7 +1074,15 @@ struct IGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+               standardized_residuals, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+                   standardized_residuals, residuals, fitted, loglik, aic, bic,
+                   method, converged, iterations, param_vcov, nothing)
 
 function IGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
                      alpha::Vector{T}, beta::Vector{T},
@@ -973,7 +1093,7 @@ function IGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
     k = 1 + q + p
     IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                    standardized_residuals, residuals, fitted, loglik, aic, bic,
-                   method, converged, iterations, fill(T(NaN), k, k))
+                   method, converged, iterations, fill(T(NaN), k, k), nothing)
 end
 
 """
@@ -998,6 +1118,7 @@ transitory cycle). `unconditional_variance(m) == ω` and `persistence(m) == ρ`.
 - `conditional_variance,standardized_residuals,residuals,fitted`
 - `loglik,aic,bic,method,converged,iterations`
 - `param_vcov` — cached 6×6 QMLE sandwich covariance in transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle & Lee (1999), in *Cointegration, Causality, and Forecasting* (Engle &
@@ -1024,7 +1145,16 @@ struct CGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
+               conditional_variance, standardized_residuals, residuals, fitted,
+               loglik, aic, bic, method, converged, iterations,
+               param_vcov) where {T<:AbstractFloat} =
+    CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, method, converged, iterations, param_vcov, nothing)
 
 function CGARCHModel(y::Vector{T}, mu::T, omega::T, rho::T, phi::T, alpha::T, beta::T,
                      permanent::Vector{T}, transitory::Vector{T},
@@ -1034,7 +1164,7 @@ function CGARCHModel(y::Vector{T}, mu::T, omega::T, rho::T, phi::T, alpha::T, be
                      method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat}
     CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
                    conditional_variance, standardized_residuals, residuals, fitted,
-                   loglik, aic, bic, method, converged, iterations, fill(T(NaN), 6, 6))
+                   loglik, aic, bic, method, converged, iterations, fill(T(NaN), 6, 6), nothing)
 end
 
 """
@@ -1061,6 +1191,7 @@ more). APARCH nests the standard family exactly:
 - `n_params` — number of estimated (free) parameters
 - `method,converged,iterations`
 - `param_vcov` — cached QMLE sandwich covariance in the free transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Ding, Granger & Engle (1993). *Journal of Empirical Finance* 1(1), 83–106.
@@ -1090,7 +1221,29 @@ struct APARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+               conditional_variance, standardized_residuals, residuals, fitted,
+               loglik, aic, bic, fixed_delta, fixed_gamma, n_params,
+               method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, fixed_delta, fixed_gamma, n_params,
+                   method, converged, iterations, param_vcov, nothing)
+
+APARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, alpha::Vector{T},
+            gamma::Vector{T}, beta::Vector{T}, delta::T, sigma_delta::Vector{T},
+            conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+            residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+            fixed_delta::Bool, fixed_gamma::Bool, n_params::Int, method::Symbol,
+            converged::Bool, iterations::Int,
+            param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, fixed_delta, fixed_gamma, n_params, method,
+                   converged, iterations, param_vcov, nothing)
 
 # -----------------------------------------------------------------------------
 # Accessors
@@ -1269,7 +1422,7 @@ end
 
 function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     tag = m.fixed_delta || m.fixed_gamma ?
-        "  [" * (m.fixed_delta ? "δ=$(round(m.delta;digits=3)) fixed" : "") *
+        "  [" * (m.fixed_delta ? "δ=$(_fmt(m.delta; digits=4)) fixed" : "") *
         (m.fixed_delta && m.fixed_gamma ? ", " : "") *
         (m.fixed_gamma ? "γ fixed" : "") * "]" : ""
     banner = m.converged ? nothing :

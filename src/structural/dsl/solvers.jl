@@ -150,7 +150,7 @@ end
 function Base.show(io::IO, ss::EconomySteadyState)
     ce = _ensure_compiled(ss.economy)
     print(io, "EconomySteadyState(:", ss.economy.name, ", n_vars=", length(ce.original_endog),
-          ", residual_norm=", round(ss.residual_norm; sigdigits=3),
+          ", residual_norm=", Printf.@sprintf("%.2e", ss.residual_norm),
           ", converged=", ss.converged, ")")
 end
 
@@ -4506,10 +4506,12 @@ end
 
 # Read-only compiler firewall for solve(::Economy): keeps default RA linear/gensys
 # path direct while decoupling multi-block HA, sticky/dispersed/RI, VFI, and perturbation.
-_econ_solve_multi_block(econ::Economy, method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, kwargs) =
+const _StrategicCompArg = Union{Real,AbstractVector{<:Real}}
+
+_econ_solve_multi_block(econ::Economy, method::Symbol, _order::Int, ss, _sc::_StrategicCompArg, _horizon::Int, kwargs) =
     _multi_block_solve(econ; method=method, ss=ss, kwargs...)
 
-function _econ_solve_sticky_info(econ::Economy, _method::Symbol, order::Int, ss, _sc::Real, _horizon::Int, kwargs)
+function _econ_solve_sticky_info(econ::Economy, _method::Symbol, order::Int, ss, _sc::_StrategicCompArg, _horizon::Int, kwargs)
     if order > 1
         econ_tr = lower_sticky_truncation(econ; trunc=40)
         return solve(econ_tr; method=:perturbation, order=order, kwargs...)
@@ -4517,13 +4519,13 @@ function _econ_solve_sticky_info(econ::Economy, _method::Symbol, order::Int, ss,
     return solve_sticky_info(econ, StickyInfo(); ss=ss)
 end
 
-_econ_solve_ge_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, _kwargs) =
+_econ_solve_ge_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::_StrategicCompArg, horizon::Int, _kwargs) =
     solve_ge_ri(econ, RationalInattention(; strategic_complementarity=sc, horizon=horizon); ss=ss)
 
-_econ_solve_dispersed_info(econ::Economy, _method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, _kwargs) =
+_econ_solve_dispersed_info(econ::Economy, _method::Symbol, _order::Int, ss, _sc::_StrategicCompArg, _horizon::Int, _kwargs) =
     solve_dispersed_info(econ, DispersedInfo(); ss=ss)
 
-function _econ_solve_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, kwargs)
+function _econ_solve_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::_StrategicCompArg, horizon::Int, kwargs)
     ri = extract_lqg_ri(econ; ss=ss)
     if ri.kind === :single_lqg
         return solve_ri_kalman(ri.problem; kwargs...)
@@ -4570,7 +4572,7 @@ _solve_single_custom_block(::AbstractBlock; kwargs...) = nothing
     method::Symbol,
     order::Int,
     ss,
-    strategic_complementarity::Real,
+    strategic_complementarity::_StrategicCompArg,
     horizon::Int,
     kwargs,
 )
@@ -4625,7 +4627,7 @@ multi-block DAGs, LQG rational inattention, local perturbation (`:gensys`,
 - `method::Symbol=:auto`: solver backend selector (`:auto`, `:gensys`, `:klein`, `:blanchard_kahn`, `:perturbation`, `:projection`, `:pfi`, `:vfi`, `:ri`, or `:ssj`).
 - `order::Int=1`: perturbation approximation order (`1`, `2`, or `3`); when `method === :auto` and `order > 1`, dispatches to `:perturbation`.
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
-- `strategic_complementarity::Real=0.85`: general-equilibrium strategic complementarity parameter for multi-block LQG rational inattention models.
+- `strategic_complementarity::Union{Real,AbstractVector{<:Real}}=0.85`: scalar or length-`K` vector of general-equilibrium strategic complementarity parameters ``r_k \\in [0, 1)`` for multi-block LQG rational inattention models.
 - `horizon::Int=40`: impulse-response horizon passed to multi-block rational inattention solvers.
 
 # Returns
@@ -4642,7 +4644,7 @@ function solve(
     method::Symbol=:auto,
     order::Int=1,
     ss=nothing,
-    strategic_complementarity::Real=0.85,
+    strategic_complementarity::_StrategicCompArg=0.85,
     horizon::Int=40,
     kwargs...,
 )
@@ -4655,44 +4657,54 @@ end
                ss=nothing, n_periods=size(shock_path, 1), solver=nothing, kwargs...)
 
 Compute a deterministic perfect-foresight or MIT-shock transition path of
-`econ`, automatically enforcing all unified `@constraints` (box bounds with
-parameter expressions, nonlinear inequalities, and complementarity bounds).
+`econ` (or an Afrouzi–Yang dynamic Rational Inattention transition from initial
+prior covariance `Sigma_init` when `econ` carries `@optimize` + `@information Shannon(...)`),
+automatically enforcing all unified `@constraints` (box bounds with parameter
+expressions, nonlinear inequalities, and complementarity bounds).
 
 # Arguments
 - `econ::Economy`: single-block or multi-block macroeconomic model.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock sequence (`T` vector or `T × n_shocks` matrix).
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock sequence (`T` vector or `T × n_shocks` matrix), or initial `n × n` prior error covariance `Sigma_init` on LQG Rational Inattention models.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); solved automatically when `nothing`.
-- `n_periods::Int=size(shock_path, 1)`: number of transition periods (defaults to `100` on `RationalInattentionProblem` dispatches).
+- `n_periods::Union{Nothing,Int}=nothing`: number of transition periods (`size(shock_path, 1)` by default, or `100` on dynamic Rational Inattention dispatches).
 - `solver::Union{Nothing,Symbol}=nothing`: nonlinear perfect-foresight backend selector forwarded to `perfect_foresight`.
 - `initial_state=nothing`: optional initial boundary state `y_0` (vector or [`EconomySteadyState`](@ref)) at `t = 0`.
 - `terminal_state=nothing`: optional terminal boundary state `y_{T+1}` (vector or [`EconomySteadyState`](@ref)) at `t = T + 1` for permanent-shift transitions.
-- `omega_path=nothing`: time-varying shadow-cost path on `RationalInattentionProblem` dispatches.
-- `capacity_path=nothing`: time-varying information-capacity path on `RationalInattentionProblem` dispatches.
+- `omega_path=nothing`: time-varying shadow-cost path on dynamic Rational Inattention dispatches.
+- `capacity_path=nothing`: time-varying information-capacity path on dynamic Rational Inattention dispatches.
 - `tol::Real=1e-10`: convergence tolerance forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
 - `max_iter::Int=500`: maximum iteration count forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
 - `damping::Real=0.7`: relaxation weight in `(0, 1]` forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
 
 # Returns
-- `PerfectForesightPath` or [`EconomyTransition`](@ref) (or `DynamicRISolution` for `RationalInattentionProblem` dispatches).
+- `PerfectForesightPath` or [`EconomyTransition`](@ref) (or `DynamicRISolution` for LQG Rational Inattention dispatches).
 
 # See Also
-[`EconomyTransition`](@ref), [`steady_state`](@ref), [`solve`](@ref)
+[`EconomyTransition`](@ref), [`solve_ri_transition`](@ref), [`steady_state`](@ref), [`solve`](@ref)
 """
 function transition(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
     ss=nothing,
-    n_periods::Int=size(shock_path, 1),
+    n_periods::Union{Nothing,Int}=nothing,
     solver::Union{Nothing,Symbol}=nothing,
     initial_state=nothing,
     terminal_state=nothing,
     kwargs...,
 )
     if _economy_is_multi_block_dag(econ)
-        return _multi_block_transition(econ, shock_path; ss=ss, n_periods=n_periods, kwargs...)
+        n_per = something(n_periods, size(shock_path, 1))
+        return _multi_block_transition(econ, shock_path; ss=ss, n_periods=n_per, kwargs...)
     end
+    if shock_path isa AbstractMatrix{<:Real} && _has_ri_spec(econ)
+        return solve_ri_transition(
+            econ, shock_path;
+            ss=ss, n_periods=something(n_periods, 100), kwargs...,
+        )
+    end
+    n_per = something(n_periods, size(shock_path, 1))
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
     spec = _economy_to_compiled_spec(econ, ss_use)
@@ -4701,7 +4713,7 @@ function transition(
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
     y_init_arg = initial_state isa EconomySteadyState ? initial_state.values : initial_state
     y_term_arg = terminal_state isa EconomySteadyState ? terminal_state.values : terminal_state
-    return perfect_foresight(spec; n_periods=n_periods, shock_path=sp,
+    return perfect_foresight(spec; n_periods=n_per, shock_path=sp,
                              constraints=cons, solver=solver,
                              initial_state=y_init_arg, terminal_state=y_term_arg,
                              kwargs...)

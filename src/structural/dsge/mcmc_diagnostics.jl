@@ -416,10 +416,13 @@ function Base.show(io::IO, d::MCMCDiagnostics{T}) where {T}
         alignment=[:l, :r])
 
     data = hcat([string(p) for p in d.param_names],
-                round.(d.mean; digits=4), round.(d.sd; digits=4),
-                round.(d.rhat; digits=4),
-                round.(d.ess_bulk; digits=1), round.(d.ess_tail; digits=1),
-                round.(d.geweke_z; digits=3), round.(d.geweke_p; digits=4))
+                [_fmt(x; digits=4) for x in d.mean],
+                [_fmt(x; digits=4) for x in d.sd],
+                [_fmt(x; digits=4) for x in d.rhat],
+                [_fmt(x; digits=1) for x in d.ess_bulk],
+                [_fmt(x; digits=1) for x in d.ess_tail],
+                [_fmt(x; digits=4) for x in d.geweke_z],
+                [_format_pvalue(x) for x in d.geweke_p])
     _pretty_table(io, data;
         title="Per-Parameter Diagnostics",
         column_labels=["Parameter", "Mean", "Std", "R-hat", "ESS (bulk)",

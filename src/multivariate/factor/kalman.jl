@@ -33,6 +33,7 @@ When `ci_method == :none`, confidence interval and standard error fields are zer
 - `horizon::Int`: Forecast horizon.
 - `conf_level::T`: Nominal confidence interval level.
 - `ci_method::Symbol`: Confidence interval method (`:none`, `:theoretical`, `:bootstrap`, or `:simulation`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     factors::Matrix{T}            # h × r factor forecasts
@@ -46,7 +47,15 @@ struct FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     ci_method::Symbol             # :none, :theoretical, :bootstrap, :simulation
+    dates::Union{Nothing,Vector{String}}
 end
+
+FactorForecast{T}(factors, observables, factors_lower, factors_upper,
+                  observables_lower, observables_upper, factors_se, observables_se,
+                  horizon, conf_level, ci_method::Symbol) where {T<:AbstractFloat} =
+    FactorForecast{T}(factors, observables, factors_lower, factors_upper,
+                      observables_lower, observables_upper, factors_se, observables_se,
+                      horizon, conf_level, ci_method, nothing)
 
 # FactorForecast stores observables (not `.forecast`) and non-standard CI field names
 point_forecast(f::FactorForecast) = f.observables
@@ -57,7 +66,7 @@ function Base.show(io::IO, fc::FactorForecast{T}) where {T}
     h, r = size(fc.factors)
     N = size(fc.observables, 2)
     has_ci = fc.ci_method != :none
-    ci_str = !has_ci ? "none" : "$(fc.ci_method) ($(round(100*fc.conf_level, digits=1))%)"
+    ci_str = !has_ci ? "none" : "$(fc.ci_method) ($(_ci_pct(fc.conf_level))%)"
     left_spec = Pair[
         "Horizon"     => h,
         "Factors"     => r,
@@ -340,7 +349,9 @@ Construct a FactorForecast from components.
 """
 function _build_factor_forecast(F_fc::Matrix{T}, X_fc::Matrix{T},
     F_lo::Matrix{T}, F_hi::Matrix{T}, X_lo::Matrix{T}, X_hi::Matrix{T},
-    F_se::Matrix{T}, X_se::Matrix{T}, h::Int, conf_level::T, ci_method::Symbol) where {T<:AbstractFloat}
+    F_se::Matrix{T}, X_se::Matrix{T}, h::Int, conf_level::T, ci_method::Symbol;
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
-    FactorForecast{T}(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_level, ci_method)
+    FactorForecast{T}(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_level, ci_method,
+                      dates === nothing ? nothing : copy(dates))
 end

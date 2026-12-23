@@ -2,42 +2,16 @@
 
 Mixed-data sampling conditional heteroskedasticity (`estimate_garch_midas`) links high-frequency return volatility to low-frequency macroeconomic fundamentals or realized variance by multiplying a unit-mean short-run GARCH(1,1) component by a slowly varying MIDAS-weighted long-run variance component. Multi-step variance forecasts (`forecast`) return total, long-run, and short-run paths in a typed `GARCHMIDASForecast`.
 
-```@setup gmidas
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202603)
-
-# 72 low-frequency macro blocks, m = 10 high-frequency returns per block (720 HF obs)
-n_blk = 72
-m_hf  = 10
-x_lf  = zeros(n_blk)
-for t in 2:n_blk
-    x_lf[t] = 0.75 * x_lf[t - 1] + 0.6 * randn(rng)
-end
-
-w_true = midas_weights([1.0, 3.0], 6; kind=:beta2)
-r_hf = let g_cur = 1.0, out = Float64[]
-    for t in 1:n_blk
-        xlag = t > 6 ? sum(w_true[k] * x_lf[t - k] for k in 1:6) : 0.0
-        tau_t = exp(-0.4 + 0.85 * xlag)
-        for _ in 1:m_hf
-            sig2 = tau_t * g_cur
-            rt = sqrt(sig2) * randn(rng)
-            push!(out, rt)
-            g_cur = 0.10 + 0.12 * (rt^2 / tau_t) + 0.78 * g_cur
-        end
-    end
-    out
-end
-```
-
 ## Syntax
 
 ```julia
 # Exogenous low-frequency macroeconomic driver (rv = :macro)
-m = estimate_garch_midas(r, x_lf; K=12, m, rv=:macro, span=:fixed, max_iter=1000)
+m = estimate_garch_midas(r, x_lf; K=12, m, rv=:macro, span=:fixed, max_iter=1000,
+                         dates=nothing)
 
 # Endogenous realized-variance driver (rv = :realized; fixed or rolling span)
-m = estimate_garch_midas(r; K=12, m, rv=:realized, span=:fixed, max_iter=1000)
+m = estimate_garch_midas(r; K=12, m, rv=:realized, span=:fixed, max_iter=1000,
+                         dates=nothing)
 
 # Multi-step variance forecast decomposing total, long-run, and short-run components
 fc = forecast(m, h)
@@ -52,16 +26,32 @@ Both `estimate_garch_midas` signatures also accept single-column `TimeSeriesData
 
 ## Quick Start
 
-Estimate a fixed-span GARCH-MIDAS model driven by six lags of the low-frequency macroeconomic factor `x_lf`:
+Estimate a fixed-span GARCH-MIDAS model linking daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) to six monthly lags of US industrial production growth from FRED-MD [mccracken_ng2016](@cite), and compute a ten-period variance forecast showing total variance alongside its constant long-run trend ``\tau`` and mean-reverting short-run factor ``g``:
 
 ```@example gmidas
-gm_macro = estimate_garch_midas(r_hf, x_lf; K=6, m=m_hf, rv=:macro, span=:fixed, max_iter=500)
+using MacroEconometricModels, Dates
+
+# Pair daily FRB H.10 USD/EUR returns with monthly FRED-MD industrial production growth
+frb = load_example(:frb_daily)
+md  = load_example(:fred_md)
+
+# Align the last 18 trading days of each calendar month (2019M01–2025M12, 84 months)
+m_hf  = 18
+r_raw = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
+d_raw = dates(frb)[2:end]
+ym    = [(year(d), month(d)) for d in d_raw]
+sel   = reduce(vcat, [findall(==(p), ym)[(end - m_hf + 1):end] for p in unique(ym)])
+r_hf  = r_raw[sel]
+d_hf  = d_raw[sel]
+
+# Monthly US industrial production log-growth (%), 2019M01–2025M12 (84 obs.)
+ip_lvl = md["2018M12" => "2025M12", "INDPRO"]
+x_lf   = 100.0 .* diff(log.(ip_lvl))
+
+gm_macro = estimate_garch_midas(r_hf, x_lf; K=6, m=m_hf, rv=:macro, span=:fixed,
+                                max_iter=500, dates=d_hf)
 report(gm_macro)
-```
 
-Compute a ten-period variance forecast showing total variance alongside its constant long-run trend ``\tau`` and mean-reverting short-run factor ``g``:
-
-```@example gmidas
 fc_macro = forecast(gm_macro, 10)
 report(fc_macro)
 ```
@@ -103,7 +93,8 @@ The variance ratio ``\mathrm{VR} = \operatorname{Var}(\ln \tau_t) / \operatornam
 When no external macro variable is supplied, omitting `x_lf` defaults to `rv=:realized`, constructing block realized variance ``\mathrm{RV}_t = \sum_{i \in \text{block } t} r_i^2`` directly from the return series:
 
 ```@example gmidas
-gm_rv = estimate_garch_midas(r_hf; K=6, m=m_hf, rv=:realized, span=:fixed, max_iter=500)
+gm_rv = estimate_garch_midas(r_hf; K=6, m=m_hf, rv=:realized, span=:fixed,
+                             max_iter=500, dates=d_hf)
 report(gm_rv)
 ```
 
@@ -114,7 +105,8 @@ Comparing `gm_macro` and `gm_rv` via their reported log-likelihoods, information
 Setting `span=:rolling` replaces step-function calendar-block ``\tau_t`` with a continuously updated trailing rolling realized variance ``\mathrm{RV}_i = \sum_{j=0}^{m-1} r_{i-j}^2`` lagged at intervals of `m` high-frequency observations:
 
 ```@example gmidas
-gm_roll = estimate_garch_midas(r_hf; K=6, m=m_hf, rv=:realized, span=:rolling, max_iter=500)
+gm_roll = estimate_garch_midas(r_hf; K=6, m=m_hf, rv=:realized, span=:rolling,
+                               max_iter=500, dates=d_hf)
 report(gm_roll)
 ```
 
@@ -125,9 +117,7 @@ Standardized residuals ``z_{i,t} = (r_{i,t} - \hat{\mu}) / \hat{\sigma}_{i,t}`` 
 ```@example gmidas
 sb = test_sign_bias(gm_macro)
 report(sb)
-```
 
-```@example gmidas
 ny = test_nyblom(gm_macro)
 report(ny)
 ```
@@ -141,6 +131,7 @@ report(ny)
 | `rv` | `Symbol` | `:macro` (2-arg), `:realized` (1-arg) | Long-run variance driver: exogenous `:macro` or endogenous `:realized` variance |
 | `span` | `Symbol` | `:fixed` | Sampling scheme for ``\tau``: calendar-block `:fixed` or trailing `:rolling` realized variance |
 | `max_iter` | `Int` | `1000` | Maximum L-BFGS optimizer iterations per refinement pass |
+| `dates` | `Union{Nothing,AbstractVector}` | `nothing` | Optional calendar date labels matching `length(r)` (populated automatically for `TimeSeriesData`) |
 | `cov_type` | `Symbol` | `:robust` | Covariance estimator in `stderror`: `:robust` (QMLE sandwich) or `:hessian` |
 
 ## Stored Results
@@ -172,4 +163,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Standard GARCH Models](@ref arch_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [MIDAS Regression](@ref midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [Standard GARCH Models](@ref arch_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [MIDAS Regression](@ref midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Univariate Time Series API](@ref api_timeseries).

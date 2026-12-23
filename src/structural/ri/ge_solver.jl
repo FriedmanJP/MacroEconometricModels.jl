@@ -176,8 +176,8 @@ nshocks(sol::_GEInfoSolution) = length(sol.shock_names)
 function Base.show(io::IO, sol::GERISolution{T}) where {T}
     print(io, "GERISolution{$T}(n_vars=", nvars(sol),
           ", n_shocks=", nshocks(sol),
-          ", κ=", round(sol.total_capacity_bits; digits=3), " bits",
-          ", ω=", round(sol.omega_per_nat; sigdigits=3),
+          ", κ=", _fmt(sol.total_capacity_bits; digits=4), " bits",
+          ", ω=", _fmt(sol.omega_per_nat; digits=4),
           ", converged=", sol.converged, ")")
 end
 
@@ -211,7 +211,7 @@ function report(io::IO, sol::GERISolution{T}; digits::Int=4) where {T}
         "Total Capacity (nats)" _fmt(sol.total_capacity_nats; digits=digits);
         "Shadow Cost ω (/nat)"  _fmt(sol.omega_per_nat; digits=digits);
         "Converged"             sol.converged ? "Yes ($(sol.iterations) iters)" : "No";
-        "Fixed-Point Residual"  _fmt(sol.residual_norm; digits=digits);
+        "Fixed-Point Residual"  _fmt_diag(sol.residual_norm);
     ]
     _pretty_table(io, rows;
                   title="General-Equilibrium Rational Inattention Solution",
@@ -257,7 +257,7 @@ function report(io::IO, sol::DispersedInfoSolution{T}; digits::Int=4) where {T}
         "Shocks (joint)"       nshocks(sol);
         "Noisy Channels"       length(sol.kalman_gains);
         "Converged"            sol.converged ? "Yes ($(sol.iterations) iters)" : "No";
-        "Fixed-Point Residual" _fmt(sol.residual_norm; digits=digits);
+        "Fixed-Point Residual" _fmt_diag(sol.residual_norm);
     ]
     _pretty_table(io, rows;
                   title="General-Equilibrium Dispersed-Information Solution",

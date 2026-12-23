@@ -17,19 +17,16 @@ ar = proxy_ar_band(model, z; horizon=0, normalize_var=1, conf_level=0.68,
 
 ## Quick Start
 
-```@setup svar_proxy_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260413)
+Identify the US monetary policy shock in a 4-lag quarterly VAR using the updated [romer_romer2004](@citet) narrative shock series from [wieland_yang2020](@citet) and [mckay_wolf2023](@citet), normalized to a 1-percentage-point impact increase in the federal funds rate (`normalize_var=3`), and inspect the impact vector, first-stage ``F``-statistic, and reliability ratio:
+
+```@example svar_proxy_page
+using MacroEconometricModels
+
 mp = load_example(:mp_shocks)
 # Slice the valid 1969Q1-2007Q4 Romer-Romer / Wieland-Yang sample (156 quarters, zero NaNs)
 mp_rr = dropna(mp[:, ["ygap", "infl", "ffr", "rr"]])
 var_mp = estimate_var(mp_rr[:, ["ygap", "infl", "ffr"]], 4)
 z_rr = vec(to_matrix(mp_rr[:, ["rr"]]))
-```
-
-Identify the US monetary policy shock in a 4-lag quarterly VAR using the updated [romer_romer2004](@citet) narrative shock series from [wieland_yang2020](@citet) and [mckay_wolf2023](@citet), normalized to a 1-percentage-point impact increase in the federal funds rate (`normalize_var=3`), and inspect the impact vector, first-stage ``F``-statistic, and reliability ratio:
-
-```@example svar_proxy_page
 px_rr = identify_proxy(var_mp, reshape(z_rr, :, 1);
                        normalize=:unit_effect, normalize_var=3,
                        instrument_names=["Romer-Romer"],
@@ -71,6 +68,7 @@ px_uv = identify_proxy(var_mp, reshape(z_rr, :, 1);
                        normalize=:unit_variance, normalize_var=3,
                        instrument_names=["Romer-Romer"],
                        shock_names=["Monetary", "Unid 1", "Unid 2"])
+report(px_uv)
 ir_px = irf(var_mp, 12; method=:proxy, instruments=z_rr,
             normalize=:unit_variance, normalize_var=3,
             shock_names=px_uv.shock_names)
@@ -86,6 +84,7 @@ Even when the first-stage ``F``-statistic exceeds the [staiger_stock1997](@citet
 ```@example svar_proxy_page
 ar_res = proxy_ar_band(var_mp, z_rr; horizon=8, normalize_var=3,
                        conf_level=0.68, n_grid=121)
+fig = plot_result(ar_res)
 report(ar_res)
 ```
 

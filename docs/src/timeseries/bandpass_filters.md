@@ -2,15 +2,6 @@
 
 Band-pass filtering isolates business-cycle fluctuations lying strictly within a target frequency band while attenuating both slow secular trends and high-frequency irregular noise. This page documents the finite-sample symmetric Baxter-King moving-average filter ([`filter_baxter_king`](@ref)), the full-sample frequency-domain ideal band-pass filter ([`filter_bandpass`](@ref)), analytical filter transfer functions ([`transfer_function`](@ref)), and container-level filtering ([`apply_filter`](@ref)).
 
-```@setup bp_flt
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
-y_ip  = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
-```
-
 ## Syntax
 
 ```julia
@@ -35,16 +26,17 @@ Both [`filter_baxter_king`](@ref) and [`filter_bandpass`](@ref) accept real `Abs
 
 ## Quick Start
 
-Extract the canonical 6-to-32-quarter U.S. business-cycle component from quarterly real GDP (`GDPC1` from `:fred_qd`) with [`filter_baxter_king`](@ref):
+Extract the canonical 6-to-32-quarter U.S. business-cycle component from quarterly real GDP (`GDPC1` from `:fred_qd`) with [`filter_baxter_king`](@ref), and compare against the full-sample FFT ideal band-pass filter over the corresponding radian band ``[2\pi / 32,\, 2\pi / 6]``:
 
 ```@example bp_flt
+using MacroEconometricModels
+
+qd = load_example(:fred_qd)
+y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
+
 bk_gdp = filter_baxter_king(y_gdp; pl=6, pu=32, K=12)
 report(bk_gdp)
-```
 
-Apply the full-sample FFT ideal band-pass filter over the corresponding radian band ``[2\pi / 32,\, 2\pi / 6]`` without losing endpoint observations:
-
-```@example bp_flt
 bp_gdp = filter_bandpass(y_gdp, 2π / 32, 2π / 6)
 report(bp_gdp)
 ```
@@ -92,6 +84,7 @@ Increasing the truncation horizon ``K`` from `12` to `16` quarters sharpens the 
 
 ```@example bp_flt
 bk_gdp_k16 = filter_baxter_king(y_gdp; pl=6, pu=32, K=16)
+fig = plot_result(bk_gdp_k16; original=y_gdp)
 report(bk_gdp_k16)
 ```
 
@@ -103,6 +96,7 @@ report(bk_gdp_k16)
 Applying [`filter_bandpass`](@ref) to quarterly U.S. industrial production (`INDPRO`) isolates the 6-to-32-quarter business-cycle band across all 268 quarters without endpoint truncation, making it convenient when comparing full-sample cyclical amplitudes across series:
 
 ```@example bp_flt
+y_ip = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
 bp_ip = filter_bandpass(y_ip, 2π / 32, 2π / 6)
 report(bp_ip)
 ```

@@ -43,8 +43,9 @@ function plot_result(nr::NowcastResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      horizon::Int=18) where {T}
-    eff_dates = dates !== nothing ? String[String(d) for d in dates] : nr.dates
-    vnames = var_labels === nothing ? nothing : String.(var_labels)
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : nr.dates
+    stored_vn = hasproperty(nr.model, :varnames) ? nr.model.varnames : nothing
+    vnames = var_labels !== nothing ? String.(var_labels) : stored_vn
     if view == :overview
         p = _plot_nowcast_default(nr; ncols=ncols, title=title,
                                   variable_names=vnames,
@@ -71,7 +72,7 @@ end
 
 function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String="",
                                variable_names::Union{Vector{String},Nothing}=nothing,
-                               dates::Union{Vector{String},Nothing}=nothing,
+                               dates::Union{AbstractVector,Nothing}=nothing,
                                shade::Union{AbstractVector,Nothing}=nothing) where {T}
     T_obs, n_vars = size(nr.X_sm)
     n_show = min(n_vars, 6)
@@ -79,13 +80,7 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
     vlab(i) = (variable_names !== nothing && 1 <= i <= length(variable_names)) ?
               variable_names[i] : "Variable $i"
 
-    eff_dates = if dates !== nothing
-        length(dates) >= T_obs || throw(ArgumentError(
-            "dates length ($(length(dates))) must be >= T_obs ($T_obs)"))
-        String[String(d) for d in dates[1:T_obs]]
-    else
-        nothing
-    end
+    eff_dates = _slice_plot_dates(dates, T_obs; tail=false)
     xs_hist = collect(1:T_obs)
     x_ticks_hist = eff_dates === nothing ? "null" : _x_ticks_json(xs_hist, eff_dates)
     regions_hist = _resolve_shade_regions(shade, xs_hist, eff_dates)
@@ -197,7 +192,7 @@ function _plot_nowcast_heatmap(nr::NowcastResult{T};
                                groups::Union{Vector{Int},Nothing}=nothing,
                                group_names::Union{Vector{String},Nothing}=nothing,
                                variable_names::Union{Vector{String},Nothing}=nothing,
-                               dates::Union{Vector{String},Nothing}=nothing,
+                               dates::Union{AbstractVector,Nothing}=nothing,
                                n_periods::Int=18) where {T}
     data = nr.model.data
     T_obs, n_vars = size(data)
@@ -573,15 +568,7 @@ function plot_result(r::GDFMNowcastResult{T};
     var_idxs = _gdfm_resolve_vars(vars, r.varnames)
     z_val = T(_conf_z(lv))
     x_nc = T_r + r.horizon
-    eff_dates = if dates !== nothing
-        length(dates) >= T_r || throw(ArgumentError(
-            "dates length ($(length(dates))) must be >= T_r ($T_r)"))
-        String[String(d) for d in dates[1:T_r]]
-    elseif r.dates !== nothing && length(r.dates) >= T_r
-        String[String(d) for d in r.dates[1:T_r]]
-    else
-        nothing
-    end
+    eff_dates = _slice_plot_dates(dates, T_r; stored_dates=r.dates, tail=false)
 
     panels = _PanelSpec[]
     for vi in var_idxs

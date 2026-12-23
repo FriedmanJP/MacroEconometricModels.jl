@@ -2,39 +2,6 @@
 
 Valid inference in static and dynamic panel regressions depends on choosing between pooled OLS, random effects, and fixed effects, checking for cross-sectional dependence, serial correlation, and groupwise heteroskedasticity, and verifying moment validity in GMM estimators. This page documents static panel specification tests (`test_fixed_effects`, `test_breusch_pagan_lm`, `test_hausman`, `test_pesaran_cd`, `test_wooldridge_ar`, `test_modified_wald`) and dynamic panel GMM tests (`test_arellano_bond_ar`, `test_hansen_j`).
 
-```@setup panel_dependence_diagnostics
-using MacroEconometricModels, DataFrames, Random, Statistics
-rng = Xoshiro(202643)
-
-# Empirical Grunfeld (1958) corporate investment panel (10 firms x 20 years)
-grun = load_example(:grunfeld)
-m_fe_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:fe)
-m_re_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
-
-# Calibrated balanced panel (N = 20, T = 15) with correlated entity effects for Hausman
-# and persistent dynamics for dynamic-panel GMM diagnostics
-N_d, T_d = 20, 15
-ids_d = Int[]; ts_d = Int[]; yd = Float64[]; x1d = Float64[]; x2d = Float64[]
-mu_x1 = randn(rng, N_d) .* 2.0
-mu_x2 = randn(rng, N_d) .* 1.5
-alpha_i = 0.8 .* mu_x1 .+ 0.6 .* randn(rng, N_d)
-for i in 1:N_d
-    x1 = mu_x1[i] .+ randn(rng, T_d)
-    x2 = mu_x2[i] .+ randn(rng, T_d)
-    y_i = zeros(T_d)
-    y_i[1] = alpha_i[i] + 1.2 * x1[1] - 0.5 * x2[1] + randn(rng)
-    for t in 2:T_d
-        y_i[t] = 0.45 * y_i[t - 1] + alpha_i[i] + 1.2 * x1[t] - 0.5 * x2[t] + 0.6 * randn(rng)
-    end
-    append!(ids_d, fill(i, T_d))
-    append!(ts_d, collect(1:T_d))
-    append!(yd, y_i); append!(x1d, x1); append!(x2d, x2)
-end
-pd_dyn = xtset(DataFrame(id=ids_d, time=ts_d, y=yd, x1=x1d, x2=x2d), :id, :time)
-m_ab = estimate_panel_reg(pd_dyn, :y, [:x1, :x2]; model=:ab, collapse=true, max_lag_endo=4)
-m_pvar = estimate_pvar(pd_dyn, 1; dependent_vars=["y", "x1"], collapse=true, max_lag_endo=4)
-```
-
 ## Syntax
 
 ```julia
@@ -55,19 +22,18 @@ r_hj   = test_hansen_j(model::PVARModel)
 
 ## Quick Start
 
-Test whether unobserved firm fixed effects are jointly significant in the Grunfeld (1958) investment panel [grunfeld1958](@cite) using `test_fixed_effects` and `test_breusch_pagan_lm`:
+Test whether unobserved firm fixed effects are jointly significant in the Grunfeld (1958) investment panel [grunfeld1958](@cite) using `test_fixed_effects` and `test_breusch_pagan_lm`, and compare fixed effects against random effects with `test_hausman`:
 
 ```@example panel_dependence_diagnostics
+using MacroEconometricModels
+
+# Empirical Grunfeld (1958) corporate investment panel (10 firms x 20 years, 1935..1954)
+grun = load_example(:grunfeld)
+m_fe_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:fe)
+m_re_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
+
 report(test_fixed_effects(m_fe_grun))
-```
-
-```@example panel_dependence_diagnostics
 report(test_breusch_pagan_lm(m_re_grun))
-```
-
-Compare fixed effects against random effects on the Grunfeld panel with `test_hausman`:
-
-```@example panel_dependence_diagnostics
 report(test_hausman(m_fe_grun, m_re_grun))
 ```
 
@@ -122,25 +88,46 @@ report(test_modified_wald(m_fe_grun))
 
 The Wooldridge and Modified Wald diagnostics strongly detect both serial correlation and firm-level heteroskedasticity across the ten Grunfeld corporations, motivating cluster-robust or Driscoll–Kraay covariance estimation ([Static Linear Panel Models](@ref static_panel)).
 
+### OECD Macro Panel Specification Diagnostics
+
+On the balanced 38-country Penn World Table 10.01 OECD panel (`:pwt` [feenstra_etal2015](@cite), 1995–2023), running `test_hausman`, `test_pesaran_cd`, and `test_wooldridge_ar` on a log-output production regression (`ly ~ lk + le`) illustrates correlated unobserved country effects, global business-cycle dependence, and persistent macro shocks. When `test_hausman` rejects random effects, either fixed effects or Mundlak correlated random effects (`model=:cre` via `add_mundlak_means`) is required:
+
+```@example panel_dependence_diagnostics
+pwt = load_example(:pwt)
+pwt_sub = subset_data(pwt, 1995 => 2023; vars=["rgdpna", "rnna", "emp", "pop"])
+pwt_lvl = with_vars(pwt_sub,
+                    "ly" => log.(pwt_sub[:, "rgdpna"]),
+                    "lk" => log.(pwt_sub[:, "rnna"]),
+                    "le" => log.(pwt_sub[:, "emp"]))
+m_fe_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:fe)
+m_re_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:re)
+
+report(test_hausman(m_fe_pwt, m_re_pwt))
+report(test_pesaran_cd(m_fe_pwt))
+report(test_wooldridge_ar(m_fe_pwt))
+```
+
 ### Dynamic Panel GMM Validity Checks
 
 In Arellano–Bond (`model=:ab`) and Blundell–Bond (`model=:bb`) dynamic panels [arellano_bond1991](@cite), lagged level instruments are valid only if idiosyncratic level errors ``\varepsilon_{it}`` are serially uncorrelated, which implies negative first-order autocorrelation (`order=1`) and zero second-order autocorrelation (`order=2`) in first-differenced residuals ``\Delta\varepsilon_{it}``:
 
 ```@example panel_dependence_diagnostics
-report(test_arellano_bond_ar(m_ab; order=1))
-```
+pwt_g = compute_growth(pwt_sub; kind=:log, vars=["rgdpna", "rnna", "emp"], drop_na=true)
+m_ab = estimate_panel_reg(pwt_g, :rgdpna, [:rnna, :emp]; model=:ab, collapse=true, max_lag_endo=3)
 
-```@example panel_dependence_diagnostics
+report(test_arellano_bond_ar(m_ab; order=1))
 report(test_arellano_bond_ar(m_ab; order=2))
 ```
 
 For multivariate dynamic Panel VARs ([Dynamic Panel VAR](@ref panel_var)), `test_hansen_j` [hansen1982](@cite) tests the joint validity of all overidentifying GMM moment conditions:
 
 ```@example panel_dependence_diagnostics
+m_pvar = estimate_pvar(pwt_g, 1; dependent_vars=["rgdpna", "rnna"], collapse=true,
+                       max_lag_endo=3, steps=:two_step)
 report(test_hansen_j(m_pvar))
 ```
 
-Non-rejection of `test_arellano_bond_ar(...; order=2)` and `test_hansen_j` confirms that the collapsed lag instruments are well-specified.
+On the OECD growth panel (`1996–2023`), strong negative `order=1` autocorrelation in first-differenced residuals is expected mechanically, while `test_arellano_bond_ar(...; order=2)` and two-step `test_hansen_j` assess whether lagged level instruments remain valid with collapsed lag depth (`collapse=true, max_lag_endo=3`).
 
 ## Options
 
@@ -152,7 +139,7 @@ Non-rejection of `test_arellano_bond_ar(...; order=2)` and `test_hansen_j` confi
 
 | Result Type | Key Fields | Accessors |
 |---|---|---|
-| `PanelTestResult{T}` | `test_name::String`, `statistic::T`, `pvalue::T`, `df::T`, `description::String` | `report`, `plot_result`, `pvalue` |
+| `PanelTestResult{T}` | `test_name::String`, `statistic::T`, `pvalue::T`, `df::Union{Int,Tuple{Int,Int}}`, `description::String` | `report`, `plot_result`, `pvalue` |
 | `ArellanoBondARTestResult{T}` | `statistic::T`, `pvalue::T`, `order::Int` | `report`, `pvalue` |
 | `PVARTestResult{T}` | `test_name::String`, `statistic::T`, `pvalue::T`, `df::Int`, `n_instruments::Int`, `n_params::Int` | `report`, `plot_result`, `pvalue` |
 

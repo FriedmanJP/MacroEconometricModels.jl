@@ -1,15 +1,6 @@
 # [Parametric Distribution Dynamics](@id parametric_density_dynamics)
 
-Tracking the full cross-sectional wealth distribution dynamically along aggregate business cycles enables direct analysis of wealth inequality, distributional impulse responses, and approximate aggregation accuracy [krusell_smith1998, reiter2009, winberry2018](@cite). **MacroEconometricModels.jl** implements three complementary state-space distribution methods: Reiter's SVD projection over Young histograms (`Reiter(; distribution=:young)`), Winberry's smooth exponential-family parametric density compression (`Reiter(; distribution=:winberry)`, `estimate_winberry`, `fit_parametric_density`), and Krusell–Smith perceived-law-of-motion simulation audited by the Den Haan multi-step forecast accuracy test (`KrusellSmith`, `test_den_haan`).
-
-```@setup param_dist
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-econ_ks = Presets.krusell_smith(; n_a=24, n_e=2, a_max=800.0)
-ss_ks = steady_state(econ_ks; tol=1e-4, max_iter=40)
-ha_ss = ss_ks.block_states[:household]
-```
+Tracking the full cross-sectional wealth distribution dynamically along aggregate business cycles enables direct analysis of wealth inequality, distributional impulse responses, and approximate aggregation accuracy [krusell_smith1998, reiter2009, winberry2018](@cite). **MacroEconometricModels.jl** implements three complementary state-space distribution methods directly over `@agent` and `@block` `Economy` specifications: Reiter's SVD projection over Young histograms (`Reiter(; distribution=:young)`), Winberry's smooth exponential-family parametric density compression (`Reiter(; distribution=:winberry)`, `estimate_winberry`, `fit_parametric_density`), and Krusell–Smith perceived-law-of-motion simulation audited by the Den Haan multi-step forecast accuracy test (`KrusellSmith`, `test_den_haan`).
 
 ## Syntax
 
@@ -21,7 +12,10 @@ dirf  = distribution_irf(sol_r::HADSGESolution, horizon; shock=1, shock_size=1.0
 ineq  = inequality_irf(sol_r::HADSGESolution, horizon; shock=1, shock_size=1.0)
 
 # Standalone Winberry exponential-family density compression
-fam   = estimate_winberry(ha_ss::HASteadyState; n_moments=3, n_quad=4, max_iter=100, tol=1e-10)
+fam   = estimate_winberry(ss::MultiBlockSteadyState; block=nothing, n_moments=3,
+                          n_quad=4, max_iter=100, tol=1e-10)
+fam   = estimate_winberry(ha_ss::HASteadyState; n_moments=3, n_quad=4,
+                          max_iter=100, tol=1e-10)
 pd    = fit_parametric_density(moments; bounds=(a_min, a_max),
                                n_segments=64, n_quad=5, max_iter=100, tol=1e-10)
 q_x, q_w = winberry_quadrature(grid::HAGrid; n_quad=4)
@@ -42,14 +36,68 @@ dh    = test_den_haan(sol_r::HADSGESolution; T_sim=2000, burnin=200, T_fit=4000,
 Fit a Winberry exponential-family density to centered wealth moments over ``[0, 120]`` via globally convergent Newton optimization on the strictly convex log-normalizer:
 
 ```@example param_dist
+using MacroEconometricModels, Random
 pd = fit_parametric_density([12.0, 36.0, 40.0]; bounds=(0.0, 120.0), n_quad=5)
 report(pd)
 ```
 
-Compress the stationary cross-sectional wealth distribution of the Krusell–Smith economy into a conditional exponential family across income states using `estimate_winberry`:
+Declare a transparent incomplete-markets production economy [aiyagari1994, winberry2018](@cite) in `@agent` and `@block`, solve its stationary equilibrium, and compress the cross-sectional wealth distribution into a conditional exponential family across income states using `estimate_winberry`:
 
 ```@example param_dist
-fam = estimate_winberry(ha_ss; n_moments=3, n_quad=4)
+hh_wb = @agent WinberryHousehold begin
+    @time discrete infinite
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta  = 0.96
+        sigma = 1.0
+    end
+    @states begin
+        @state a ∈ [0.0, 200.0] grid=GeometricGrid(60)
+    end
+    @shocks begin
+        e ~ Rouwenhorst(0.90, 0.40, 5; sigma_is=:unconditional)
+    end
+    @controls c
+    @objective discount=beta flow=log(c)
+    @transition begin
+        a' = (1.0 + r) * a + w * e - c
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+
+firms_wb = @block WinberryFirms begin
+    @inputs K, Z
+    @outputs r, w, Y
+    @parameters begin
+        alpha = 0.36
+        delta = 0.08
+    end
+    @equations begin
+        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha
+    end
+end
+
+mkt_wb = @block WinberryMarket begin
+    @inputs A, K
+    @outputs asset_mkt
+    @equations begin
+        :asset_mkt => asset_mkt[t] = A[t] - K[t]
+    end
+end
+
+econ_wb = Economy(firms_wb, hh_wb, mkt_wb;
+    name=:winberry_aiyagari,
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0),
+    shock_rho=0.95, shock_sigma=0.007)
+ss_wb = steady_state(econ_wb; tol=1e-9, max_iter=80)
+fam = estimate_winberry(ss_wb; n_moments=2, n_quad=4)
 report(fam)
 ```
 
@@ -82,23 +130,21 @@ where:
 
 ### Reiter Distribution Projection
 
-Solve the Krusell–Smith economy using Reiter's SVD projection (`Reiter(; n_reduced=8)`), display the reduced state-space summary, and compute aggregate impulse responses alongside distributional and inequality dynamics (`distribution_irf`, `inequality_irf`):
+Solve the `@agent` economy using Reiter's SVD projection (`Reiter(; n_reduced=10, distribution=:young)`), display the reduced state-space summary, and compute aggregate impulse responses alongside distributional and inequality dynamics (`distribution_irf`, `inequality_irf`):
 
 ```@example param_dist
-sol_r = solve(econ_ks, Reiter(; n_reduced=8); ss=ss_ks)
+sol_r = solve(econ_wb, Reiter(; n_reduced=10, distribution=:young); ss=ss_wb)
 report(sol_r)
-```
-
-```@example param_dist
 ir_r = irf(sol_r, 10)
 report(ir_r)
-```
-
-```julia
-dirf = distribution_irf(sol_r, 16)
 ineq = inequality_irf(sol_r, 16)
-plot_result(dirf)
-plot_result(ineq)
+ineq_ts = TimeSeriesData(
+    hcat(ineq[:gini], ineq[:p10], ineq[:p50], ineq[:p90]);
+    varnames=["gini", "p10", "p50", "p90"],
+    desc="Wealth inequality impulse responses to TFP shock")
+fig_dist = plot_result(sol_r; horizon=16, n_bins=50)
+fig_ineq = plot_result(sol_r; view=:inequality, horizon=16)
+report(ineq_ts)
 ```
 
 ![Cross-sectional distribution dynamics after a TFP shock](../assets/plots/ha_distribution_dynamics.svg)
@@ -107,11 +153,21 @@ plot_result(ineq)
 ![Wealth Gini and percentile impulse responses](../assets/plots/ha_inequality.svg)
 ![Wealth Gini and percentile impulse responses (dark)](../assets/plots/ha_inequality_dark.svg)
 
-### Den Haan Forecast Accuracy Audit
+### Winberry Parametric Perturbation
 
-For global aggregate-risk accuracy checks, `solve(econ, KrusellSmith(...))` iterates the perceived law of motion against non-stochastic cross-sectional simulation, and `test_den_haan` evaluates the maximum and mean percentage forecast errors over an unanchored horizon (also dispatching directly on `HADSGESolution` to audit linear Reiter solutions):
+Replace the discrete histogram perturbation state vector with Winberry's smooth exponential-family moment system (`distribution=:winberry`), compressing ``n_a \times n_e`` cross-sectional bins down to ``n_e \times n_m`` conditional moments while preserving finite-horizon impulse-response fidelity [winberry2018](@cite):
 
 ```@example param_dist
+sol_w = solve(econ_wb, Reiter(; distribution=:winberry, n_moments=2, n_quad=4); ss=ss_wb)
+report(sol_w)
+```
+
+### Den Haan Forecast Accuracy Audit
+
+For global aggregate-risk accuracy checks, `solve(econ, KrusellSmith(...))` iterates the perceived law of motion against non-stochastic cross-sectional simulation, and `test_den_haan` evaluates the maximum and mean percentage forecast errors over an unanchored horizon (dispatching directly on both `KrusellSmithSolution` and `HADSGESolution`):
+
+```@example param_dist
+rng = Xoshiro(2026)
 dh_r = test_den_haan(sol_r; T_sim=400, burnin=80, T_fit=500, rng=rng)
 report(dh_r)
 ```
@@ -128,6 +184,7 @@ A small maximum Den Haan error ``\text{DH}_{\max}`` confirms that aggregate capi
 | `n_moments` | `Int` | `3` | Conditional centered moments per income state in `estimate_winberry` and `Reiter` (`>= 2`) |
 | `n_quad` | `Int` | `4` (`estimate_winberry`/`Reiter`), `5` (`fit_parametric_density`) | Composite Gauss–Legendre nodes per grid segment |
 | `n_segments` | `Int` | `64` | Number of composite quadrature subintervals in `fit_parametric_density` |
+| `block` | `Union{Nothing,Symbol}` | `nothing` | Target `@agent` block name when calling `estimate_winberry(::MultiBlockSteadyState)` |
 | `T_sim` | `Int` | `11000` (`KrusellSmith`), `10000` (`test_den_haan(::KrusellSmithSolution)`), `2000` (`test_den_haan(::HADSGESolution)`) | Simulation length for PLM estimation or Den Haan auditing |
 | `T_burn` | `Int` | `1000` | Burn-in periods discarded before PLM regression in `KrusellSmith` |
 | `burnin` | `Int` | `1000` (`KrusellSmithSolution`), `200` (`HADSGESolution`) | Burn-in periods discarded in `test_den_haan` |
@@ -136,6 +193,7 @@ A small maximum Den Haan error ``\text{DH}_{\max}`` confirms that aggregate capi
 | `seed` | `Int` | `1234` (`KrusellSmith`) | Deterministic PRNG seed for aggregate TFP draws |
 | `rho_z` / `sigma_z` | `Real` | `0.95` / `0.007` | Aggregate productivity persistence and innovation volatility in `test_den_haan` |
 | `tol` | `Real` | `1e-10` (`fit_parametric_density`/`estimate_winberry`) | Moment-matching gradient tolerance |
+| `max_iter` | `Int` | `100` (`fit_parametric_density`/`estimate_winberry`) | Maximum Newton iterations in moment matching |
 
 ## Stored Results
 

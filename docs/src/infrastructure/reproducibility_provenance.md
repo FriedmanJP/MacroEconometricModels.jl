@@ -2,18 +2,6 @@
 
 Bit-for-bit empirical auditability attaches a lightweight provenance record (`ReproManifest`) to randomized estimation and inference results, recording the RNG seed, compute environment, package dependency versions, git revision, input data hashes, and call parameters [kilian_lutkepohl2017](@cite), [litterman1986](@cite). This page documents `ReproManifest`, `capture_manifest`, `manifest`, `has_manifest`, bit-for-bit verification (`reproduce`, `ReproReport`, `ReproFieldDiff`), manifest export (`export_manifest`), provenance diffing (`diff_manifests`), and standalone script generation (`repro_script`).
 
-```@setup inf_repro
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202619)
-
-# Empirical US monetary panel for seeded BVAR posterior and bootstrap IRF provenance
-mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-var_m = estimate_var(mp, 2)
-bvar_post = estimate_bvar(mp, 2; n_draws=30, seed=20260717)
-bvar_alt  = estimate_bvar(mp, 2; n_draws=30, seed=999)
-ir_boot   = irf(var_m, 8; ci_method=:bootstrap, n_boot=30, seed=123)
-```
-
 ## Syntax
 
 ```julia
@@ -37,6 +25,10 @@ scr = repro_script(x; path="model.jld2") -> String
 Inspect the `ReproManifest` automatically attached to the seeded Bayesian VAR posterior:
 
 ```@example inf_repro
+using MacroEconometricModels, DataFrames
+
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+bvar_post = estimate_bvar(mp, 2; n_draws=30, seed=20260717)
 report(manifest(bvar_post))
 ```
 
@@ -50,6 +42,8 @@ report(rep_bvar)
 Verify a bootstrap `ImpulseResponse` by supplying its source `VARModel` (checked against `manifest.data_sha256` before re-running):
 
 ```@example inf_repro
+var_m = estimate_var(mp, 2)
+ir_boot = irf(var_m, 8; ci_method=:bootstrap, n_boot=30, seed=123)
 rep_irf = reproduce(ir_boot, var_m)
 report(rep_irf)
 ```
@@ -75,7 +69,9 @@ where:
 `export_manifest` writes a `ReproManifest` atomically to TOML or RFC 8259 JSON, while `diff_manifests` identifies every scalar, dependency version, or `settings` entry that changed between two runs (ignoring volatile UTC timestamps by default):
 
 ```@example inf_repro
-mktempdir() do d
+bvar_alt = estimate_bvar(mp, 2; n_draws=30, seed=999)
+
+diff_df = mktempdir() do d
     p_toml = export_manifest(bvar_post, joinpath(d, "manifest.toml"))
     p_json = export_manifest(bvar_post, joinpath(d, "manifest.json"))
     diffs = diff_manifests(bvar_post, bvar_alt)
@@ -85,6 +81,7 @@ mktempdir() do d
                         join(sort(collect(keys(diffs))), ", "),
                         string(diffs["seed"])])
 end
+report(diff_df)
 ```
 
 ### Round-Trip Persistence and Standalone Replication Scripts
@@ -93,14 +90,14 @@ end
 
 ```@example inf_repro
 script_txt = repro_script(bvar_post; path="monetary_bvar.jld2")
-DataFrame(Check = ["Records package and Julia environment",
-                   "Loads monetary_bvar.jld2",
-                   "Includes @assert rep.matched === true",
-                   "Source hash present on bootstrap IRF"],
-          Verified = [occursin("# Environment:", script_txt),
-                      occursin("load_model(\"monetary_bvar.jld2\")", script_txt),
-                      occursin("@assert rep.matched === true", script_txt),
-                      manifest(ir_boot).data_sha256 !== nothing])
+report(DataFrame(Check = ["Records package and Julia environment",
+                          "Loads monetary_bvar.jld2",
+                          "Includes @assert rep.matched === true",
+                          "Source hash present on bootstrap IRF"],
+                 Verified = [occursin("# Environment:", script_txt),
+                             occursin("load_model(\"monetary_bvar.jld2\")", script_txt),
+                             occursin("@assert rep.matched === true", script_txt),
+                             manifest(ir_boot).data_sha256 !== nothing]))
 ```
 
 ### Capturing Custom Provenance Manifests

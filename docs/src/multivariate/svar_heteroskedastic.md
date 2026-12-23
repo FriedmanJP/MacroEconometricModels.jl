@@ -24,50 +24,23 @@ res_t = test_restrictions(result, zero_mask)
 
 ## Quick Start
 
-```@setup svar_het_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260416)
-A_h = [0.50 0.10; 0.12 0.45]
-B_h = [1.0 0.35; -0.40 1.0]
-
-# Two-regime heteroskedastic VAR (e.g., Great Inflation vs Great Moderation)
-ext_sim = dgp_heteroskedastic_var(rng; A=A_h, B0=B_h, kind=:external,
-                                  Lambda=diagm([1.0, 5.0]), T=120, burn=40)
-var_ext = estimate_var(ext_sim.Y, 1; varnames=["Output", "Inflation"])
-reg_ind = ext_sim.path[2:end]
-
-# Markov-switching volatility VAR
-ms_sim = dgp_heteroskedastic_var(rng; A=A_h, B0=B_h, kind=:markov,
-                                 Lambda=diagm([1.0, 5.5]), P=[0.96 0.04; 0.04 0.96],
-                                 T=160, burn=40)
-var_ms = estimate_var(ms_sim.Y, 1; varnames=["Output", "Inflation"])
-
-# GARCH-volatility VAR
-gar_sim = dgp_heteroskedastic_var(rng; A=A_h, B0=B_h, kind=:garch,
-                                  garch_a=0.14, garch_b=0.80, T=200, burn=50)
-var_gar = estimate_var(gar_sim.Y, 1; varnames=["Output", "Inflation"])
-
-# Smooth-transition volatility VAR with interior logistic speed gamma = 2.0
-Y_st, s_st = let T_st = 220, burn_st = 40, ntot = T_st + burn_st + 1
-    s_all = randn(rng, ntot)
-    sig_s = std(s_all)
-    G_all = @. 1.0 / (1.0 + exp(-2.0 * s_all / sig_s))
-    eps_st = randn(rng, ntot, 2)
-    Y_all = zeros(ntot, 2)
-    Lam_st = [1.0, 5.0]
-    for t in 2:ntot
-        sc = sqrt.(1.0 .+ G_all[t] .* (Lam_st .- 1.0))
-        Y_all[t, :] = A_h * Y_all[t - 1, :] + B_h * (sc .* eps_st[t, :])
-    end
-    Y_all[(end - T_st + 1):end, :], s_all[(end - T_st + 2):end]
-end
-var_st = estimate_var(Y_st, 1; varnames=["Output", "Inflation"])
-```
-
-Identify ``B_0`` from known volatility regimes following [rigobon2003](@citet) and [lanne_lutkepohl2008](@citet), then test whether the relative shock variance ratios are statistically distinct across regimes:
+Identify ``B_0`` on postwar US real GDP growth (`GDPC1`) and federal funds rate changes (`FEDFUNDS`) from `FRED-QD` [mccracken_ng2020](@cite) across the 1984Q1 Great Moderation volatility break following [rigobon2003](@citet) and [lanne_lutkepohl2008](@citet):
 
 ```@example svar_het_page
-ext_res = identify_external_volatility(var_ext, reg_ind; regimes=2)
+using MacroEconometricModels, Dates, Random
+
+rng = Xoshiro(20260416)
+qd = load_example(:fred_qd)
+gm_vars = ["GDPC1", "FEDFUNDS"]
+# Postwar pre-COVID US sample (1960Q1 to 2019Q4, T = 240) spanning the 1984Q1 Great Moderation
+gm_ts = extract_balanced(apply_tcode(qd[:, gm_vars])["1960Q1" => "2019Q4", :])
+Y_gm = copy(to_matrix(gm_ts))
+Y_gm[:, 1] .*= 400.0
+var_gm = estimate_var(Y_gm, 2; varnames=gm_vars, dates=string.(gm_ts.dates))
+
+# External 1984Q1 Great Moderation regime indicator: 1 = 1960Q1-1983Q4, 2 = 1984Q1-2019Q4
+reg_ind = [Dates.year(d) < 1984 ? 1 : 2 for d in gm_ts.dates]
+ext_res = identify_external_volatility(var_gm, reg_ind; regimes=2)
 report(ext_res)
 ```
 
@@ -99,11 +72,12 @@ report(lam_test)
 
 ### Markov-Switching Identification
 
-When regime transition dates are unobserved, `identify_markov_switching` jointly estimates ``B_0``, regime variance ratios ``\Lambda_k``, transition probabilities, and smoothed regime probabilities via EM:
+When regime transition dates are unobserved, `identify_markov_switching` jointly estimates ``B_0``, regime variance ratios ``\Lambda_k``, transition probabilities, and smoothed regime probabilities via EM—recovering the high-volatility pre-1984 regime endogenously from `FRED-QD`:
 
 ```@example svar_het_page
-ms_res = identify_markov_switching(var_ms; n_regimes=2, n_starts=3,
-                                   max_iter=200, rng=rng)
+ms_res = identify_markov_switching(var_gm; n_regimes=2, n_starts=3,
+                                   max_iter=500, rng=rng)
+fig = plot_result(ms_res; view=:regimes)
 report(ms_res)
 ```
 
@@ -115,7 +89,7 @@ report(ms_res)
 When volatility evolves continuously rather than jumping between discrete regimes, `identify_garch` estimates univariate GARCH(1, 1) conditional variances jointly with ``B_0`` [normandin_phaneuf2004](@cite):
 
 ```@example svar_het_page
-gar_res = identify_garch(var_gar; max_iter=200)
+gar_res = identify_garch(var_gm; max_iter=500)
 report(gar_res)
 ```
 
@@ -124,18 +98,21 @@ report(gar_res)
 As a distribution-free alternative requiring no parametric volatility law, `identify_lewis_tvv` exploits lagged volatility-weighted shock cross-moments alongside an explicit weak-identification diagnostic [lewis2021](@cite):
 
 ```@example svar_het_page
-tvv_res = identify_lewis_tvv(var_ms; K=4, n_starts=4, max_iter=100, rng=rng)
+tvv_res = identify_lewis_tvv(var_gm; K=4, n_starts=4, max_iter=100, rng=rng)
 report(tvv_res)
 ```
 
-Inspect `tvv_res.weak_id` and `tvv_res.id_strength`: strong variance persistence across regimes yields `weak_id = false`, validating Wald tests of economic zero restrictions (`test_restrictions`).
+Inspect `tvv_res.weak_id` and `tvv_res.id_strength`: on this quarterly US sample, the distribution-free TVV-GMM diagnostic flags `Weak ID = true` (`ID strength = 0.5555`), indicating that lagged unconditional volatility cross-moments provide weaker identification here than the parametric external-regime, Markov-switching, and GARCH specifications estimated above.
 
 ### Smooth-Transition Volatility Identification
 
-When volatility shifts gradually along an observable transition variable ``s_t`` (such as calendar time or a financial stress index), `identify_smooth_transition` estimates the logistic speed ``\gamma``, threshold ``c``, and regime variance ratios ``\Lambda_2`` simultaneously with ``B_0`` [lutkepohl_netsunajev2017](@cite):
+When volatility shifts gradually along an observable transition variable ``s_t``—here one-quarter-lagged annualized GDP-deflator inflation (`GDPCTPI`)—`identify_smooth_transition` estimates the logistic speed ``\gamma``, threshold ``c``, and regime variance ratios ``\Lambda_2`` simultaneously with ``B_0`` [lutkepohl_netsunajev2017](@cite):
 
 ```@example svar_het_page
-st_res = identify_smooth_transition(var_st, s_st; max_iter=500)
+# One-quarter-lagged annualized GDP-deflator inflation (1959Q4-2019Q3) for smooth transition
+infl_lag_ts = apply_tcode(qd[:, ["GDPCTPI"]], [5])["1959Q4" => "2019Q3", :]
+s_infl = 400.0 .* infl_lag_ts.data[:, 1]
+st_res = identify_smooth_transition(var_gm, s_infl; max_iter=500)
 report(st_res)
 ```
 

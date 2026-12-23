@@ -148,6 +148,7 @@ overlapping LP horizons.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `SmoothLPModel{T}`: Smoothed local projection model with spline basis, coefficients, smoothed IRFs, and standard errors.
@@ -156,7 +157,8 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                             degree::Int=3, n_knots::Int=4, lambda::T=T(0.0),
                             lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                             cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                            varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+                            varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                            dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     lambda >= 0 || throw(ArgumentError(
         "estimate_smooth_lp: smoothing penalty lambda must be non-negative, got lambda=$lambda — set lambda ≥ 0."))
     T_obs, n = size(Y)
@@ -209,10 +211,11 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
 
     residuals = vcat([lp_model.residuals[h+1] for h in horizons]...)
     T_total = sum(T_obs - h - lags for h in horizons)
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     SmoothLPModel{T}(Matrix{T}(Y), shock_var, response_vars, horizon, lags, basis,
                      theta, vcov_theta, lambda, irf_values, Matrix{T}(irf_se),
-                     residuals, T_total, cov_estimator, varnames)
+                     residuals, T_total, cov_estimator, varnames, dts)
 end
 
 estimate_smooth_lp(Y::AbstractMatrix, shock_var::Int, horizon::Int; kwargs...) =

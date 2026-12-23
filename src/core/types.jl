@@ -242,6 +242,9 @@ Return the lower confidence interval bound.
 
 Most subtypes store this in `.ci_lower`; an override exists for
 `FactorForecast` (`.observables_lower`).
+
+# Keyword Arguments
+- `conf_level`: nominal confidence or credible level in `(0, 1)` (e.g. `0.68`, `0.90`, `0.95`).
 """
 lower_bound(f::AbstractForecastResult) = f.ci_lower
 
@@ -252,6 +255,9 @@ Return the upper confidence interval bound.
 
 Most subtypes store this in `.ci_upper`; an override exists for
 `FactorForecast` (`.observables_upper`).
+
+# Keyword Arguments
+- `conf_level`: nominal confidence or credible level in `(0, 1)` (e.g. `0.68`, `0.90`, `0.95`).
 """
 upper_bound(f::AbstractForecastResult) = f.ci_upper
 

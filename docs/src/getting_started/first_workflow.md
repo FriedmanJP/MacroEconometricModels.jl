@@ -2,25 +2,21 @@
 
 This walkthrough executes a complete empirical macroeconomic study using built-in US monthly **FRED-MD** data: loading a typed container, applying stationarity transformations, selecting the lag order, estimating a monetary vector autoregression (VAR), tracing identified impulse responses and forecast error variance decompositions, inspecting `StatsAPI.coeftable` outputs, and saving publication figures and checksummed archives. Every block runs locally with zero downloads or external credentials.
 
-```@setup first_wf
-using MacroEconometricModels, Random
-rng = Xoshiro(42)
-```
-
 ## Data Preparation
 
 We construct a three-variable monthly US monetary VAR following [sims1980](@citet) using the bundled **FRED-MD** database (`114` US federal public-domain monthly series, January 2026 vintage [mccracken_ng2016](@cite)). Calling `load_example(:fred_md)` returns a [`TimeSeriesData`](@ref) container carrying variable names, monthly frequency, and official transformation codes.
 
-We slice industrial production (`INDPRO`), consumer prices (`CPIAUCSL`), and the federal funds rate (`FEDFUNDS`), drop incomplete leading rows with `dropna`, apply each series' codebook transformation via `apply_tcode`, and display the resulting summary table with `report(describe_data(d))`:
+We slice industrial production (`INDPRO`), consumer prices (`CPIAUCSL`), and the federal funds rate (`FEDFUNDS`), extract the longest contiguous hole-free balanced subperiod with `extract_balanced`, apply each series' codebook transformation via `apply_tcode`, and display the resulting summary table with `report(describe_data(d))`:
 
 ```@example first_wf
+using MacroEconometricModels, Random
 fred = load_example(:fred_md)
-raw  = dropna(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]])
+raw  = extract_balanced(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]])
 d    = apply_tcode(raw)
 report(describe_data(d))
 ```
 
-`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `dropna`, `apply_tcode`, and model estimators such as `estimate_var` (matrix-only utilities such as `select_lag_order` accept `to_matrix(d)`). Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
+`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `extract_balanced`, `apply_tcode`, and model estimators such as `estimate_var` (matrix-only utilities such as `select_lag_order` accept `to_matrix(d)`). Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
 
 ## Lag Selection
 
@@ -41,6 +37,7 @@ Reduced-form VAR residuals exhibit contemporaneous cross-equation correlation an
 We compute 20-month impulse responses with residual bootstrap intervals (`n_boot=200`) using our seeded `rng`:
 
 ```@example first_wf
+rng     = Xoshiro(42)
 res_irf = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=200, rng=rng)
 report(res_irf)
 ```
@@ -60,10 +57,10 @@ Variance shares sum to `100%` across every row and horizon. Own shocks account f
 
 ## Tabular Extraction
 
-Every fitted model conforms to `StatsAPI.jl` (`coef`, `vcov`, `stderror`, `confint`, `residuals`, `fitted`, `predict`, `nobs`, `aic`, `bic`, `loglikelihood`). Calling `coeftable(model)` returns a `ModelCoefTable` that prints neatly and streams directly into any `Tables.jl` sink such as `DataFrame(coeftable(model))` or `write_csv`:
+Every fitted model conforms to `StatsAPI.jl` (`coef`, `vcov`, `stderror`, `confint`, `residuals`, `fitted`, `predict`, `nobs`, `aic`, `bic`, `loglikelihood`). Calling `coeftable(model)` returns a `ModelCoefTable` that prints via `report(coeftable(model))` and streams directly into any `Tables.jl` sink such as `DataFrame(coeftable(model))` or `write_csv`:
 
 ```@example first_wf
-coeftable(model)
+report(coeftable(model))
 ```
 
 For tidy long-format exports of IRFs, FEVDs, historical decompositions, and forecasts, use `long_table(res_irf)` (0-based `0:H-1` horizons for IRFs; 1-based `1:H` horizons for forecasts and FEVDs) and `write_csv`. Display formats switch between `:text`, `:latex`, and `:html` via `set_display_backend` or `with_display_backend`, and AEA method citations print via `refs(model)` (see [Formatted Estimation Tables](@ref estimation_reporting), [Result Table Extraction](@ref tidy_result_tables), and [Runtime Method Citations](@ref runtime_citations)).
@@ -72,9 +69,12 @@ For tidy long-format exports of IRFs, FEVDs, historical decompositions, and fore
 
 Pass any fitted model, IRF, FEVD, historical decomposition, forecast, filter, or diagnostic result to `plot_result`. The pure-Julia `PX` graphics engine produces offline interactive HTML alongside static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) files via `save_plot`:
 
-```julia
+```@example first_wf
 fig = plot_result(res_irf)
-save_plot(fig, "quickstart_irf.svg")   # supports .svg, .png, .pdf, and interactive .html
+mktempdir() do dir
+    save_plot(fig, joinpath(dir, "quickstart_irf.svg"))  # supports .svg, .png, .pdf, .html
+end
+report(res_irf)
 ```
 
 ![Quickstart monetary VAR impulse responses](../assets/plots/quickstart_irf.svg)
@@ -86,12 +86,15 @@ See [Unified Result Plotting](@ref interactive_plotting) and [Publication Figure
 
 Persist fitted models, analysis results, or named dictionaries in checksummed JLD2 v2 archives with `save_model` and `load_model`, and audit stochastic inference bit-for-bit via `ReproManifest` v2 (`seed`, `manifest`, `reproduce`, `export_manifest`, `repro_script`):
 
-```julia
-save_model(Dict("var" => model, "irf" => res_irf), "monetary_var.jld2"; note="FRED-MD VAR(2)")
-restored = load_model("monetary_var.jld2", "var")
-
+```@example first_wf
 ir_seeded = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=200, seed=42)
-reproduce(ir_seeded, model)   # bit-for-bit verification across thread counts
+rep = mktempdir() do dir
+    path = joinpath(dir, "monetary_var.jld2")
+    save_model(Dict("var" => model, "irf" => ir_seeded), path; note="FRED-MD VAR(2)")
+    restored = load_model(path, "var")
+    reproduce(ir_seeded, restored)   # bit-for-bit verification across thread counts
+end
+report(rep)
 ```
 
 See [Model Serialization](@ref model_serialization) and [Reproducibility Provenance](@ref reproducibility_provenance) for bundle inspection and manifest auditing.

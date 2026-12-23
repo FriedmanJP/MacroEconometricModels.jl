@@ -34,6 +34,7 @@ the target quarterly variable (last column).
 - `lagQ::Int=1` — lags for quarterly indicators
 - `lagY::Int=1` — autoregressive lags for target variable
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastBridge{T}` with combined and individual nowcasts.
@@ -44,7 +45,8 @@ the target quarterly variable (last column).
 """
 function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
                         lagM::Int=1, lagQ::Int=1, lagY::Int=1,
-                        dates::Union{Nothing,Vector{String}}=nothing)
+                        dates::Union{Nothing,AbstractVector}=nothing,
+                        varnames::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
     nQ >= 1 || throw(ArgumentError("nQ must be >= 1, got $nQ"))
@@ -154,9 +156,11 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
         Y_nowcast[q] = isempty(preds) ? Tf(NaN) : median(preds)
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
+    vns = varnames === nothing ? nothing : (length(varnames) == N ? Vector{String}(varnames) :
+          throw(ArgumentError("varnames length ($(length(varnames))) must match N ($N)")))
     NowcastBridge{Tf}(X_sm, Y_nowcast, Y_individual, n_equations,
-                      coefficients, nM, nQ, lagM, lagQ, lagY, Ymat,
-                      dates === nothing ? nothing : copy(dates))
+                      coefficients, nM, nQ, lagM, lagQ, lagY, Ymat, dts, vns)
 end
 
 # =============================================================================

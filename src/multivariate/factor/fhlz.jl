@@ -813,7 +813,7 @@ function Base.show(io::IO, m::FHLZModel{T}) where {T}
     T_obs, N = size(m.X)
     T_eff = size(m.common_component, 1)
     p_max_used = T_obs - T_eff
-    mean_p = round(mean(m.p_blocks); digits=2)
+    mean_p = _fmt(mean(m.p_blocks); digits=2)
     max_p = maximum(m.p_blocks)
     H_irf = size(m.impulse_filters, 1)
     spec = Any[

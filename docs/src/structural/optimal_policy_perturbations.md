@@ -1,21 +1,23 @@
 # [Optimal Policy Perturbations](@id optimal_policy_perturbations)
 
-Evaluating whether an announced macroeconomic policy path is optimal—and quantifying the welfare-improving adjustment without committing to a single structural model—requires only baseline forecasts of objective gaps and the causal effects of identified policy shocks [barnichon_mesters2023](@cite). `MacroEconometricModels.jl` implements the Barnichon–Mesters Optimal Policy Perturbation (OPP) toolkit: gap-typed forecast containers (`policy_forecast`, `PolicyForecast`), quadratic loss builders (`policy_loss`, `ait_loss`, `smoothing_penalty`), plug-in OPP statistics (`opp`), two-source uncertainty inference with reversed-polarity credible bands (`estimate_opp`), constrained lower-bound and pledge optimization (`constrained_opp`, `zlb_constraint`, `FunctionConstraint`), decision-date revision sequences (`opp_sequence`), preference sensitivity (`opp_sensitivity`), and robust-weights extraction (`robust_weights`).
+Evaluating whether an announced macroeconomic policy path is optimal—and quantifying the welfare-improving adjustment without committing to a single structural model—requires only baseline forecasts of objective gaps and the causal effects of identified policy shocks [barnichon_mesters2023](@cite). `MacroEconometricModels.jl` implements the Barnichon–Mesters Optimal Policy Perturbation (OPP) toolkit: gap-typed forecast containers (`policy_forecast`, `PolicyForecast`), quadratic loss builders (`policy_loss`, `ait_loss`, `smoothing_penalty`), plug-in OPP statistics (`opp`), two-source uncertainty inference with reversed-polarity credible bands (`estimate_opp`), constrained lower-bound and pledge optimization (`constrained_opp`, `zlb_constraint`, `FunctionConstraint`), decision-date revision sequences (`opp_sequence`), and preference-weight sensitivity (`opp_sensitivity`, `robust_weights`).
 
 ## Syntax
 
 ```julia
 # 1. Gap-typed forecast and quadratic loss specification
+fc_v = policy_forecast(m_or_fc, outcomes; targets=[], H=12, origin="",
+                       ci_method=:none, n_boot=500, rng=rng)
 fc   = policy_forecast(outcomes, values; sd=nothing, rho=0.9, n_draws=1000,
                        rng=rng, seed=nothing, H=length(first(values)),
                        cross_corr=:independent, min_sd=0.0, origin="")
-fc_v = policy_forecast(var_or_bvar_fc, outcomes; targets=[], H=fc.horizon, origin="")
 loss = policy_loss(outcomes, H; lambda, beta=1.0, instruments=Symbol[],
                    W_z=nothing, name="discounted diagonal")
 ait  = ait_loss(Float64, H; beta=1/1.01, lambda_avg=0.6, lambda_t=0.4, lambda_y=1.0)
 
 # 2. Unconstrained plug-in OPP and two-source uncertainty inference
-r_opp = opp(fc, ce, loss; instrument_path=nothing, z_wedge=nothing)
+r_opp = opp(fc, ce, loss; instrument_path=nothing, z_wedge=nothing,
+            ridge=0.0, ridge_weights=nothing)
 r_est = estimate_opp(fc, ce, loss; instrument_path=nothing, z_wedge=nothing,
                      independent=true, levels=(0.60, 0.75, 0.90),
                      n_sim=2000, rng=rng, seed=nothing)
@@ -39,53 +41,41 @@ rw   = robust_weights(seq_builder, theta_grid)
 
 ## Quick Start
 
-```@setup opp_cf
-using MacroEconometricModels, LinearAlgebra, Random, Distributions, Statistics
+Evaluate the 2009Q2 Great Recession US macroeconomic gap forecast (`ygap = -2.79%`, `infl = -0.67%`, federal funds rate `0.18%` in `load_example(:mp_shocks)`) against the empirical Romer and Romer (2004) narrative monetary causal effect (`ce_rr`) [romer_romer2004, wieland_yang2020, barnichon_mesters2023](@cite), then enforce the effective zero lower bound (`zlb_constraint(; floor=0.0)`) via [`constrained_opp`](@ref):
+
+```@example opp_cf
+using MacroEconometricModels, Random
+
 rng = Xoshiro(202612)
 H = 12
-nk_opp = @model OPPNK begin
-    @parameters β = 0.99 κ = 0.12 σ = 1.0 φπ = 1.5 ρd = 0.6
-    @variables π, y, i, d
-    @shocks begin
-        eps_i ~ Normal(0, 1.0)
-        eps_d ~ Normal(0, 1.0)
-    end
-    @equations begin
-        :nkpc => π[t] = β * 𝔼[π[t + 1]] + κ * y[t]
-        :is   => y[t] = 𝔼[y[t + 1]] - σ * (i[t] - 𝔼[π[t + 1]]) + d[t]
-        :tr   => i[t] = φπ * π[t] + eps_i[t]
-        :dem  => d[t] = ρd * d[t - 1] + eps_d[t]
-    end
+mp = load_example(:mp_shocks)
+win = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr", "lpcom", "rr"]]
+lp_rr = estimate_lp_iv(to_matrix(win[:, 1:4]), 3, reshape(win[:, "rr"], :, 1),
+                       H - 1; lags=2, response_vars=[1, 2, 3],
+                       varnames=["ygap", "infl", "ffr", "lpcom"])
+ce_rr = policy_causal_effects(lp_rr, [:infl => "infl", :ygap => "ygap"],
+                              [:rate => "ffr"]; H=H, n_draws=120, rng=rng)
+
+dates_seq = ["2008Q3", "2008Q4", "2009Q1", "2009Q2", "2009Q3", "2009Q4"]
+fcs_seq = map(dates_seq) do dt
+    sub = to_matrix(mp["1969Q1" => dt, ["ygap", "infl", "ffr"]])
+    m_t = estimate_var(sub, 2; varnames=["ygap", "infl", "ffr"])
+    policy_forecast(m_t, [:infl => "infl", :ygap => "ygap"]; H=H,
+                    targets=[:infl => 2.0, :ygap => 0.0],
+                    origin=dt, ci_method=:bootstrap, n_boot=60, rng=rng)
 end
-sol_opp = solve(nk_opp)
-ir_opp = irf(sol_opp, H)
-base = baseline_path(ir_opp, "eps_d", [:infl => "π", :ygap => "y"], [:rate => "i"]; H=H)
-ce_full = policy_news_matrix(nk_opp, :eps_i, [:infl => :π, :ygap => :y], [:rate => :i]; H=H)
-ce_thin = PolicyCausalEffects(outcomes=[:infl, :ygap], instruments=[:rate],
-                              Theta_x=[ce_full.Theta_x[1][:, 1:2], ce_full.Theta_x[2][:, 1:2]],
-                              Theta_z=[ce_full.Theta_z[1][:, 1:2]],
-                              shock_labels=["level", "slope"], source=:var)
-loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.5], beta=0.99)
-```
 
-Evaluate a baseline macroeconomic gap forecast (`policy_forecast`) against a two-shock thin causal-effect menu (`ce_thin`), running both plug-in [`opp`](@ref) and two-source uncertainty inference via [`estimate_opp`](@ref):
+loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25], beta=0.99)
+fc_09 = fcs_seq[4]
+p_ann = fill(0.18, H)
 
-```@example opp_cf
-fc = policy_forecast([:infl, :ygap], [-base.x[1] .- 0.25, -base.x[2] .- 0.30];
-                     sd=[fill(0.25, H), fill(0.25, H)], n_draws=80,
-                     rng=rng, origin="2025Q1")
-p_ann = fill(0.25, H)
-r_est = estimate_opp(fc, ce_thin, loss; instrument_path=[:rate => p_ann],
-                     n_sim=200, rng=rng)
+r_est = estimate_opp(fc_09, ce_rr, loss; instrument_path=[:rate => p_ann],
+                     n_sim=150, rng=Xoshiro(2026))
 report(r_est)
-```
 
-Enforce a zero lower bound (`zlb_constraint`) on the recommended policy-rate path via [`constrained_opp`](@ref) and display the constrained perturbation result:
-
-```@example opp_cf
-out_zlb = constrained_opp(fc, ce_thin, loss, [zlb_constraint(; floor=0.0)];
+out_zlb = constrained_opp(fc_09, ce_rr, loss, [zlb_constraint(; floor=0.0)];
                           instrument_path=[:rate => p_ann])
-report(out_zlb.result)
+report(out_zlb)
 ```
 
 ## Model Specification
@@ -100,7 +90,7 @@ Let ``\mathbb{E}_t Y^0 \in \mathbb{R}^{n_x H}`` denote the stacked baseline fore
 
 where:
 - ``\delta^{*} \in \mathbb{R}^{n_s}`` is the optimal policy perturbation—identically minus the weighted least-squares regression coefficient of gap forecasts on policy-shock impulse responses,
-- ``R_y`` stacks outcome responses to the identified shock subset (e.g., level and slope monetary policy shocks) and ``W`` is the block-diagonal `PolicyLoss` weight matrix,
+- ``R_y`` stacks outcome responses to the identified empirical shock subset (here the narrative Romer–Romer monetary policy shock) and ``W`` is the block-diagonal `PolicyLoss` weight matrix,
 - ``\nabla L(0) = 0 \iff \delta^{*} = 0`` tests the model-free targeting condition that forecasts must be orthogonal to policy-shock impulse responses at an optimal policy path.
 
 Even when ``n_s < H`` (a thin empirical shock subset), rejecting ``\delta^{*} = 0`` rejects global optimality of the announced path, and moving by ``\delta^{*}`` strictly lowers quadratic loss along the spanned directions. Across consecutive decision dates ``t``, finite-horizon OPP revisions decompose identically into three components:
@@ -121,31 +111,25 @@ where:
 
 ### Reversed-Polarity Credible Bands
 
-In `r_est` (Quick Start), [`estimate_opp`](@ref) propagates uncertainty from both the empirical forecast distribution (`fc.draws`) and policy-shock IRF uncertainty (`ce.Theta_x_draws`) across `n_sim` resampling draws. Following [barnichon_mesters2023](@citet), credible intervals default to `(0.60, 0.75, 0.90)` with reversed decision polarity: for a policymaker averse to maintaining a suboptimal policy stance, rejecting optimality at lower credible levels (`60%`) is conservative because the null hypothesis asserts that the status-quo path is already optimal.
+In `r_est` (Quick Start), [`estimate_opp`](@ref) propagates uncertainty from both the expanding-window US VAR(2) forecast distribution (`fc_09.draws`) and the Romer–Romer narrative LP-IV impulse-response covariance (`ce_rr.Theta_x_draws`) across `n_sim` resampling draws. Following [barnichon_mesters2023](@citet), credible intervals default to `(0.60, 0.75, 0.90)` with reversed decision polarity: for a policymaker averse to maintaining a suboptimal policy stance, rejecting optimality at lower credible levels (`60%`) is conservative because the null hypothesis asserts that the status-quo path is already optimal.
 
 ### Effective Lower Bound Constraints
 
-When an unconstrained OPP recommends cutting the policy instrument below its effective lower bound, [`constrained_opp`](@ref) solves the inequality-constrained quadratic program ``\min_\delta L(\delta)`` subject to ``P^0 + R_p \delta \ge \text{floor}`` (`PathFloorConstraint` via `zlb_constraint`) or arbitrary `ForwardDiff`-differentiable nonlinear state-contingent liftoff pledges (`FunctionConstraint`) using NLopt SLSQP warm-started at the unconstrained OPP. Comparing `r_est` against `out_zlb.result` shows the optimal perturbation compressed onto the binding zero lower bound while keeping the KKT residual near machine precision.
+At the 2009Q2 Great Recession trough, inflation (`-0.67%`) fell well below the `2.0%` target while the output gap dropped to `-2.79%`, so the unconstrained OPP prescribes easing well below the prevailing `0.18%` federal funds rate into negative nominal territory. Passing `zlb_constraint(; floor=0.0)` to [`constrained_opp`](@ref) solves the inequality-constrained quadratic program ``\min_\delta L(\delta)`` subject to ``P^0 + R_p \delta \ge 0`` (or arbitrary `ForwardDiff`-differentiable nonlinear state-contingent liftoff pledges via `FunctionConstraint`) using NLopt SLSQP warm-started at the unconstrained OPP, pinning the active lower bound with KKT residual near machine precision.
 
-### Decision-Date Revision Sequences
+### Great Recession Decision-Date Sequence
 
-Running [`opp_sequence`](@ref) across a sequence of quarterly forecasts produces a full historical evaluation record along with the exact news, preference, and aging decomposition, while [`opp_sensitivity`](@ref) sweeps across alternative output-gap loss weights ``\lambda``:
+Running [`opp_sequence`](@ref) across the six consecutive expanding-window US decision dates `2008Q3–2009Q4` produces the historical revision record and exact news, preference, and aging decomposition, while [`opp_sensitivity`](@ref) sweeps across alternative output-gap loss weights ``\lambda``:
 
 ```@example opp_cf
-fcs_seq = [policy_forecast([:infl, :ygap],
-                           [0.35 .* randn(rng, H), 0.35 .* randn(rng, H)];
-                           sd=[fill(0.25, H), fill(0.25, H)],
-                           n_draws=40, rng=rng, origin="Q$q") for q in 1:6]
-dates_seq = ["2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2"]
-sq = opp_sequence(fcs_seq, ce_thin, loss; dates=dates_seq, n_sim=60, rng=rng)
+sq = opp_sequence(fcs_seq, ce_rr, loss; dates=dates_seq, n_sim=80, rng=Xoshiro(303))
 report(sq)
-```
 
-```@example opp_cf
-seqs = opp_sensitivity(fcs_seq, ce_thin, H; lambda_grid=[0.25, 0.5, 1.5],
+seqs = opp_sensitivity(fcs_seq, ce_rr, H; lambda_grid=[0.25, 0.5, 1.5],
                        build_loss=l -> policy_loss([:infl, :ygap], H;
                                                    lambda=[1.0, l], beta=0.99),
                        dates=dates_seq)
+fig_opp = plot_result(sq; view=:fan)
 report(seqs[end])
 ```
 
@@ -188,6 +172,7 @@ report(seqs[end])
 | `PolicyForecast{T}` | `outcomes`, `values`, `draws`, `H`, `origin` | `report(fc)` |
 | `PolicyLoss{T}` | `outcomes`, `instruments`, `W_x`, `W_z`, `lambda`, `beta`, `name` | `opp`, `estimate_opp`, `constrained_opp`, `optimal_policy` |
 | `OPPResult{T}` | `delta`, `delta_plugin`, `shock_labels`, `gradient`, `loss_base`, `loss_opp`, `Y_base`, `Y_opp`, `P_base`, `P_opp`, `delta_draws`, `bands`, `reject`, `n_failed`, `origin`, `H`, `manifest` | `report(r)`, `plot_result(r)` |
+| `ConstrainedOPPResult{T}` | `result`, `method_used`, `warm_start_feasible`, `binding`, `kkt_residual`, `manifest` | `report(out_c)` |
 | `OPPSequence{T}` | `dates`, `delta`, `delta_tc`, `news_part`, `pref_part`, `aging_part`, `bands`, `reject`, `shock_labels`, `loss_name`, `manifest` | `report(sq)`, `plot_result(sq)` |
 
 ## Methodology

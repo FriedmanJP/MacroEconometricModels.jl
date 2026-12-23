@@ -65,6 +65,7 @@ Kalman filter / RTS smoother output and prediction-error-decomposition MLE resul
 
 **Dimensions**
 - `n_obs::Int`, `n_state::Int`, `T_obs::Int`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     Z::Matrix{T}
@@ -94,7 +95,17 @@ struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     n_obs::Int
     n_state::Int
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                   filtered_cov, smoothed_state, smoothed_cov, innovations,
+                   std_residuals, loglik, theta, param_names, builder, converged,
+                   method, n_obs, n_state, T_obs) where {T<:AbstractFloat} =
+    StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                       filtered_cov, smoothed_state, smoothed_cov, innovations,
+                       std_residuals, loglik, theta, param_names, builder, converged,
+                       method, n_obs, n_state, T_obs, nothing)
 
 # -----------------------------------------------------------------------------
 # Fixed-matrix constructor — fully specifies the system (unfitted spec).
@@ -266,6 +277,7 @@ Out-of-sample `h`-step-ahead forecast returned by `forecast(ss::StateSpaceModel,
 - `obs_cov::Array{T,3}`: predictive observation covariances (`n_obs × n_obs × h`)
 - `horizon::Int`: forecast horizon `h`
 - `conf_level::T`: confidence level used for `ci_lower` / `ci_upper`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     mean::Matrix{T}
@@ -277,7 +289,13 @@ struct StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     obs_cov::Array{T,3}
     horizon::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov,
+                      horizon, conf_level) where {T<:AbstractFloat} =
+    StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov,
+                          horizon, conf_level, nothing)
 
 point_forecast(fc::StateSpaceForecast) = fc.mean
 point_estimate(fc::StateSpaceForecast) = fc.mean
@@ -319,7 +337,7 @@ function Base.show(io::IO, ss::StateSpaceModel{T}) where {T}
     if !isfitted(ss)
         print(io, "StateSpaceModel{$T} (unfitted spec: n_obs=$(ss.n_obs), n_state=$(ss.n_state))")
     else
-        print(io, "StateSpaceModel{$T} ($(ss.method): T_obs=$(ss.T_obs), n_state=$(ss.n_state), loglik=$(round(ss.loglik, digits=3)))")
+        print(io, "StateSpaceModel{$T} ($(ss.method): T_obs=$(ss.T_obs), n_state=$(ss.n_state), loglik=$(_fmt(ss.loglik; digits=4)))")
     end
 end
 

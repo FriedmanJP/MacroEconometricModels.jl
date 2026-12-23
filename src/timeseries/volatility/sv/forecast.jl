@@ -66,5 +66,5 @@ function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
         end
     end
 
-    _build_volatility_forecast(paths, h, conf_level, :sv)
+    _build_volatility_forecast(paths, h, conf_level, :sv, m.dates)
 end

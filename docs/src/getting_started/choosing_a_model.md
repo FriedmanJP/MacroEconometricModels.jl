@@ -6,7 +6,7 @@ This decision-table guide routes an empirical or structural research question to
 
 | Research Objective | Primary Entry Points | Starting Manual Pages |
 |---|---|---|
-| Structure, validate, transform, or simulate data | `TimeSeriesData`, `PanelData`, `CrossSectionData`, `load_example`, `apply_tcode`, `dgp_*` | [Time Series Containers](@ref time_series_data), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Stationarity Transformations](@ref stationarity_transforms) |
+| Structure, validate, transform, impute, or simulate data | `TimeSeriesData`, `PanelData`, `CrossSectionData`, `load_example`, `scale_data`, `apply_tcode`, `impute_data`, `dgp_*` | [Time Series Containers](@ref time_series_data), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Stationarity Transformations](@ref stationarity_transforms), [Missing Data Imputation](@ref missing_data_imputation) |
 | Decompose, model, or forecast one time series | `filter_hp`, `filter_x13`, `estimate_arima`, `estimate_statespace`, `estimate_garch`, `estimate_ms_ar` | [Hodrick-Prescott Filtering](@ref hp_filter), [ARIMA Models](@ref arima), [Standard GARCH Models](@ref arch_garch) |
 | Estimate joint macro dynamics or dynamic causal paths | `estimate_var`, `estimate_bvar`, `estimate_vecm`, `estimate_lp`, `estimate_factors`, `estimate_dcc` | [Reduced-Form Vector Autoregression](@ref var), [Linear Local Projections](@ref lp_standard), [Static Factor Models](@ref static_factors) |
 | Identify structural shocks and trace transmission | `identify_cholesky`, `identify_sign`, `identify_proxy`, `identify_student_t`, `estimate_svarma`, `irf`, `fevd` | [Zero-Restriction SVAR](@ref svar_zero_restrictions), [Non-Gaussian SVAR](@ref svar_nongaussian), [Impulse Response Analysis](@ref impulse_responses) |
@@ -21,14 +21,17 @@ This decision-table guide routes an empirical or structural research question to
 
 | Research Task | Entry Points | Manual Page |
 |---|---|---|
-| Store indexed macroeconomic time series with dates and `tcode` | `TimeSeriesData`, `with_dates`, `describe_data`, `diagnose`, `fix` | [Time Series Containers](@ref time_series_data) |
-| Register longitudinal panels with group, time, and DiD cohorts | `xtset`, `PanelData`, `panel_summary`, `group_data`, `panel_lag`, `add_panel_diff` | [Panel Data Containers](@ref panel_data) |
-| Wrap cross-sectional surveys for regression dispatch | `CrossSectionData`, `obs_id`, `dropna`, `keeprows`, `validate_for_model` | [Cross-Section Containers](@ref cross_section_data) |
+| Store indexed macroeconomic time series with dates, `tcode`, and subsetting | `TimeSeriesData`, `with_dates`, `drop_missing`, `subset_data`, `with_vars`, `keep_vars`, `drop_vars`, `rename_vars`, `describe_data`, `diagnose`, `fix` | [Time Series Containers](@ref time_series_data) |
+| Compute gap-safe lags, leads, differences, growth, and rolling stats | `lag_data`, `lead_data`, `diff_data`, `compute_growth`, `rolling_stats`, `rolling_corr`, `cumulate_data`, `compute_ratio` | [Time Series Containers](@ref time_series_data) |
+| Aggregate, disaggregate, align mixed frequencies, and inspect ragged edges | `aggregate_frequency`, `disaggregate_frequency`, `align_data`, `inspect_ragged_edge`, `trim_ragged_edge`, `extract_balanced`, `pad_horizon` | [Time Series Containers](@ref time_series_data) |
+| Register longitudinal panels with lags, FE/FOD transforms, collapsing, and events | `xtset`, `PanelData`, `panel_summary`, `group_data`, `panel_lag`, `add_panel_diff`, `cross_section_at`, `collapse_panel`, `transform_within`, `transform_between`, `transform_fod`, `add_mundlak_means`, `add_event_time`, `make_event_indicators` | [Panel Data Containers](@ref panel_data) |
+| Wrap cross-sectional surveys with labels, weights, dummies, and binning | `CrossSectionData`, `obs_id`, `obs_labels`, `with_obs_labels`, `with_weights`, `encode_dummies`, `add_interactions`, `add_polynomials`, `bin_quantiles`, `dropna`, `keeprows`, `validate_for_model` | [Cross-Section Containers](@ref cross_section_data) |
 | Convert containers or results via `Tables.jl` and export CSV | `Tables.columns`, `DataFrame`, `write_csv`, `to_matrix`, `to_vector` | [Tabular Interoperability](@ref tables_interoperability) |
-| Load bundled US and macro time-series benchmarks | `load_example(:fred_md \| :fred_qd \| :mp_shocks \| :denmark \| :gnp_hamilton \| :nile)` | [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets) |
-| Load bundled cross-country, micro, causal, and IO benchmarks | `load_example(:pwt \| :ddcg \| :mpdta \| :grunfeld \| :mroz \| :stackloss \| :wiot)` | [Panel Benchmark Datasets](@ref panel_datasets) |
-| Apply or invert FRED transformation codes and container filters | `apply_tcode`, `inverse_tcode`, `apply_filter` | [Stationarity Transformations](@ref stationarity_transforms) |
-| Repair missing values, ragged edges, or unbalanced panels | `diagnose`, `fix`, `balance_series`, `balance_panel` | [Missing Data Imputation](@ref missing_data_imputation) |
+| Load bundled US and macro time-series benchmarks | `load_example(:fred_md \| :fred_qd \| :frb_daily \| :us_nsa \| :us_nsa_q \| :mp_shocks \| :denmark \| :gnp_hamilton \| :nile)` | [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets) |
+| Load bundled cross-country, micro, causal, spatial, and IO benchmarks | `load_example(:pwt \| :ddcg \| :mpdta \| :grunfeld \| :nls_wages \| :mroz \| :stackloss \| :head_start_rd \| :us_counties \| :bea_io \| :wiod_mrio \| :wiot)` | [Panel Benchmark Datasets](@ref panel_datasets) |
+| Apply, compose, or invert FRED codes, scalers, detrenders, and index rebasing | `apply_tcode`, `inverse_tcode`, `apply_filter`, `DataTransform`, `scale_data`, `demean_data`, `detrend_data`, `rebase_index`, `transform_tcode`, `compose_transforms`, `apply_transform`, `invert_transform` | [Stationarity Transformations](@ref stationarity_transforms) |
+| Screen, clean, winsorize, or trim macroeconomic outliers | `OutlierDiagnostic`, `detect_outliers`, `clean_outliers`, `winsorize_data`, `trim_data` | [Missing Data Imputation](@ref missing_data_imputation) |
+| Diagnose missingness, test MCAR, and run single or Rubin multiple imputation | `diagnose`, `fix`, `diagnose_missing`, `test_mcar`, `impute_data`, `impute_multiple`, `pool_mi`, `test_wald_mi`, `balance_series`, `balance_panel` | [Missing Data Imputation](@ref missing_data_imputation) |
 | Simulate univariate ARIMA, trend-cycle, volatility, or regime DGPs | `dgp_arima`, `dgp_trend_cycle`, `dgp_garch_family`, `dgp_sv`, `dgp_regime_switching` | [Time Series Data Generators](@ref dgp_time_series) |
 | Simulate multivariate VAR, SVAR, VECM, factor, or LP systems | `dgp_var`, `dgp_nongaussian_var`, `dgp_ssvarma`, `dgp_vecm`, `dgp_dynamic_factors`, `true_var_irf` | [Multivariate System Generators](@ref dgp_multivariate) |
 | Simulate cross-section, panel, staggered DiD, or GMM designs | `dgp_cross_section`, `dgp_panel`, `dgp_staggered_did`, `dgp_gmm`, `true_logit_ame` | [Cross-Sectional Causal Generators](@ref dgp_cross_sectional) |
@@ -48,7 +51,7 @@ This decision-table guide routes an empirical or structural research question to
 | Fit ARMA/ARIMA models with automatic lag selection | `estimate_ar`, `estimate_arma`, `estimate_arima`, `auto_arima` | [ARIMA Models](@ref arima) |
 | Model seasonal autoregressive-moving-average series | `estimate_sarima`, `auto_sarima` | [Seasonal ARIMA Models](@ref sarima) |
 | Estimate fractional integration and long-memory persistence | `estimate_arfima`, `test_gph`, `test_local_whittle` | [Fractional Integration Models](@ref arfima) |
-| Estimate unobserved-components state-space or TVP models | `estimate_statespace`, `estimate_local_level`, `estimate_local_linear_trend`, `estimate_tvp_reg` | [Unobserved Components Models](@ref unobserved_components) |
+| Estimate unobserved-components, Basic Structural, or TVP state-space models and simulate latent draws | `estimate_statespace`, `estimate_local_level`, `estimate_local_linear_trend`, `estimate_basic_structural`, `estimate_tvp_reg`, `kalman_simulation_smoother` | [Unobserved Components Models](@ref unobserved_components) |
 | Fit baseline ARCH and GARCH conditional volatility | `estimate_arch`, `estimate_garch` | [Standard GARCH Models](@ref arch_garch) |
 | Capture asymmetric leverage in conditional variance | `estimate_egarch`, `estimate_gjr_garch`, `estimate_aparch` | [Asymmetric GARCH Models](@ref asymmetric_garch) |
 | Model integrated, component, or fractionally integrated volatility | `estimate_igarch`, `estimate_cgarch`, `estimate_figarch`, `estimate_fiegarch` | [Long-Memory Volatility Models](@ref long_memory_garch) |
@@ -169,25 +172,30 @@ This decision-table guide routes an empirical or structural research question to
 | Extend the compiler with custom blocks, traits, or IR passes | `AbstractBlock`, `AbstractBlockCapability`, `AbstractIRPass` | [Custom Model Extensions](@ref extending_blocks) |
 | Compute steady states and first-order linear rational-expectations solutions | `steady_state`, `linearize`, `solve(..., Perturbation(; order=1))`, `gensys`, `klein` | [First-Order Linear Perturbation](@ref first_order_perturbation) |
 | Compute order 2–3 pruned perturbation solutions and risk adjustments | `solve(..., Perturbation(; order=2 \| 3))`, `pruned_state_space` | [Higher-Order Pruned Perturbation](@ref higher_order_perturbation) |
+| Perturb recursive Epstein–Zin preferences for risk premia | `@model`, `@optimize`, `EpsteinZin`, `solve(..., Perturbation(; order=2 \| 3))` | [Recursive Preference Perturbation](@ref epstein_zin_perturbation) |
 | Audit ABCD invertibility, fundamentalness, and shock recoverability | `to_abcd`, `check_invertibility`, `shock_recoverability` | [State-Space Invertibility Diagnostics](@ref abcd_invertibility) |
 | Solve global nonlinear models with Chebyshev or Smolyak projection | `collocation_solver`, `pfi_solver` | [Spectral Projection Solvers](@ref spectral_projection) |
 | Solve global dynamic programs via VFI or DCEGM | `vfi_solver`, `dcegm_solve` | [Discrete Dynamic Programming](@ref discrete_dynamic_programming) |
 | Solve occasionally binding constraints such as the ZLB | `occbin_solve`, `occbin_irf` | [Occasionally Binding Constraints](@ref occbin) |
 | Solve deterministic nonlinear transition paths under perfect foresight | `transition`, `perfect_foresight` | [Deterministic Perfect Foresight](@ref perfect_foresight) |
-| Specify and solve heterogeneous household, firm, or bank blocks | `@agent`, `Presets.krusell_smith`, `Presets.khan_thomas`, `Presets.bewley_banks` | [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks) |
-| Compute sequence-space GE Jacobians and HANK impulse responses | `solve(..., SSJ())`, `Presets.one_asset_hank`, `Presets.two_asset_hank` | [Sequence-Space General Equilibrium](@ref sequence_space_jacobian) |
-| Solve HA dynamics via Reiter reduction, Krusell–Smith, or Winberry | `Reiter()`, `KrusellSmith()`, `estimate_winberry` | [Parametric Distribution Dynamics](@ref parametric_density_dynamics) |
-| Solve continuous-time HJB–KFE economies and MIT shocks | `Presets.continuous_aiyagari`, `Presets.kmv_two_asset`, `steady_state`, `transition` | [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha) |
-| Solve Blanchard perpetual-youth OLG economies | `Presets.blanchard_olg`, `steady_state`, `transition` | [Perpetual-Youth OLG Models](@ref perpetual_youth_olg) |
-| Solve finite-cohort Auerbach–Kotlikoff life-cycle OLG transitions | `Presets.lifecycle_olg`, `steady_state`, `transition` | [Finite-Cohort Life-Cycle OLG](@ref lifecycle_olg) |
+| Specify and solve heterogeneous household, firm, or bank blocks | `@agent`, `@block`, `Economy`, `steady_state`, `Presets.krusell_smith`, `Presets.khan_thomas`, `Presets.bewley_banks` | [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks) |
+| Compute sequence-space GE Jacobians and HANK impulse responses | `@agent`, `@block`, `Economy`, `economy_ssj_jacobian`, `solve(..., SSJ())`, `Presets.one_asset_hank`, `Presets.two_asset_hank` | [Sequence-Space General Equilibrium](@ref sequence_space_jacobian) |
+| Solve HA dynamics via Reiter reduction, Krusell–Smith, or Winberry | `@agent`, `Economy`, `Reiter()`, `KrusellSmith()`, `estimate_winberry` | [Parametric Distribution Dynamics](@ref parametric_density_dynamics) |
+| Solve continuous-time HJB–KFE economies and MIT shocks | `@agent`, `@block`, `Economy`, `steady_state`, `transition`, `solve(..., SSJ())`, `Presets.continuous_aiyagari`, `Presets.kmv_two_asset` | [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha) |
+| Build Diamond–Mortensen–Pissarides and NK labor-search blocks | `@block`, `Economy`, `cobb_douglas_matching_block`, `drw_matching_block`, `dmp_labor_flow_block`, `dmp_job_creation_block` | [Labor Search Economies](@ref search_matching_labor) |
+| Solve Arellano sovereign default and endogenous debt-pricing economies | `EndogenousPricingBlock`, `Economy`, `ArellanoCost`, `sovereign_moments`, `debt_laffer_curve`, `default_event_study` | [Sovereign Default Pricing](@ref sovereign_default) |
+| Solve Blanchard perpetual-youth OLG economies | `@model`, `Economy`, `steady_state`, `solve`, `transition`, `Presets.blanchard_olg` | [Perpetual-Youth OLG Models](@ref perpetual_youth_olg) |
+| Solve finite-cohort Auerbach–Kotlikoff life-cycle OLG transitions | `@agent`, `@block`, `Economy`, `lifecycle_survival`, `lifecycle_income`, `steady_state`, `transition`, `Presets.lifecycle_olg` | [Finite-Cohort Life-Cycle OLG](@ref lifecycle_olg) |
 | Solve steady-state Sims LQG rational-inattention filtering | `solve_ri_kalman`, `RationalInattentionProblem`, `to_state_space` | [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention) |
 | Solve multi-block Maćkowiak–Wiederholt GE attention allocation | `@information`, `Shannon`, `solve_mw_attention` | [General-Equilibrium Attention](@ref equilibrium_attention) |
 | Solve Afrouzi–Yang dynamic RI transitions and test CG rigidity | `solve_ri_transition`, `estimate_ri`, `test_coibion_gorodnichenko` | [Dynamic Rational Inattention](@ref dynamic_attention) |
+| Solve Mankiw–Reis sticky-information cohorts and Whittle likelihood | `@model`, `StickyInformation`, `solve_sticky_info`, `whittle_loglikelihood` | [Sticky-Information Dynamics](@ref sticky_information) |
+| Solve exogenous dispersed-information and GE noisy-signal equilibria | `@model`, `DispersedInfo`, `solve_dispersed_info`, `solve_ge_ri` | [Dispersed-Information Equilibrium](@ref dispersed_information) |
 | Estimate structural parameters via Kalman MLE, mode, or smoother | `@observe`, `@priors`, `EstimationProblem`, `estimate_mode`, `estimate(..., MLE())`, `smoother` | [State-Space Likelihood Estimation](@ref state_space_likelihood) |
 | Sample linear or nonlinear DSGE posteriors via SMC, SMC², or RWMH | `estimate(..., SMC())`, `estimate(..., SMC2())`, `estimate(..., RWMH())`, `particle_smoother` | [Sequential Monte Carlo Estimation](@ref sequential_monte_carlo) |
 | Bridge DSGE priors and reduced-form VARs via DSGE-VAR(``\lambda``) | `dsge_var_prior`, `select_dsge_var_lambda`, `estimate(..., DSGEVAR())` | [DSGE-VAR Prior Estimation](@ref dsge_var) |
 | Estimate structural models by IRF matching or analytical GMM | `estimate(..., IRFMatching())`, `estimate_irf_matching`, `estimate(..., AnalyticalGMM())` | [Impulse-Response Minimum-Distance Estimation](@ref impulse_response_matching) |
-| Compute McKay–Wolf policy-rule counterfactuals and behavioral adjustments | `policy_causal_effects`, `counterfactual_rule`, `optimal_policy`, `apply_behavioral` | [Sequence-Space Policy Counterfactuals](@ref sequence_space_counterfactuals) |
+| Compute McKay–Wolf policy-rule counterfactuals, ZLB paths, modesty tests, and Lucas wedges | `policy_causal_effects`, `counterfactual_rule`, `optimal_policy`, `stack_rules`, `test_modesty`, `lucas_wedge_decomposition`, `apply_behavioral` | [Sequence-Space Policy Counterfactuals](@ref sequence_space_counterfactuals) |
 | Conduct Barnichon–Mesters optimal policy perturbation tests | `estimate_opp`, `constrained_opp`, `opp_sequence` | [Optimal Policy Perturbations](@ref optimal_policy_perturbations) |
 | Perform Caravello–McKay–Wolf multi-model robust counterfactuals | `model_average`, `counterfactual_history`, `spanning_diagnostic` | [Multi-Model Robust Counterfactuals](@ref model_bank_counterfactuals) |
 
@@ -205,7 +213,7 @@ This decision-table guide routes an empirical or structural research question to
 | Build Baqaee–Farhi production networks and Domar-weight aggregation | `production_network`, `domar_weights`, `baqaee_farhi` | [Macroeconomic Production Networks](@ref baqaee_farhi_aggregation) |
 | Solve exact nonlinear CES production-network equilibria | `bf_equilibrium`, `bf_elasticities`, `bf_quadratic` | [Nonlinear Network Equilibrium](@ref nonlinear_network_equilibrium) |
 | Decompose markup wedges and allocative efficiency losses | `bf_wedge_decomp`, `bf_misallocation` | [Distorted Network Misallocation](@ref network_misallocation) |
-| Download OECD ICIO, WIOD, EXIOBASE 3, and GLORIA archives and parse ICIO, WIOD, or generic tables | `list_io_sources`, `download_io`, `parse_io`, `parse_icio`, `parse_wiod` | [Official Input-Output Databases](@ref official_io_databases) |
+| Load bundled BEA/WIOD tables, download OECD ICIO, WIOD, EXIOBASE 3, and GLORIA archives, and parse IO tables | `load_example(:bea_io \| :wiod_mrio)`, `list_io_sources`, `download_io`, `parse_io`, `parse_icio`, `parse_wiod` | [Official Input-Output Databases](@ref official_io_databases) |
 | Balance positive or signed transaction matrices via RAS and GRAS | `ras`, `gras`, `io_balance` | [Biproportional Matrix Balancing](@ref matrix_balancing) |
 
 ## Runtime Infrastructure

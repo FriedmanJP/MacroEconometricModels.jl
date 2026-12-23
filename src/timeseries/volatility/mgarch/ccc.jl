@@ -165,6 +165,9 @@ correlation, so there is no second-stage optimization.
 - `Y`: T×n matrix of returns (columns are series).
 - `p::Int=1`, `q::Int=1`: GARCH / ARCH orders for every margin.
 
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
 # Examples
 ```julia
 m = estimate_ccc(Y)
@@ -172,8 +175,10 @@ m = estimate_ccc(Y)
 R = correlations(m)     # constant correlation broadcast across t
 ```
 """
-function estimate_ccc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1) where {T<:AbstractFloat}
+function estimate_ccc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
+                      dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     Ymat, Tn, n = _mgarch_validate(Y)
+    dts = _coerce_model_dates(dates; len=Tn)
     margins, mu, D, z, resid = _fit_margins(Ymat, p, q)
 
     Qbar = _uncentered_Q(z)
@@ -187,7 +192,7 @@ function estimate_ccc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1) where {T<:Abstra
 
     MGARCHModel{T}(Ymat, mu, margins, H, R, R, T[], String[],
                    fill(T(NaN), 0, 0), loglik, aic_val, bic_val,
-                   :ccc, :none, :none, converged, n)
+                   :ccc, :none, :none, converged, n, dts)
 end
 
-estimate_ccc(Y::AbstractMatrix, p::Int=1, q::Int=1) = estimate_ccc(Float64.(Y), p, q)
+estimate_ccc(Y::AbstractMatrix, p::Int=1, q::Int=1; kwargs...) = estimate_ccc(Float64.(Y), p, q; kwargs...)

@@ -212,6 +212,7 @@ where:
 - `acceptance_rate::T` — MCMC/SMC acceptance rate (`1` for direct/dogmatic samplers)
 - `dsge_prior::DSGEVARPrior{T}` — reference [`DSGEVARPrior`](@ref) (evaluated at fixed ``\\theta`` or posterior mean/HPD ``\\theta``)
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest recording seed and settings
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
@@ -237,6 +238,7 @@ struct DSGEVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     log_posterior::Union{Nothing,Vector{T}}
     acceptance_rate::T
     dsge_prior::DSGEVARPrior{T}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 
     function DSGEVARPosterior{T}(
@@ -257,7 +259,8 @@ struct DSGEVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
         log_posterior::Union{Nothing,AbstractVector},
         acceptance_rate::Real,
         dsge_prior::DSGEVARPrior{T},
-        manifest::Union{ReproManifest,Nothing}=nothing,
+        dates::Union{Nothing,AbstractVector},
+        manifest::Union{ReproManifest,Nothing},
     ) where {T<:AbstractFloat}
         Bd = Array{T,3}(B_draws)
         Sd = Array{T,3}(Sigma_draws)
@@ -269,6 +272,7 @@ struct DSGEVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
         pnames = isempty(param_names) ? Symbol[] : Symbol[Symbol(s) for s in param_names]
         td = theta_draws === nothing ? nothing : Matrix{T}(theta_draws)
         lp = log_posterior === nothing ? nothing : Vector{T}(log_posterior)
+        dts = _coerce_model_dates(dates; len=size(dat, 1))
 
         n_draws >= 1 || throw(ArgumentError("n_draws must be >= 1; got $n_draws"))
         p >= 1 || throw(ArgumentError("p must be >= 1; got $p"))
@@ -290,9 +294,35 @@ struct DSGEVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
 
         new{T}(Bd, Sd, B0d, T(lambda), T(log_marginal_likelihood),
                n_draws, p, n, dat, msym, vn, sn, td, pnames, lp, T(acceptance_rate),
-               dsge_prior, manifest)
+               dsge_prior, dts, manifest)
     end
 end
+
+DSGEVARPosterior{T}(
+    B_draws::AbstractArray{<:Real,3},
+    Sigma_draws::AbstractArray{<:Real,3},
+    B0_draws::AbstractArray{<:Real,3},
+    lambda::Real,
+    log_marginal_likelihood::Real,
+    n_draws::Int,
+    p::Int,
+    n::Int,
+    data::AbstractMatrix,
+    method::Union{Symbol,AbstractString},
+    varnames::AbstractVector,
+    shock_names::AbstractVector,
+    theta_draws::Union{Nothing,AbstractMatrix},
+    param_names::AbstractVector,
+    log_posterior::Union{Nothing,AbstractVector},
+    acceptance_rate::Real,
+    dsge_prior::DSGEVARPrior{T},
+    manifest::Union{ReproManifest,Nothing}=nothing,
+) where {T<:AbstractFloat} = DSGEVARPosterior{T}(
+    B_draws, Sigma_draws, B0_draws, lambda, log_marginal_likelihood,
+    n_draws, p, n, data, method, varnames, shock_names,
+    theta_draws, param_names, log_posterior, acceptance_rate,
+    dsge_prior, nothing, manifest,
+)
 
 # =============================================================================
 # Internal Helpers (_dsgevar_*)
@@ -979,6 +1009,7 @@ where:
 - `step_scale::Real=0.05`: proposal step scale in unconstrained parameter space for `:rwmh` (joint mode)
 - `solver::Symbol=:gensys`: DSGE linear rational-expectations solver (`:gensys`, `:blanchard_kahn`, `:klein`, etc.; joint mode)
 - `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to `solve` (joint mode)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
@@ -998,6 +1029,7 @@ function estimate_dsge_var(
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     threaded::Bool=true,
+    dates::Union{Nothing,AbstractVector}=nothing,
 )
     _validate_data(Y, "Y")
     p >= 1 || throw(ArgumentError("Lag order p must be >= 1; got $p"))
@@ -1030,7 +1062,8 @@ function estimate_dsge_var(
                                          logml_val=logml_val,
                                          threaded=threaded,
                                          rng=rng,
-                                         seed=seed)
+                                         seed=seed,
+                                         dates=dates)
 end
 
 function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
@@ -1038,7 +1071,8 @@ function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
                                        logml_val::Union{Nothing,Real}=nothing,
                                        threaded::Bool=true,
                                        rng::AbstractRNG=Random.default_rng(),
-                                       seed::Union{Integer,Nothing}=nothing)
+                                       seed::Union{Integer,Nothing}=nothing,
+                                       dates::Union{Nothing,AbstractVector}=nothing)
     T = promote_type(eltype(prior.Gamma_yy), float(eltype(Y)))
     WT = promote_type(T, Float64)
     n = length(prior.obs_names)
@@ -1139,7 +1173,7 @@ function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
         n_draws, p, n, Matrix{T}(Y),
         method_sym, copy(prior_T.obs_names), copy(prior_T.shock_names),
         nothing, Symbol[], nothing, one(T),
-        prior_T, manifest,
+        prior_T, dates, manifest,
     )
 end
 
@@ -1344,6 +1378,7 @@ function _dsgevar_joint_from_evaluator(
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     threaded::Bool=true,
+    dates::Union{Nothing,AbstractVector}=nothing,
 ) where {T<:AbstractFloat,WT<:AbstractFloat}
     d = length(param_names)
 
@@ -1615,7 +1650,7 @@ function _dsgevar_joint_from_evaluator(
         n_draws, p, n, Matrix{T}(Y),
         method, copy(ref_prior.obs_names), copy(ref_prior.shock_names),
         Matrix{T}(theta_draws_w), copy(param_names), Vector{T}(log_post_w),
-        T(acc_rate_w), ref_prior, manifest,
+        T(acc_rate_w), ref_prior, dates, manifest,
     )
 end
 
@@ -1638,6 +1673,7 @@ function estimate_dsge_var(
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     threaded::Bool=true,
+    dates::Union{Nothing,AbstractVector}=nothing,
 ) where {Ts<:AbstractFloat}
     _dsgevar_check_spec_estimable(spec)
     _validate_data(Y, "Y")
@@ -1759,7 +1795,7 @@ function estimate_dsge_var(
         method=method, include_intercept=include_intercept,
         n_draws=n_draws, burnin=burnin, n_particles=n_particles,
         step_scale=step_scale, solver_name=String(solver),
-        rng=rng, seed=seed, threaded=threaded)
+        rng=rng, seed=seed, threaded=threaded, dates=dates)
 end
 
 # =============================================================================
@@ -1778,6 +1814,7 @@ function _to_bvar_posterior(post::DSGEVARPosterior{T}) where {T<:AbstractFloat}
         :dsge_var,
         post.method,
         post.varnames;
+        dates=post.dates,
         manifest=post.manifest,
     )
 end
@@ -2076,21 +2113,29 @@ function historical_decomposition(
     post::DSGEVARPosterior{T},
     horizon::Int=0;
     method::Symbol=(size(post.B0_draws, 3) == post.n ? :dsge_qr : :cholesky),
-    data::AbstractMatrix=Matrix{T}(undef, 0, 0),
+    data::Union{AbstractMatrix,TimeSeriesData}=Matrix{T}(undef, 0, 0),
     quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
     central::Symbol=:mean,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng(),
     threaded::Bool=true,
+    dates::Union{Nothing,AbstractVector}=nothing,
     kwargs...,
 ) where {T<:AbstractFloat}
     _validate_quantiles(quantiles)
     central in (:mean, :median) || throw(ArgumentError(
         "central must be :mean or :median; got :$central"))
+    raw_data_mat = data isa TimeSeriesData ? to_matrix(data) : data
+    eff_in_dates = dates !== nothing ? dates :
+                   (data isa TimeSeriesData ? _ts_dates(data) : post.dates)
     if method !== :dsge_qr
-        return historical_decomposition(_to_bvar_posterior(post), horizon;
-                                        data=data, method=method, quantiles=quantiles,
+        bpost = _to_bvar_posterior(post)
+        if eff_in_dates !== nothing && bpost.dates === nothing
+            bpost = _attach_dates(bpost, _coerce_model_dates(eff_in_dates))
+        end
+        return historical_decomposition(bpost, horizon;
+                                        data=raw_data_mat, method=method, quantiles=quantiles,
                                         point_estimate=central,
                                         shock_names=shock_names, seed=seed, rng=rng,
                                         threaded=threaded, kwargs...)
@@ -2102,7 +2147,7 @@ function historical_decomposition(
         "historical_decomposition with method=:dsge_qr requires a square system (n_shocks == n); " *
         "got n=$n observables and m=$m shocks. Use method=:cholesky instead."))
 
-    use_data = isempty(data) ? post.data : Matrix{T}(data)
+    use_data = isempty(raw_data_mat) ? post.data : Matrix{T}(raw_data_mat)
     isempty(use_data) && throw(ArgumentError("Data required for historical decomposition"))
     p = post.p
     T_eff = size(use_data, 1) - p
@@ -2206,10 +2251,26 @@ function historical_decomposition(
         copy(post.shock_names)
     end
 
+    hd_dts = if eff_in_dates !== nothing
+        coerced = _coerce_model_dates(eff_in_dates)
+        if coerced === nothing
+            nothing
+        elseif length(coerced) == size(use_data, 1)
+            coerced[(p + 1):end]
+        elseif length(coerced) == T_eff
+            coerced
+        else
+            nothing
+        end
+    else
+        nothing
+    end
+
     result = BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
         copy(post.varnames), snames, q_vec, :dsge_qr,
-        n_req, valid, n_req - valid,
+        n_req, valid, n_req - valid;
+        dates=hd_dts,
     )
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => "dsge_qr")))

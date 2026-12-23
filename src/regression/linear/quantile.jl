@@ -1048,10 +1048,10 @@ StatsAPI.predict(m::QuantileRegModel) = StatsAPI.fitted(m)
 # =============================================================================
 
 function Base.show(io::IO, m::QuantileRegModel{T}) where {T}
-    ts = join(string.(round.(m.taus; digits=3)), ", ")
+    ts = join([_fmt(t; digits=3) for t in m.taus], ", ")
     print(io, "QuantileRegModel{$T}: n=$(m.n_obs), k=$(size(m.X, 2)), tau=[$ts], se=:$(m.se_type)")
     if !all(m.converged)
-        nonconv = join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ")
+        nonconv = join([_fmt(t; digits=3) for t in m.taus[.!m.converged]], ", ")
         print(io, " [WARNING: did not converge at tau = $nonconv]")
     end
     get(io, :repro, false) === true && m.manifest !== nothing && println(io)
@@ -1072,7 +1072,7 @@ function report(io::IO, m::QuantileRegModel{T};
                m.se_type === :sandwich ? "Powell kernel (sandwich)" : "xy-pair bootstrap"
     banner = all(m.converged) ? nothing :
         "WARNING: Quantile regression did not converge at tau = " *
-        join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ") * "."
+        join([_fmt(t; digits=3) for t in m.taus[.!m.converged]], ", ") * "."
     left_pairs = Pair{String,Any}[
         "Estimator"   => "Quantile Regression (Koenker–Bassett)",
         "Std. errors" => se_label,
@@ -1081,14 +1081,15 @@ function report(io::IO, m::QuantileRegModel{T};
     right_pairs = Pair{String,Any}[
         "Number of obs" => n,
         "Coefficients"  => k,
-        "Quantiles"     => join(string.(round.(m.taus; digits=3)), ", "),
+        "Quantiles"     => join([_fmt(t; digits=3) for t in m.taus], ", "),
     ]
     _estimation_header(io, "Quantile Regression (Koenker-Bassett)",
                        left_pairs, right_pairs; banner_warning=banner)
     for (j, t) in enumerate(m.taus)
+        t_s = _fmt(t; digits=3)
         m.converged[j] || _show_note(io,
-            "WARNING: Quantile regression at tau = $(round(t; digits=3)) did not converge; results may be unreliable.")
-        _coef_table(io, "tau = $(round(t; digits=3))  (loss = $(_fmt(m.objective[j]; digits=4)), " *
+            "WARNING: Quantile regression at tau = $(t_s) did not converge; results may be unreliable.")
+        _coef_table(io, "tau = $(t_s)  (loss = $(_fmt(m.objective[j]; digits=4)), " *
                         "pseudo R1 = $(_fmt(m.pseudo_r2[j]; digits=4)))",
                     _display_intercept.(m.varnames), Vector{T}(m.beta[:, j]),
                     Vector{T}(m.stderr[:, j]);

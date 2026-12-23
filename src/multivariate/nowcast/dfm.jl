@@ -37,6 +37,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 - `max_iter::Int=100` — maximum EM iterations
 - `tol::Union{Nothing,Real}=nothing` — convergence threshold (relative log-likelihood change; default `1e-4`)
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastDFM{T}` with smoothed data, factors, and state-space parameters.
@@ -49,7 +50,21 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
                      max_iter::Int=100, tol::Union{Nothing,Real}=nothing,
-                     dates::Union{Nothing,Vector{String}}=nothing)
+                     dates::Union{Nothing,AbstractVector}=nothing,
+                     varnames::Union{Nothing,Vector{String}}=nothing)
+    return _estimate_nowcast_dfm_core(Y, nM, nQ; r=r, p=p, idio=idio,
+                                      blocks=blocks, max_iter=max_iter, tol=tol,
+                                      dates=dates, varnames=varnames, strict_init=true)
+end
+
+function _estimate_nowcast_dfm_core(Y::AbstractMatrix, nM::Int, nQ::Int;
+                     r::Int=2, p::Int=1, idio::Symbol=:ar1,
+                     blocks::Union{Matrix{Int},Nothing}=nothing,
+                     max_iter::Int=100, tol::Union{Nothing,Real}=nothing,
+                     dates::Union{Nothing,AbstractVector}=nothing,
+                     varnames::Union{Nothing,Vector{String}}=nothing,
+                     strict_init::Bool=true,
+                     warn_nonconvergence::Bool=true)
     T_obs, N = size(Y)
     nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
     nQ >= 0 || throw(ArgumentError("nQ must be >= 0, got $nQ"))
@@ -93,7 +108,8 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     i_idio = vcat(i_idio_M, i_idio_Q)
 
     # Initialize state-space matrices
-    A, C, Q, R, Z_0, V_0 = _dfm_init_cond(xNaN, r, p, blocks, nQ, i_idio, idio)
+    A, C, Q, R, Z_0, V_0 = _dfm_init_cond(xNaN, r, p, blocks, nQ, i_idio, idio;
+                                          strict_init=strict_init)
 
     # EM iterations (Monotone SQUAREM wrapping exact EM; Varadhan & Roland 2008)
     y_t = xNaN'  # N × T_obs
@@ -196,10 +212,14 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
         end
     end
 
-    converged || _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
+    dts = _coerce_model_dates(dates; len=T_obs)
+    vns = varnames === nothing ? nothing : (length(varnames) == N ? Vector{String}(varnames) :
+          throw(ArgumentError("varnames length ($(length(varnames))) must match N ($N)")))
+    (converged || !warn_nonconvergence) ||
+        _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
     NowcastDFM{Tf}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
                    r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat,
-                   converged, n_iter, dates === nothing ? nothing : copy(dates))
+                   converged, n_iter, dts, vns)
 end
 
 # =============================================================================
@@ -232,7 +252,8 @@ monthly loadings, quarterly loadings with [1 2 3 2 1] constraint,
 and idiosyncratic AR(1) initialization.
 """
 function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
-                        nQ::Int, i_idio::Vector{Int}, idio::Symbol) where {T<:AbstractFloat}
+                        nQ::Int, i_idio::Vector{Int}, idio::Symbol;
+                        strict_init::Bool=true) where {T<:AbstractFloat}
     T_obs, N = size(xNaN)
     nM = N - nQ
     n_blocks = size(blocks, 2)
@@ -320,27 +341,37 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
                 end
                 rtol_f = T === Float64 ? 1e-10 : Float64(max(T(1e-10), T(100) * eps(T)))
                 sv_f = svdvals(Matrix{Float64}(X_f))
-                if size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
-                   !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
-                    c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
-                    throw(SingularSystemError(
-                        "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
-                        cond=c_f,
-                    ))
+                singular_f = size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
+                             !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
+                B_f = if singular_f
+                    if strict_init
+                        c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
+                        throw(SingularSystemError(
+                            "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
+                            cond=c_f,
+                        ))
+                    end
+                    (X_f' * X_f + T(1e-4) * I(size(X_f, 2))) \ (X_f' * Y_f)
+                else
+                    XtX_f = X_f' * X_f
+                    _singular_guard(
+                        () -> XtX_f \ (X_f' * Y_f),
+                        XtX_f,
+                        "nowcast_dfm",
+                        "initial factor VAR design matrix X_f'X_f is singular",
+                    )
                 end
-                XtX_f = X_f' * X_f
-                B_f = _singular_guard(
-                    () -> XtX_f \ (X_f' * Y_f),
-                    XtX_f,
-                    "nowcast_dfm",
-                    "initial factor VAR design matrix X_f'X_f is singular",
-                )
                 # Whiten F0 so factor VAR innovation covariance is exactly I_{n_f}
                 res_f = Y_f - X_f * B_f
                 Q_f0 = (res_f' * res_f) / T(size(res_f, 1))
                 Q_f0 = T(0.5) * (Q_f0 + Q_f0')
                 ev_f = eigen(Symmetric(Q_f0))
-                W_f = ev_f.vectors * Diagonal(one(T) ./ sqrt.(max.(ev_f.values, T(1e-4)))) * ev_f.vectors'
+                ev_scales = if strict_init
+                    one(T) ./ sqrt.(max.(ev_f.values, T(1e-4)))
+                else
+                    T[v > T(1e-10) ? one(T) / sqrt(max(v, T(1e-4))) : one(T) for v in ev_f.values]
+                end
+                W_f = ev_f.vectors * Diagonal(ev_scales) * ev_f.vectors'
                 F0[:, 1:n_f] = F0[:, 1:n_f] * W_f
 
                 Y_fw = F0[(p + 1):end, 1:n_f]

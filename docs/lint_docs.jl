@@ -409,6 +409,69 @@ const GRAMMAR_SKELETON = [
     "References",
 ]
 
+function _ast_import_has_mem(arg)::Bool
+    arg isa Expr || return false
+    if (arg.head === :(:) || arg.head === :as) && !isempty(arg.args)
+        return _ast_import_has_mem(arg.args[1])
+    elseif arg.head === :(.) && !isempty(arg.args)
+        return arg.args[1] === :MacroEconometricModels
+    end
+    return false
+end
+
+function _ast_contains_import(ex, heads::Tuple{Vararg{Symbol}}, mem_only::Bool)::Bool
+    ex isa Expr || return false
+    if ex.head in heads
+        return mem_only ? any(_ast_import_has_mem, ex.args) : true
+    end
+    if ex.head in (:toplevel, :block)
+        for a in ex.args
+            _ast_contains_import(a, heads, mem_only) && return true
+        end
+    end
+    return false
+end
+
+function _parse_clean_block(b::CodeBlock)
+    raw = join([p[2] for p in b.lines], "\n")
+    parsed = try
+        Meta.parseall(raw)
+    catch
+        return nothing, raw
+    end
+    bad = (parsed isa Expr && (parsed.head === :error || parsed.head === :incomplete)) ||
+          (parsed isa Expr && parsed.head === :toplevel &&
+           any(a -> a isa Expr && (a.head === :error || a.head === :incomplete), parsed.args))
+    return (bad ? nothing : parsed), raw
+end
+
+function _has_package_import(b::CodeBlock; require_mem::Bool=false)::Bool
+    parsed, raw = _parse_clean_block(b)
+    if parsed !== nothing
+        return _ast_contains_import(parsed, (:using, :import), require_mem)
+    end
+    rx = require_mem ? r"^\s*(?:using|import)\s+[^#\n]*\bMacroEconometricModels\b"m :
+                       r"^\s*(?:using|import)\s+[A-Za-z_.]"m
+    return occursin(rx, raw)
+end
+
+function _has_redundant_using_mem(b::CodeBlock)::Tuple{Bool,Int}
+    parsed, raw = _parse_clean_block(b)
+    has_dup = if parsed !== nothing
+        _ast_contains_import(parsed, (:using,), true)
+    else
+        occursin(r"^\s*using\s+.*\bMacroEconometricModels\b"m, raw)
+    end
+    has_dup || return (false, b.startline)
+    for (ln, l) in b.lines
+        if occursin(r"^\s*using\s+[^#\n]*\bMacroEconometricModels\b", l) ||
+           occursin(r";\s*using\s+[^#\n]*\bMacroEconometricModels\b", l)
+            return (true, ln)
+        end
+    end
+    return (true, b.startline)
+end
+
 function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
                                    lines::Vector{String}, blocks::Vector{CodeBlock})
     fpath = "docs/src/" * rel
@@ -416,10 +479,35 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
     pt === :reference && return
     fenced = fenced_line_set(blocks)
 
-    # [LINE_CAP] (R3)
-    if !(pt === :guide && basename(rel) in LINE_CAP_EXEMPT_GUIDES) && length(lines) > 450
-        push!(V, Violation(fpath, length(lines), "LINE_CAP",
-            "page has $(length(lines)) lines (exceeds 450-line cap, R3)"))
+    # [PROSE_BUDGET], [LINE_CAP] & [EXAMPLE_BLOCK_CAP] (R3)
+    if !(pt === :guide && basename(rel) in LINE_CAP_EXEMPT_GUIDES)
+        total_cap = pt === :landing ? 600 : (pt === :method ? 2400 : 2800)
+        if length(lines) > total_cap
+            push!(V, Violation(fpath, length(lines), "LINE_CAP",
+                "$(pt) page has $(length(lines)) lines (exceeds $(total_cap)-line class ceiling, R3)"))
+        end
+        prose_lines = 0
+        for (ln, l) in enumerate(lines)
+            ln in fenced && continue
+            s = strip(l)
+            (isempty(s) || startswith(s, '|') || startswith(s, '#') ||
+             startswith(s, "<!--") || startswith(s, "<div") ||
+             startswith(s, "</div") || startswith(s, "<img") ||
+             startswith(s, "![")) && continue
+            prose_lines += 1
+        end
+        if prose_lines > 450
+            push!(V, Violation(fpath, length(lines), "PROSE_BUDGET",
+                "page has $(prose_lines) narrative prose lines (exceeds 450-line prose budget, R3)"))
+        end
+        for b in blocks
+            b.kind === :example || continue
+            blen = length(b.lines)
+            if blen > 220
+                push!(V, Violation(fpath, b.startline, "EXAMPLE_BLOCK_CAP",
+                    "`@example` block has $(blen) lines (exceeds 220-line readability cap; split into focused `###` subsections, R3)"))
+            end
+        end
     end
 
     # [SKELETON_V2] (R4, R6, R7)
@@ -451,13 +539,52 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
         end
     end
 
-    # [STATIC_REPORT] (R8)
+    # [STATIC_REPORT], [NO_SETUP_BLOCK], [FIRST_BLOCK_PREP] & [VERBOSE_PAIR] (R8)
+    ex_blocks = CodeBlock[]
     for b in blocks
-        b.kind === :julia || continue
-        for (ln, l) in b.lines
-            if occursin(r"\breport\s*\(", l) && !occursin(r"#\s*lint:\s*ignore", l)
-                push!(V, Violation(fpath, ln, "STATIC_REPORT",
-                    "`report()` inside static ```julia block — convert to runnable `@example` (R8)"))
+        if b.kind === :setup
+            push!(V, Violation(fpath, b.startline, "NO_SETUP_BLOCK",
+                "@setup block forbidden — import packages and load/define data visibly inside the first `@example <grp>` block (R8)"))
+        elseif b.kind === :example
+            push!(ex_blocks, b)
+            if isempty(b.name)
+                push!(V, Violation(fpath, b.startline, "FIRST_BLOCK_PREP",
+                    "unnamed ```@example block forbidden — share one named `@example <grp>` sandbox per page (R8)"))
+            end
+            for (ln, l) in b.lines
+                if occursin(r"#\s*hide\s*$", l) && !startswith(strip(l), "#")
+                    push!(V, Violation(fpath, ln, "FIRST_BLOCK_PREP",
+                        "`# hide` forbidden on non-comment code lines inside `@example <grp>` blocks (R8)"))
+                end
+                if occursin(r"\bPair\{|\bPair\[", l) && !occursin(r"#\s*lint:\s*ignore\b", l)
+                    push!(V, Violation(fpath, ln, "VERBOSE_PAIR",
+                        "verbose `Pair{...}[...]` / `Pair[...]` boilerplate in user docs — use first-class keyword arguments, NamedTuples, or plain `[:k => v]` literals"))
+                end
+            end
+        elseif b.kind === :julia
+            for (ln, l) in b.lines
+                if occursin(r"\breport\s*\(", l) && !occursin(r"#\s*lint:\s*ignore", l)
+                    push!(V, Violation(fpath, ln, "STATIC_REPORT",
+                        "`report()` inside static ```julia block — convert to runnable `@example` (R8)"))
+                end
+                if occursin(r"\bPair\{|\bPair\[", l) && !occursin(r"#\s*lint:\s*ignore\b", l)
+                    push!(V, Violation(fpath, ln, "VERBOSE_PAIR",
+                        "verbose `Pair{...}[...]` / `Pair[...]` boilerplate in user docs — use first-class keyword arguments, NamedTuples, or plain `[:k => v]` literals"))
+                end
+            end
+        end
+    end
+    if !isempty(ex_blocks)
+        b1 = ex_blocks[1]
+        if !_has_package_import(b1; require_mem=true)
+            push!(V, Violation(fpath, b1.startline, "FIRST_BLOCK_PREP",
+                "first `@example <grp>` block must explicitly import `MacroEconometricModels` (e.g. `using MacroEconometricModels`) (R8)"))
+        end
+        for bk in ex_blocks[2:end]
+            has_dup, dup_ln = _has_redundant_using_mem(bk)
+            if has_dup
+                push!(V, Violation(fpath, dup_ln, "FIRST_BLOCK_PREP",
+                    "subsequent `@example <grp>` block redundantly repeats `using MacroEconometricModels` — import once in the first `@example <grp>` block (R8)"))
             end
         end
     end
@@ -516,8 +643,9 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
         end
     end
 
-    # [DUP_FIGURE] & [NO_IFRAME] (R10)
+    # [DUP_FIGURE], [NO_IFRAME] & [PLOT_CALL] (R10)
     seen_figs = Dict{String,Int}()
+    light_fig_embeds = Tuple{Int,String}[]
     for (ln, l) in enumerate(lines)
         if occursin(r"<iframe\b[^>]*assets/plots/", l)
             push!(V, Violation(fpath, ln, "NO_IFRAME",
@@ -533,7 +661,59 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
                         "duplicate figure embed `assets/plots/$base` (first seen at line $(seen_figs[base]), R10)"))
                 else
                     seen_figs[base] = ln
+                    if !(ln in fenced) && endswith(base, ".svg") && !endswith(base, "_dark.svg")
+                        push!(light_fig_embeds, (ln, base))
+                    end
                 end
+            end
+        end
+    end
+    if !isempty(light_fig_embeds)
+        plot_call_lines = Int[]
+        for b in ex_blocks
+            for (ln, l) in b.lines
+                code_only = replace(l, r"#.*$" => "")
+                for _ in eachmatch(r"\bplot_result\s*\(", code_only)
+                    push!(plot_call_lines, ln)
+                end
+            end
+            # Check trailing un-suppressed plot_result(...) return value
+            code_stripped = rstrip(join([replace(p[2], r"#.*$" => "") for p in b.lines], "\n"))
+            if !isempty(code_stripped) && !endswith(code_stripped, ';')
+                parsed_b = try
+                    Meta.parseall(join([p[2] for p in b.lines], "\n"); filename=fpath)
+                catch
+                    nothing
+                end
+                last_ex = nothing
+                last_ln = b.endline - 1
+                if parsed_b isa Expr && parsed_b.head === :toplevel
+                    cur_ln = 1
+                    for a in parsed_b.args
+                        if a isa LineNumberNode
+                            cur_ln = a.line
+                        else
+                            last_ex = a
+                            last_ln = b.startline + max(cur_ln, 1) - 1
+                        end
+                    end
+                else
+                    last_ex = parsed_b
+                end
+                rhs_ex = (last_ex isa Expr && last_ex.head === :(=) && length(last_ex.args) >= 2) ?
+                         last_ex.args[2] : last_ex
+                if rhs_ex isa Expr && rhs_ex.head === :call && !isempty(rhs_ex.args) &&
+                   rhs_ex.args[1] === :plot_result
+                    push!(V, Violation(fpath, max(b.startline, last_ln), "PLOT_CALL",
+                        "trailing `plot_result(...)` in `@example` emits a duplicate light-only inline SVG above the embedded light/dark PX SVG pair — place `fig = plot_result(...)` before `report(...)` (R10)"))
+                end
+            end
+        end
+        for (fig_idx, (fig_ln, fig_base)) in enumerate(light_fig_embeds)
+            n_before = count(<(fig_ln), plot_call_lines)
+            if n_before < fig_idx
+                push!(V, Violation(fpath, fig_ln, "PLOT_CALL",
+                    "embedded figure `assets/plots/$fig_base` lacks a matching runnable `plot_result(...)` call in a preceding `@example <grp>` block ($(n_before) `plot_result` call(s) before figure #$(fig_idx), R10)"))
             end
         end
     end

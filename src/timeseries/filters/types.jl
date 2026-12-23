@@ -25,13 +25,20 @@ Result of the Hodrick-Prescott filter (Hodrick & Prescott 1997).
 - `cycle::Vector{T}`: Cyclical component y - trend (length T_obs)
 - `lambda::T`: Smoothing parameter used
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct HPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
     cycle::Vector{T}
     lambda::T
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+HPFilterResult{T}(trend, cycle, lambda, T_obs) where {T<:AbstractFloat} =
+    HPFilterResult{T}(trend, cycle, lambda, T_obs, nothing)
+HPFilterResult(trend::Vector{T}, cycle::Vector{T}, lambda::T, T_obs::Int) where {T<:AbstractFloat} =
+    HPFilterResult{T}(trend, cycle, lambda, T_obs, nothing)
 
 # =============================================================================
 # Hamilton Filter Result
@@ -53,6 +60,7 @@ Residuals are the cyclical component; fitted values are the trend.
 - `p::Int`: Number of lags.
 - `T_obs::Int`: Original series length.
 - `valid_range::UnitRange{Int}`: Indices into original series where results are valid.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # See Also
 [`filter_hamilton`](@ref)
@@ -65,7 +73,14 @@ struct HamiltonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     p::Int
     T_obs::Int
     valid_range::UnitRange{Int}
+    dates::Union{Nothing,Vector{String}}
 end
+
+HamiltonFilterResult{T}(trend, cycle, beta, h, p, T_obs, valid_range) where {T<:AbstractFloat} =
+    HamiltonFilterResult{T}(trend, cycle, beta, h, p, T_obs, valid_range, nothing)
+HamiltonFilterResult(trend::Vector{T}, cycle::Vector{T}, beta::Vector{T}, h::Int, p::Int,
+                     T_obs::Int, valid_range::UnitRange{Int}) where {T<:AbstractFloat} =
+    HamiltonFilterResult{T}(trend, cycle, beta, h, p, T_obs, valid_range, nothing)
 
 # =============================================================================
 # Beveridge-Nelson Decomposition Result
@@ -86,6 +101,7 @@ and a stationary transitory (cycle) component using the ARIMA or state-space rep
 - `long_run_multiplier::T`: Long-run multiplier psi(1) = 1 + sum(psi weights)
 - `arima_order::Tuple{Int,Int,Int}`: (p, d, q) order used
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BeveridgeNelsonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -94,7 +110,14 @@ struct BeveridgeNelsonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     long_run_multiplier::T
     arima_order::Tuple{Int,Int,Int}
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+BeveridgeNelsonFilterResult{T}(trend, cycle, drift, long_run_multiplier, arima_order, T_obs) where {T<:AbstractFloat} =
+    BeveridgeNelsonFilterResult{T}(trend, cycle, drift, long_run_multiplier, arima_order, T_obs, nothing)
+BeveridgeNelsonFilterResult(trend::Vector{T}, cycle::Vector{T}, drift::T, long_run_multiplier::T,
+                            arima_order::Tuple{Int,Int,Int}, T_obs::Int) where {T<:AbstractFloat} =
+    BeveridgeNelsonFilterResult{T}(trend, cycle, drift, long_run_multiplier, arima_order, T_obs, nothing)
 
 # =============================================================================
 # Baxter-King Band-Pass Filter Result
@@ -117,6 +140,7 @@ both low-frequency trend and high-frequency noise.
 - `K::Int`: Truncation length (observations lost at each end)
 - `T_obs::Int`: Original series length
 - `valid_range::UnitRange{Int}`: Indices into original series where results are valid
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BaxterKingFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     cycle::Vector{T}
@@ -127,7 +151,14 @@ struct BaxterKingFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     K::Int
     T_obs::Int
     valid_range::UnitRange{Int}
+    dates::Union{Nothing,Vector{String}}
 end
+
+BaxterKingFilterResult{T}(cycle, trend, weights, pl, pu, K, T_obs, valid_range) where {T<:AbstractFloat} =
+    BaxterKingFilterResult{T}(cycle, trend, weights, pl, pu, K, T_obs, valid_range, nothing)
+BaxterKingFilterResult(cycle::Vector{T}, trend::Vector{T}, weights::Vector{T}, pl::Int, pu::Int,
+                       K::Int, T_obs::Int, valid_range::UnitRange{Int}) where {T<:AbstractFloat} =
+    BaxterKingFilterResult{T}(cycle, trend, weights, pl, pu, K, T_obs, valid_range, nothing)
 
 # =============================================================================
 # Boosted HP Filter Result
@@ -150,6 +181,7 @@ criterion is met, improving trend estimation by removing remaining unit root beh
 - `bic_path::Vector{T}`: BIC value at each iteration
 - `adf_pvalues::Vector{T}`: ADF p-values at each iteration
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BoostedHPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -160,7 +192,14 @@ struct BoostedHPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     bic_path::Vector{T}
     adf_pvalues::Vector{T}
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+BoostedHPFilterResult{T}(trend, cycle, lambda, iterations, stopping, bic_path, adf_pvalues, T_obs) where {T<:AbstractFloat} =
+    BoostedHPFilterResult{T}(trend, cycle, lambda, iterations, stopping, bic_path, adf_pvalues, T_obs, nothing)
+BoostedHPFilterResult(trend::Vector{T}, cycle::Vector{T}, lambda::T, iterations::Int,
+                      stopping::Symbol, bic_path::Vector{T}, adf_pvalues::Vector{T}, T_obs::Int) where {T<:AbstractFloat} =
+    BoostedHPFilterResult{T}(trend, cycle, lambda, iterations, stopping, bic_path, adf_pvalues, T_obs, nothing)
 
 # =============================================================================
 # Ideal Band-Pass Filter Result (API-02 / #1024)
@@ -177,6 +216,7 @@ Result of the frequency-domain ideal (brick-wall) band-pass filter ([`filter_ban
 - `f_low::T`: Lower cutoff frequency in radians (`∈ [0, π)`)
 - `f_high::T`: Upper cutoff frequency in radians (`∈ (f_low, π]`)
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BandpassFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -184,7 +224,13 @@ struct BandpassFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     f_low::T
     f_high::T
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+BandpassFilterResult{T}(trend, cycle, f_low, f_high, T_obs) where {T<:AbstractFloat} =
+    BandpassFilterResult{T}(trend, cycle, f_low, f_high, T_obs, nothing)
+BandpassFilterResult(trend::Vector{T}, cycle::Vector{T}, f_low::T, f_high::T, T_obs::Int) where {T<:AbstractFloat} =
+    BandpassFilterResult{T}(trend, cycle, f_low, f_high, T_obs, nothing)
 
 # =============================================================================
 # X-13ARIMA-SEATS Seasonal Adjustment Result

@@ -216,6 +216,9 @@ node, which conserves mass but destroys assets. `excess_demand` cannot see this,
 because it is measured on the already-clamped aggregate `∫ a dμ`. This function
 compares that against the aggregate the policy actually implies, `∫ a′ dμ`.
 
+# Keyword Arguments
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
+
 # Examples
 
 ```julia
@@ -284,6 +287,6 @@ end
 function Base.show(io::IO, d::HAGridDiagnostics{T}) where {T}
     print(io, "HAGridDiagnostics{$T}: a ∈ [$(d.a_min), $(d.a_max)], ",
               "ceiling mass=$(_fmt(100 * d.ceiling_mass; digits=4))%, ",
-              "residual=$(_fmt(d.clearing_residual; digits=6)), ",
+              "residual=$(_fmt_diag(d.clearing_residual)), ",
               d.adequate ? "adequate" : "TRUNCATED")
 end

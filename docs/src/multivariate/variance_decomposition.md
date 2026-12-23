@@ -32,41 +32,29 @@ fv_spec  = fevd(sdfm::StructuralDFM;
 
 ## Quick Start
 
-```@setup fevd_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202619)
+Compute a Cholesky forecast error variance decomposition on the quarterly US monetary VAR(4):
 
+```@example fevd_ex
+using MacroEconometricModels, Random
+
+rng = Xoshiro(202619)
 mp = load_example(:mp_shocks)
 Y_us = mp.data[37:192, 1:3]
 var_names = ["ygap", "infl", "ffr"]
 m_var = estimate_var(Y_us, 4; varnames=var_names)
-
-post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
-                          hyper=MinnesotaHyperparameters(; tau=2.0),
-                          varnames=var_names, rng=rng)
-
-md = load_example(:fred_md)
-panel_cols = ["INDPRO", "PAYEMS", "UNRATE", "RPI", "HOUST",
-              "CPIAUCSL", "PCEPI", "FEDFUNDS", "GS1", "GS10"]
-md_sub = apply_tcode(md[361:720, panel_cols])
-X_panel = md_sub.data[3:end, :]
-m_sdfm = estimate_structural_dfm(X_panel, 2; r=2, p=2, H=12,
-                                 identification=:cholesky,
-                                 varnames=panel_cols,
-                                 shock_names=["real", "nominal"])
-```
-
-Compute a Cholesky forecast error variance decomposition on the quarterly US monetary VAR(4):
-
-```@example fevd_ex
 fv_var = fevd(m_var, 12; method=:cholesky)
+fig_fv = plot_result(fv_var)
 report(fv_var)
 ```
 
 Compute the corresponding Bayesian posterior FEVD with credible intervals:
 
 ```@example fevd_ex
+post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
+                          hyper=MinnesotaHyperparameters(; tau=2.0),
+                          varnames=var_names, rng=rng)
 fv_bvar = fevd(post_bvar, 12; method=:cholesky, quantiles=[0.16, 0.5, 0.84])
+fig_bfv = plot_result(fv_bvar)
 report(fv_bvar)
 ```
 
@@ -143,7 +131,17 @@ report(gfv_bvar)
 On the ten-series monthly `FRED-MD` panel (`INDPRO` through `GS10`), evaluating `fevd(m_sdfm; view=:spectral, band=(2π / 96, 2π / 18), include_idiosyncratic=true)` isolates each series' business-cycle variance (18 to 96 months) driven by common structural shocks versus idiosyncratic noise.
 
 ```@example fevd_ex
+md = load_example(:fred_md)
+panel_cols = ["INDPRO", "PAYEMS", "UNRATE", "RPI", "HOUST",
+              "CPIAUCSL", "PCEPI", "FEDFUNDS", "GS1", "GS10"]
+md_sub = apply_tcode(md[361:720, panel_cols])
+X_panel = md_sub.data[3:end, :]
+m_sdfm = estimate_structural_dfm(X_panel, 2; r=2, p=2, H=12,
+                                 identification=:cholesky,
+                                 varnames=panel_cols,
+                                 shock_names=["real", "nominal"])
 sfv = fevd(m_sdfm; view=:spectral, band=(2π / 96, 2π / 18), include_idiosyncratic=true)
+fig_sdfm = plot_result(m_sdfm; view=:fevd, var=1)
 report(sfv)
 ```
 

@@ -94,6 +94,10 @@ Posterior draws from a mixed-frequency Bayesian VAR.
 - `aggregation::Vector{Symbol}` — aggregation rule per low-frequency series
 - `varnames::Vector{String}` — variable names
 - `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MFVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -107,13 +111,21 @@ struct MFVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     freq_ratio::Int
     aggregation::Vector{Symbol}
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 MFVARPosterior{T}(B_draws, Sigma_draws, Z_draws, data, p, n, T_hf, low_freq,
-                  freq_ratio, aggregation, varnames; manifest=nothing) where {T<:AbstractFloat} =
+                  freq_ratio, aggregation, varnames;
+                  dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     MFVARPosterior{T}(B_draws, Sigma_draws, Z_draws, data, p, n, T_hf, low_freq,
-                      freq_ratio, aggregation, varnames, manifest)
+                      freq_ratio, aggregation, varnames, dates, manifest)
+
+MFVARPosterior{T}(B_draws, Sigma_draws, Z_draws, data, p, n, T_hf, low_freq,
+                  freq_ratio, aggregation, varnames,
+                  manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    MFVARPosterior{T}(B_draws, Sigma_draws, Z_draws, data, p, n, T_hf, low_freq,
+                      freq_ratio, aggregation, varnames, nothing, manifest)
 
 n_draws(post::MFVARPosterior) = size(post.B_draws, 1)
 
@@ -492,6 +504,7 @@ the conjugate BVAR.
 - `varnames::Vector{String}=String[]`: Variable names.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`MFVARPosterior`](@ref).
@@ -507,6 +520,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
                         prior::Symbol=:minnesota,
                         hyper::Union{Nothing,MinnesotaHyperparameters}=nothing,
                         varnames::Vector{String}=String[],
+                        dates::Union{Nothing,AbstractVector}=nothing,
                         seed::Union{Integer,Nothing}=nothing,
                         rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -615,8 +629,9 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     _check_mcmc_health(_bvar_mcmc_draw_matrix(B_out, S_out), "estimate_mfvar")
     _bvar_check_boundary_roots("estimate_mfvar", B_out, n, p)
 
+    dts = _coerce_model_dates(dates; len=T_hf)
     result = MFVARPosterior{T}(B_out, S_out, Z_out, dm, p, n, T_hf,
-                              copy(low_freq), freq_ratio, aggs, vn)
+                              copy(low_freq), freq_ratio, aggs, vn; dates=dts)
     mf_settings = Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                    "prior" => String(prior), "freq_ratio" => freq_ratio)
     if hyper !== nothing
@@ -774,5 +789,5 @@ function forecast(post::MFVARPosterior{T}, h::Int;
     end
 
     BVARForecast{T}(point, ci_lower, ci_upper, h, T(conf_level), est_central,
-                    copy(post.varnames), store_draws ? copy(sim_valid) : nothing)
+                    copy(post.varnames), store_draws ? copy(sim_valid) : nothing, post.dates)
 end
