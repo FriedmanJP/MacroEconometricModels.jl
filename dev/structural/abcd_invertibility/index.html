@@ -17,210 +17,207 @@ pvar  = population_var(abcd::ABCDSystem, p::Int; n_obs_effective=1000, unit_root
 audit = compare_dsge_svar_irf(abcd::ABCDSystem, p::Int=4, horizon::Int=20;
                               identification=:best_rotation, n_obs_effective=1000,
                               unit_root_damping=1e-5, rcond_tol=1e-12)
-srch  = search_invertible_observables(sol, k; candidates=..., must_include=Symbol[],
+srch  = search_invertible_observables(sol, k; candidates=cand_list, must_include=Symbol[],
                                       target_shocks=1:nshocks(sol), max_combinations=2000,
-                                      reduction=:minimal, abcd_tol=1e-10, tol=1e-8, rcond_tol=1e-12)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Extract the minimal ABCD state-space representation of the medium-scale New Keynesian model of <a href="../../bibliography/#smets_wouters2007" id="smets_wouters2007-cite-2">Smets and Wouters (2007)</a> on its seven level macroeconomic observables and report the system dimensions:</p><pre><code class="language-julia hljs">sw_abcd = to_abcd(sw_sol, sw_lvl_obs; reduction=:minimal)
-report(sw_abcd)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                            ABCD State-Space System
+                                      reduction=:minimal, abcd_tol=1e-10, tol=1e-8, rcond_tol=1e-12)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Extract the minimal ABCD state-space representation of the 4-quarter fiscal-foresight DSGE economy of <a href="../../bibliography/#leeper_walker_yang2013" id="leeper_walker_yang2013-cite-1">Leeper, Walker, and Yang (2013)</a> observing output and tax rates (<code>[:y, :tau]</code>), where <code>CanonicalLagLeadPass</code> automatically augments the anticipated shock <code>eps_news[t - 4]</code> into a four-state news chain, and test whether structural shocks are recoverable from current and past histories of output and taxes alone:</p><pre><code class="language-julia hljs">using MacroEconometricModels
 
-  States (n)                                                                                               16
-  Observables (k)                                                                                           7
-  Shocks (m)                                                                                                7
-  Square (k == m)                                                                                         Yes
-  Stable                                                                                                  Yes
-  Max |eigenvalue(A)|                                                                                0.976161
-  State labels          x_1, x_2, x_3, x_4, x_5, x_6, x_7, x_8, x_9, x_10, x_11, x_12, x_13, x_14, x_15, x_16
-  Observable labels                                                               y, c, inve, w, pinf, r, lab
-  Shock labels                                                           ea, eb, eg, eqs, em, epinf_sh, ew_sh</code></pre><p>Test whether structural shocks are recoverable from current and past histories of those seven level series:</p><pre><code class="language-julia hljs">sw_inv_lvl = check_invertibility(sw_abcd)
-report(sw_inv_lvl)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                    FVRSW Poor Man&#39;s Invertibility Test
+lwy = @model LeeperWalkerYangFF linear=true begin
+    @parameters begin
+        rho_y   = 0.75
+        rho_tau = 0.60
+        phi_tau = 0.35
+        rho_c   = 0.70
+        psi_cy  = 0.55
+        psi_ct  = 0.15
+        beta_b  = 0.95
+        theta_q = 0.80
+        psi_y   = 0.30
+    end
+    @variables y, tau, c, q_b
+    @shocks eps_y, eps_news
+    @equations begin
+        :tax    =&gt; tau[t] = rho_tau * tau[t - 1] + eps_news[t - 4]
+        :output =&gt; y[t]   = rho_y * y[t - 1] - phi_tau * tau[t] + eps_y[t]
+        :consum =&gt; c[t]   = rho_c * c[t - 1] + psi_cy * y[t] - psi_ct * tau[t]
+        :bond   =&gt; q_b[t] = beta_b * 𝔼[q_b[t + 1]] - theta_q * tau[t] + psi_y * y[t]
+    end
+end
+lwy_sol = solve(lwy; method=:gensys)
+
+lwy_abcd = to_abcd(lwy_sol, [:y, :tau]; reduction=:minimal)
+report(lwy_abcd)
+
+lwy_inv = check_invertibility(lwy_abcd)
+report(lwy_inv)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             ABCD State-Space System
+
+  States (n)                                  5
+  Observables (k)                             2
+  Shocks (m)                                  2
+  Square (k == m)                           Yes
+  Stable                                    Yes
+  Max |eigenvalue(A)|                  0.750000
+  State labels          x_1, x_2, x_3, x_4, x_5
+  Observable labels                      y, tau
+  Shock labels                  eps_y, eps_news
+
+                                 FVRSW Poor Man&#39;s Invertibility Test
+
+  H₀                                                       System is invertible (fundamental shocks)
+  Status                    Non-invertible (singular D / delayed impact) [non_invertible_singular_D]
+  Invertible                                                                                      No
+  Dimensions (n, k, m)                                                                     (5, 2, 2)
+  rank(D)                                                                                      1 / 2
+  Max |eigenvalue / zero|                                                                   0.000000
+  Unstable finite zeros                                                                            0
+  Infinite zeros                                                                                   4
+  Tolerance                                                                                 1.00e-08
+  P-value (algebraic)                                                                        &lt;0.0001
+
+
+    Eigenvalues / Finite Transmission Zeros
+
+  #         Re         Im        |λ|   Regime
+
+  1   0.000000   0.000000   0.000000   Stable</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Following <a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007" id="fernandez_villaverde_rubio_ramirez_sargent_watson2007-cite-1">Fernández-Villaverde et al. (2007)</a>, any linear equilibrium solution paired with a <span>$k \times 1$</span> observable selection <span>$y_t$</span> driven by <span>$m$</span> unit-variance structural shocks <span>$w_t$</span> (augmented by measurement errors when supplied) takes the canonical ABCD state-space form:</p><p class="math-container">\[x_{t+1} = c_{\text{state}} + A x_t + B w_{t+1}, \qquad y_{t+1} = d_{\text{obs}} + C x_t + D w_{t+1}, \qquad \mathbb{E}[w_t w_t&#39;] = I_m\]</p><p>where:</p><ul><li><span>$x_t \in \mathbb{R}^{n}$</span> is the predetermined or minimal controllable-observable state vector (<code>reduction=:predetermined</code>, <code>:minimal</code>, or <code>:none</code>),</li><li><span>$A \in \mathbb{R}^{n \times n}$</span> and <span>$B \in \mathbb{R}^{n \times m}$</span> govern state persistence and shock propagation,</li><li><span>$C \in \mathbb{R}^{k \times n}$</span> and <span>$D \in \mathbb{R}^{k \times m}$</span> map states and contemporaneous innovations onto the observable vector <span>$y_{t+1}$</span>,</li><li><span>$c_{\text{state}}$</span> and <span>$d_{\text{obs}}$</span> are the constant state and observable intercepts.</li></ul><p>When the system is square (<span>$k = m$</span>) and <span>$D$</span> is nonsingular, solving <span>$w_{t+1} = D^{-1}(y_{t+1} - d_{\text{obs}} - C x_t)$</span> yields the state-error feedback recursion <span>$x_{t+1} = M x_t + B D^{-1} y_{t+1}$</span> and the Poor Man&#39;s Invertibility Condition (<a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007" id="fernandez_villaverde_rubio_ramirez_sargent_watson2007-cite-2">Fernández-Villaverde et al. 2007</a>):</p><p class="math-container">\[M = A - B D^{-1} C, \qquad \rho(M) = \max_i |\lambda_i(M)| &lt; 1 \iff y_t = \sum_{j=1}^{\infty} \Pi_j y_{t-j} + D w_t, \quad \Pi_j = C M^{j-1} B D^{-1}\]</p><p>where:</p><ul><li><span>$M$</span> is the <span>$n \times n$</span> state-error transition matrix governing whether past observables reconstruct the latent state <span>$x_t$</span>,</li><li><span>$\rho(M) &lt; 1$</span> guarantees convergence of the infinite-order <span>$\text{VAR}(\infty)$</span> lag polynomial <span>$\{\Pi_j\}_{j \ge 1}$</span> and exact recoverability of <span>$w_t$</span> from current and lagged <span>$y_t$</span>.</li></ul><p>For tall systems (<span>$k &gt; m$</span>) or news-shock economies where <span>$D$</span> is rank-deficient, invertibility is governed by the finite invariant transmission zeros of the Rosenbrock system pencil (<a href="../../bibliography/#komunjer_ng2011" id="komunjer_ng2011-cite-1">Komunjer and Ng 2011</a>) and quantified continuously by the Kalman-smoother shock recoverability metric of <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-1">Sims (2012)</a>:</p><p class="math-container">\[P(z) = \begin{bmatrix} A - z I_n &amp; B \\ C &amp; D \end{bmatrix}, \qquad R_j^2(h) = \operatorname{Var}\!\left(\mathbb{E}\!\left[w_{j,t} \mid y^{t+h}\right]\right) \in [0, 1]\]</p><p>where:</p><ul><li><span>$P(z)$</span> is the <span>$(n + k) \times (n + m)$</span> Rosenbrock matrix pencil whose finite generalized eigenvalues strictly inside the unit circle certify invertibility,</li><li><span>$R_j^2(0)$</span> measures contemporaneous shock recoverability from current and past data <span>$y^t$</span> (<span>$R_j^2(0) = 1$</span> under fundamentalness), while <span>$R_j^2(h)$</span> for <span>$h &gt; 0$</span> quantifies information gained from <span>$h$</span> future leads (<a href="../../bibliography/#giannone_reichlin2006" id="giannone_reichlin2006-cite-4">Giannone and Reichlin 2006</a>; <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-2">Sims 2012</a>).</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Forward-Looking-Asset-Prices-Restore-Invertibility"><a class="docs-heading-anchor" href="#Forward-Looking-Asset-Prices-Restore-Invertibility">Forward-Looking Asset Prices Restore Invertibility</a><a id="Forward-Looking-Asset-Prices-Restore-Invertibility-1"></a><a class="docs-heading-anchor-permalink" href="#Forward-Looking-Asset-Prices-Restore-Invertibility" title="Permalink"></a></h3><p>Because taxes move only four quarters after the legislative news shock <code>eps_news</code>, neither output nor consumption nor current tax rates react on impact, leaving <span>$D$</span> rank-deficient (<code>:non_invertible_singular_D</code>). Replacing <code>tau</code> with the forward-looking bond price <code>q_b</code> (which discounts the entire expected future tax stream) restores full rank and strict invertibility (<span>$\rho(M) &lt; 1$</span>):</p><pre><code class="language-julia hljs">lwy_inv_qb = check_invertibility(lwy_sol, [:y, :q_b]; reduction=:minimal)
+report(lwy_inv_qb)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                    FVRSW Poor Man&#39;s Invertibility Test
 
   H₀                            System is invertible (fundamental shocks)
   Status                    Invertible (square, |λ_max| &lt; 1) [invertible]
   Invertible                                                          Yes
-  Dimensions (n, k, m)                                         (16, 7, 7)
-  rank(D)                                                           7 / 7
-  Max |eigenvalue / zero|                                        0.977047
+  Dimensions (n, k, m)                                          (5, 2, 2)
+  rank(D)                                                           2 / 2
+  Max |eigenvalue / zero|                                        0.859796
   Unstable finite zeros                                                 0
   Infinite zeros                                                        0
-  Tolerance                                                         1e-08
-  P-value (algebraic)                                              1.0000
+  Tolerance                                                      1.00e-08
+  P-value (algebraic)                                             &gt;0.9999
 
 
      Eigenvalues / Finite Transmission Zeros
 
-   #          Re          Im        |λ|   Regime
+  #          Re          Im        |λ|   Regime
 
-   1   -8.61e-09    0.000000   8.61e-09   Stable
-   2    -7.3e-09   -6.24e-09    9.6e-09   Stable
-   3    -7.3e-09    6.24e-09    9.6e-09   Stable
-   4   -4.18e-14    0.000000   4.18e-14   Stable
-   5    2.73e-16    0.000000   2.73e-16   Stable
-   6    2.42e-15    0.000000   2.42e-15   Stable
-   7    1.83e-13    0.000000   1.83e-13   Stable
-   8     7.3e-09   -6.24e-09    9.6e-09   Stable
-   9     7.3e-09    6.24e-09    9.6e-09   Stable
-  10    8.61e-09    0.000000   8.61e-09   Stable
-  11    0.466737    0.000000   0.466737   Stable
-  12    0.540400    0.000000   0.540400   Stable
-  13    0.627876    0.000000   0.627876   Stable
-  14    0.835870    0.000000   0.835870   Stable
-  15    0.964510    0.000000   0.964510   Stable
-  16    0.977047    0.000000   0.977047   Stable
+  1   -0.561577   -0.418253   0.700218   Stable
+  2   -0.561577    0.418253   0.700218   Stable
+  3    0.000000    0.000000   0.000000   Stable
+  4    0.335261   -0.791738   0.859796   Stable
+  5    0.335261    0.791738   0.859796   Stable
 
 
-                                 Shock Recovery Matrix Ω
+    Shock Recovery Matrix Ω
 
-                   y          c        inve         w        pinf           r       lab
+                  y       q_b
 
-  ea          1.3706   6.07e-17   -1.67e-16   -0.1932   -5.72e-17   -4.49e-16   -1.9799
-  eb          0.0248     1.5507     -0.0289    0.1444      0.0961      1.7028    0.0760
-  eg          1.2966    -1.2439     -0.3330   -0.0796   -1.06e-16   -2.62e-16    0.7371
-  eqs        -0.1036    -0.5154      0.5584   -0.0909      0.2170      0.4474    0.2143
-  em          0.2021    -0.5993     -0.0117   -0.1507     -1.5163      4.2650   -0.6885
-  epinf_sh    0.2914     0.0091     -0.0310   -0.9626      2.9007      0.3213   -0.5608
-  ew_sh      -0.0316    -0.1428     -0.0524    1.7227      1.7600      0.3488   -0.1358</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Following <a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007" id="fernandez_villaverde_rubio_ramirez_sargent_watson2007-cite-1">Fernández-Villaverde et al. (2007)</a>, any linear equilibrium solution paired with a <span>$k \times 1$</span> observable selection <span>$y_t$</span> driven by <span>$m$</span> unit-variance structural shocks <span>$w_t$</span> (augmented by measurement errors when supplied) takes the canonical ABCD state-space form:</p><p class="math-container">\[x_{t+1} = c_{\text{state}} + A x_t + B w_{t+1}, \qquad y_{t+1} = d_{\text{obs}} + C x_t + D w_{t+1}, \qquad \mathbb{E}[w_t w_t&#39;] = I_m\]</p><p>where:</p><ul><li><span>$x_t \in \mathbb{R}^{n}$</span> is the predetermined or minimal controllable-observable state vector (<code>reduction=:predetermined</code>, <code>:minimal</code>, or <code>:none</code>),</li><li><span>$A \in \mathbb{R}^{n \times n}$</span> and <span>$B \in \mathbb{R}^{n \times m}$</span> govern state persistence and shock propagation,</li><li><span>$C \in \mathbb{R}^{k \times n}$</span> and <span>$D \in \mathbb{R}^{k \times m}$</span> map states and contemporaneous innovations onto the observable vector <span>$y_{t+1}$</span>,</li><li><span>$c_{\text{state}}$</span> and <span>$d_{\text{obs}}$</span> are the constant state and observable intercepts.</li></ul><p>When the system is square (<span>$k = m$</span>) and <span>$D$</span> is nonsingular, solving <span>$w_{t+1} = D^{-1}(y_{t+1} - d_{\text{obs}} - C x_t)$</span> yields the state-error feedback recursion <span>$x_{t+1} = M x_t + B D^{-1} y_{t+1}$</span> and the Poor Man&#39;s Invertibility Condition (<a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007" id="fernandez_villaverde_rubio_ramirez_sargent_watson2007-cite-2">Fernández-Villaverde et al. 2007</a>):</p><p class="math-container">\[M = A - B D^{-1} C, \qquad \rho(M) = \max_i |\lambda_i(M)| &lt; 1 \iff y_t = \sum_{j=1}^{\infty} \Pi_j y_{t-j} + D w_t, \quad \Pi_j = C M^{j-1} B D^{-1}\]</p><p>where:</p><ul><li><span>$M$</span> is the <span>$n \times n$</span> state-error transition matrix governing whether past observables reconstruct the latent state <span>$x_t$</span>,</li><li><span>$\rho(M) &lt; 1$</span> guarantees convergence of the infinite-order <span>$\text{VAR}(\infty)$</span> lag polynomial <span>$\{\Pi_j\}_{j \ge 1}$</span> and exact recoverability of <span>$w_t$</span> from current and lagged <span>$y_t$</span>.</li></ul><p>For tall systems (<span>$k &gt; m$</span>) or news-shock economies where <span>$D$</span> is rank-deficient, invertibility is governed by the finite invariant transmission zeros of the Rosenbrock system pencil (<a href="../../bibliography/#komunjer_ng2011" id="komunjer_ng2011-cite-1">Komunjer and Ng 2011</a>) and quantified continuously by the Kalman-smoother shock recoverability metric of <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-1">Sims (2012)</a>:</p><p class="math-container">\[P(z) = \begin{bmatrix} A - z I_n &amp; B \\ C &amp; D \end{bmatrix}, \qquad R_j^2(h) = \operatorname{Var}\!\left(\mathbb{E}\!\left[w_{j,t} \mid y^{t+h}\right]\right) \in [0, 1]\]</p><p>where:</p><ul><li><span>$P(z)$</span> is the <span>$(n + k) \times (n + m)$</span> Rosenbrock matrix pencil whose finite generalized eigenvalues strictly inside the unit circle certify invertibility,</li><li><span>$R_j^2(0)$</span> measures contemporaneous shock recoverability from current and past data <span>$y^t$</span> (<span>$R_j^2(0) = 1$</span> under fundamentalness), while <span>$R_j^2(h)$</span> for <span>$h &gt; 0$</span> quantifies information gained from <span>$h$</span> future leads (<a href="../../bibliography/#giannone_reichlin2006" id="giannone_reichlin2006-cite-4">Giannone and Reichlin 2006</a>; <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-2">Sims 2012</a>).</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Level-versus-First-Differenced-Observables"><a class="docs-heading-anchor" href="#Level-versus-First-Differenced-Observables">Level versus First-Differenced Observables</a><a id="Level-versus-First-Differenced-Observables-1"></a><a class="docs-heading-anchor-permalink" href="#Level-versus-First-Differenced-Observables" title="Permalink"></a></h3><p>While the seven level observables of <a href="../../bibliography/#smets_wouters2007" id="smets_wouters2007-cite-3">Smets and Wouters (2007)</a> satisfy Poor Man&#39;s Invertibility strictly (<span>$\rho(M) &lt; 1$</span>), replacing levels with first-differenced growth rates (<code>dy</code>, <code>dc</code>, <code>dinve</code>, <code>dw</code>) places a transmission zero on the unit circle, rendering the growth-rate representation borderline non-invertible:</p><pre><code class="language-julia hljs">sw_inv_grw = check_invertibility(sw_sol, sw_grw_obs)
-report(sw_inv_grw)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                            FVRSW Poor Man&#39;s Invertibility Test
+  eps_y      1.0000    0.0000
+  eps_news   0.4728   -0.4531</code></pre><h3 id="Innovations-Representation"><a class="docs-heading-anchor" href="#Innovations-Representation">Innovations Representation</a><a id="Innovations-Representation-1"></a><a class="docs-heading-anchor-permalink" href="#Innovations-Representation" title="Permalink"></a></h3><p>Solving the steady-state discrete algebraic Riccati equation via <code>innovations_representation</code> maps the non-invertible fiscal-foresight <code>ABCDSystem</code> to its unique minimum-phase Wold innovations state space:</p><pre><code class="language-julia hljs">lwy_innov = innovations_representation(lwy_abcd)
+report(lwy_innov)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Hansen–Sargent Wold Innovations Representation
 
-  H₀                                            System is invertible (fundamental shocks)
-  Status                    Borderline unit circle (|λ_max| ≈ 1) [borderline_unit_circle]
-  Invertible                                                                           No
-  Dimensions (n, k, m)                                                         (20, 7, 7)
-  rank(D)                                                                           7 / 7
-  Max |eigenvalue / zero|                                                        1.000000
-  Unstable finite zeros                                                                 0
-  Infinite zeros                                                                        0
-  Tolerance                                                                         1e-08
-  P-value (algebraic)                                                              0.0000
-
-
-        Eigenvalues / Finite Transmission Zeros
-
-   #          Re          Im        |λ|   Regime
-
-   1   -6.73e-13   -4.31e-09   4.31e-09   Stable
-   2   -6.73e-13    4.31e-09   4.31e-09   Stable
-   3   -1.22e-14    0.000000   1.22e-14   Stable
-   4    2.71e-16    0.000000   2.71e-16   Stable
-   5    1.48e-15   -2.27e-16    1.5e-15   Stable
-   6    1.48e-15    2.27e-16    1.5e-15   Stable
-   7    1.08e-14    0.000000   1.08e-14   Stable
-   8    5.17e-14    0.000000   5.17e-14   Stable
-   9    6.51e-13   -1.08e-08   1.08e-08   Stable
-  10    6.51e-13    1.08e-08   1.08e-08   Stable
-  11    0.466737    0.000000   0.466737   Stable
-  12    0.540400    0.000000   0.540400   Stable
-  13    0.627876    0.000000   0.627876   Stable
-  14    0.835870    0.000000   0.835870   Stable
-  15    0.964510    0.000000   0.964510   Stable
-  16    0.977047    0.000000   0.977047   Stable
-  17    1.000000    0.000000   1.000000   Unit circle
-  18    1.000000    0.000000   1.000000   Unit circle
-  19    1.000000    0.000000   1.000000   Unit circle
-  20    1.000000    0.000000   1.000000   Unit circle</code></pre><h3 id="Innovations-Representation"><a class="docs-heading-anchor" href="#Innovations-Representation">Innovations Representation</a><a id="Innovations-Representation-1"></a><a class="docs-heading-anchor-permalink" href="#Innovations-Representation" title="Permalink"></a></h3><p>Solving the steady-state discrete algebraic Riccati equation via <code>innovations_representation</code> maps any <code>ABCDSystem</code> (invertible or non-invertible) to its unique Wold innovations state space:</p><pre><code class="language-julia hljs">sw_innov = innovations_representation(sw_abcd)
-report(sw_innov)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    Hansen–Sargent Wold Innovations Representation
-
-  States (n)                                      16
-  Observables (k)                                  7
-  Invertible                                     Yes
-  Max |eig(A - K C)|                        0.977047
-  Max information loss                      1.94e-13
-  DARE residual                             6.91e-14
-  Observable labels      y, c, inve, w, pinf, r, lab
+  States (n)                    5
+  Observables (k)               2
+  Invertible                   No
+  Max |eig(A - K C)|     0.000084
+  Max information loss   1.000000
+  DARE residual          1.14e-15
+  Observable labels        y, tau
 
 
       Information Loss by Observable
 
   Observable   Var(u_t)   Info Loss Share
 
-  y            0.665045          0.000000
-  c            0.316706          0.000000
-  inve         3.328767          0.000000
-  w            0.269685          1.94e-13
-  pinf         0.081787          0.000000
-  r            0.055787          0.000000
-  lab          0.341891          1.52e-13
+  y            1.122500          0.109131
+  tau          1.000000          1.000000
 
 
-                        Wold Innovation Covariance Σ_u
+Wold Innovation Covariance Σ_u
 
-               y         c      inve         w      pinf         r       lab
+              y       tau
 
-  y       0.6650    0.2495    0.7982    0.0749   -0.0177    0.0044    0.2861
-  c       0.2495    0.3167    0.2493    0.0127   -0.0156    0.0049    0.1293
-  inve    0.7982    0.2493    3.3288    0.1378   -0.0136   -0.0029    0.3714
-  w       0.0749    0.0127    0.1378    0.2697   -0.0144   -0.0066   -0.0096
-  pinf   -0.0177   -0.0156   -0.0136   -0.0144    0.0818    0.0206    0.0166
-  r       0.0044    0.0049   -0.0029   -0.0066    0.0206    0.0558    0.0368
-  lab     0.2861    0.1293    0.3714   -0.0096    0.0166    0.0368    0.3419</code></pre><h3 id="Shock-Recoverability"><a class="docs-heading-anchor" href="#Shock-Recoverability">Shock Recoverability</a><a id="Shock-Recoverability-1"></a><a class="docs-heading-anchor-permalink" href="#Shock-Recoverability" title="Permalink"></a></h3><p>Evaluating <code>shock_recoverability</code> reports the Kalman-smoother <span>$R_j^2(h)$</span> profile across structural shocks and future observation leads:</p><pre><code class="language-julia hljs">sw_rec = shock_recoverability(sw_abcd; max_lead=8)
-report(sw_rec)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">   Sims (2012) Shock Recoverability Diagnostics
+  y      1.1225   -0.3500
+  tau   -0.3500    1.0000
 
-  Shocks (m)                                    7
-  Observables (k)                               7
-  Max lead (ℓ)                                  8
-  Invertible                                  Yes
-  Min R²(0)                              1.000000
-  Mean R²(0)                             1.000000
-  Min R²(8)                              1.000000
-  Observable labels   y, c, inve, w, pinf, r, lab
+
+Steady-State Kalman Gain K
+
+              y       tau
+
+  x_1    0.2791   -0.4940
+  x_2   -0.9603   -0.1436
+  x_3    0.0000    0.0000
+  x_4    0.0000    0.0000
+  x_5    0.0000    0.0000
+
+
+  State Uncertainty Covariance P = Var(x_t | y^t)
+
+           x_1      x_2      x_3      x_4      x_5
+
+  x_1   0.6780   0.1971   0.0000   0.0000   0.0000
+  x_2   0.1971   0.0573   0.0000   0.0000   0.0000
+  x_3   0.0000   0.0000   1.0000   0.0000   0.0000
+  x_4   0.0000   0.0000   0.0000   1.0000   0.0000
+  x_5   0.0000   0.0000   0.0000   0.0000   1.0000</code></pre><h3 id="Shock-Recoverability"><a class="docs-heading-anchor" href="#Shock-Recoverability">Shock Recoverability</a><a id="Shock-Recoverability-1"></a><a class="docs-heading-anchor-permalink" href="#Shock-Recoverability" title="Permalink"></a></h3><p>Evaluating <code>shock_recoverability</code> reports the Kalman-smoother <span>$R_j^2(h)$</span> profile across structural shocks and future observation leads: for <code>[:y, :tau]</code>, the contemporaneous recoverability of <code>eps_news</code> is <span>$R^2(0) = 0$</span> through lead <span>$h = 3$</span> and jumps cleanly to <span>$R^2(4) = 1$</span> once tax realizations arrive four quarters later:</p><pre><code class="language-julia hljs">lwy_rec = shock_recoverability(lwy_abcd; max_lead=6)
+report(lwy_rec)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Sims (2012) Shock Recoverability Diagnostics
+
+  Shocks (m)                 2
+  Observables (k)            2
+  Max lead (ℓ)               6
+  Invertible                No
+  Min R²(0)           0.000000
+  Mean R²(0)          0.500000
+  Min R²(6)           1.000000
+  Observable labels     y, tau
 
 
      Shock Recoverability R²_j(ℓ) = Var(E[w_{j,t} | y^{t+ℓ}])
 
-  Shock           ℓ=0        ℓ=1        ℓ=2        ℓ=4        ℓ=8
+  Shock           ℓ=0        ℓ=1        ℓ=2        ℓ=4        ℓ=6
 
-  ea         1.000000   1.000000   1.000000   1.000000   1.000000
-  eb         1.000000   1.000000   1.000000   1.000000   1.000000
-  eg         1.000000   1.000000   1.000000   1.000000   1.000000
-  eqs        1.000000   1.000000   1.000000   1.000000   1.000000
-  em         1.000000   1.000000   1.000000   1.000000   1.000000
-  epinf_sh   1.000000   1.000000   1.000000   1.000000   1.000000
-  ew_sh      1.000000   1.000000   1.000000   1.000000   1.000000</code></pre><h3 id="Finite-Lag-SVAR-Distortion-Audit"><a class="docs-heading-anchor" href="#Finite-Lag-SVAR-Distortion-Audit">Finite-Lag SVAR Distortion Audit</a><a id="Finite-Lag-SVAR-Distortion-Audit-1"></a><a class="docs-heading-anchor-permalink" href="#Finite-Lag-SVAR-Distortion-Audit" title="Permalink"></a></h3><p>Even when an economy is strictly invertible, estimating a finite-lag <span>$\text{VAR}(p)$</span> introduces lag-truncation bias relative to the population <span>$\text{VAR}(\infty)$</span> (<a href="../../bibliography/#ravenna2007" id="ravenna2007-cite-1">Ravenna 2007</a>). Run <code>compare_dsge_svar_irf</code> to separate non-invertibility error (DSGE versus Wold innovations), finite-lag truncation error (Wold versus population <span>$\text{VAR}(p)$</span>), and total impulse-response distortion:</p><pre><code class="language-julia hljs">sw_audit = compare_dsge_svar_irf(sw_abcd, 4, 16)
-report(sw_audit)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">       Ravenna (2007) DSGE-vs-SVAR(p) IRF Distortion Audit
+  eps_y      1.000000   1.000000   1.000000   1.000000   1.000000
+  eps_news   0.000000   0.000000   0.000000   1.000000   1.000000</code></pre><h3 id="Finite-Lag-SVAR-Distortion-Audit"><a class="docs-heading-anchor" href="#Finite-Lag-SVAR-Distortion-Audit">Finite-Lag SVAR Distortion Audit</a><a id="Finite-Lag-SVAR-Distortion-Audit-1"></a><a class="docs-heading-anchor-permalink" href="#Finite-Lag-SVAR-Distortion-Audit" title="Permalink"></a></h3><p>Even after accounting for Wold innovations, estimating a finite-lag <span>$\text{VAR}(p)$</span> introduces lag-truncation bias relative to the population <span>$\text{VAR}(\infty)$</span> (<a href="../../bibliography/#ravenna2007" id="ravenna2007-cite-1">Ravenna 2007</a>). Run <code>compare_dsge_svar_irf</code> to separate non-invertibility error (DSGE versus Wold innovations), finite-lag truncation error (Wold versus population <span>$\text{VAR}(p)$</span>), and total impulse-response distortion:</p><pre><code class="language-julia hljs">lwy_audit = compare_dsge_svar_irf(lwy_abcd, 4, 16)
+report(lwy_audit)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Ravenna (2007) DSGE-vs-SVAR(p) IRF Distortion Audit
 
-  VAR lag order (p)                                            4
-  IRF horizon (H)                                 16 (h = 0..15)
-  Identification                                   best_rotation
-  Invertible                                                 Yes
-  Non-invertibility wedge                               4.55e-13
-  Lag-truncation wedge                                  0.026501
-  Identification wedge                                  0.000000
-  Total RMSE                                            0.026501
-  Observables                        y, c, inve, w, pinf, r, lab
-  Shocks                    ea, eb, eg, eqs, em, epinf_sh, ew_sh
+  VAR lag order (p)                       4
+  IRF horizon (H)            16 (h = 0..15)
+  Identification              best_rotation
+  Invertible                             No
+  Non-invertibility wedge          0.232625
+  Lag-truncation wedge             0.000000
+  Identification wedge             0.000000
+  Total RMSE                       0.232625
+  Observables                        y, tau
+  Shocks                    eps_y, eps_news
 
 
      IRF Distortion Wedges by Horizon (RMSE)
 
    h   Non-Inv.     Trunc.     Ident.      Total
 
-   0   1.51e-13   0.019280   0.000000   0.019280
-   1   1.92e-13   0.020654   0.000000   0.020654
-   4   3.33e-13   0.019804   0.000000   0.019804
-   8   4.74e-13   0.023715   0.000000   0.023715
-  12   5.74e-13   0.031835   0.000000   0.031835
-  15   6.17e-13   0.039010   0.000000   0.039010</code></pre><h3 id="Observable-Subset-Search"><a class="docs-heading-anchor" href="#Observable-Subset-Search">Observable Subset Search</a><a id="Observable-Subset-Search-1"></a><a class="docs-heading-anchor-permalink" href="#Observable-Subset-Search" title="Permalink"></a></h3><p>When designing an empirical SVAR, <code>search_invertible_observables</code> ranks candidate size-<span>$k$</span> observable combinations by invertibility status, worst-case contemporaneous recoverability <span>$\min_j R_j^2(0)$</span>, spectral radius <span>$\rho$</span>, and conditioning of <span>$D$</span>:</p><pre><code class="language-julia hljs">cands = [:y, :c, :inve, :w, :pinf, :r, :lab, :k]
-srch = search_invertible_observables(sw_sol, 7; candidates=cands, max_combinations=20)
-report(srch; max_rows=8)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                Observable-Set Invertibility Search
+   0   0.501077   0.000000   0.000000   0.501077
+   1   0.324347   0.000000   0.000000   0.324347
+   4   0.443856   0.000000   0.000000   0.443856
+   8   0.142627   0.000000   0.000000   0.142627
+  12   0.056667   0.000000   0.000000   0.056667
+  15   0.025870   0.000000   0.000000   0.025870</code></pre><h3 id="Observable-Subset-Search"><a class="docs-heading-anchor" href="#Observable-Subset-Search">Observable Subset Search</a><a id="Observable-Subset-Search-1"></a><a class="docs-heading-anchor-permalink" href="#Observable-Subset-Search" title="Permalink"></a></h3><p>When designing an empirical SVAR, <code>search_invertible_observables</code> ranks candidate size-<span>$k$</span> observable combinations by invertibility status, worst-case contemporaneous recoverability <span>$\min_j R_j^2(0)$</span>, spectral radius <span>$\rho$</span>, and conditioning of <span>$D$</span>. Holding output fixed (<code>must_include=[:y]</code>), the search ranks <code>[:y, :q_b]</code> first as the unique invertible pair:</p><pre><code class="language-julia hljs">srch = search_invertible_observables(lwy_sol, 2;
+    candidates=[:y, :tau, :c, :q_b],
+    must_include=[:y])
+report(srch)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">     Observable-Set Invertibility Search
 
-  Subset size (k)                                               7
-  Evaluated subsets                                             8
-  Total combinations                                            8
-  Search mode                                          Exhaustive
-  Invertible subsets found                                      3
-  Target shocks              ea, eb, eg, eqs, em, epinf_sh, ew_sh
-  Best observable set                   y, c, inve, w, pinf, r, k
-  Best min R²(0)                                         1.000000
-  Best ρ(M)                                              0.964526
+  Subset size (k)                          2
+  Evaluated subsets                        3
+  Total combinations                       3
+  Search mode                     Exhaustive
+  Invertible subsets found                 1
+  Target shocks              eps_y, eps_news
+  Best observable set                 y, q_b
+  Best min R²(0)                    1.000000
+  Best ρ(M)                         0.859796
 
 
-                                        Ranked Observable Subsets (Top 8 of 8)
+                                Ranked Observable Subsets (Top 3 of 3)
 
-  Rank   Observables                   Inv.          ρ   min R²(0)   mean R²(0)   cond(D)   Status
+  Rank   Observables   Inv.          ρ   min R²(0)   mean R²(0)   cond(D)   Status
 
-     1   y, c, inve, w, pinf, r, k     Yes    0.964526    1.000000     1.000000   11.2518   invertible
-     2   y, c, inve, pinf, r, lab, k   Yes    0.982619    1.000000     1.000000    9.3840   invertible
-     3   y, c, inve, w, pinf, r, lab   Yes    0.977047    1.000000     1.000000    9.3696   invertible
-     4   c, inve, w, pinf, r, lab, k    No    0.963671    0.491983     0.857143       Inf   non_invertible_singular_D
-     5   y, inve, w, pinf, r, lab, k    No    0.964604    0.476927     0.857143       Inf   non_invertible_singular_D
-     6   y, c, inve, w, r, lab, k       No    0.964991    0.393239     0.857143       Inf   non_invertible_singular_D
-     7   y, c, w, pinf, r, lab, k       No    0.964517    0.270390     0.857143       Inf   non_invertible_singular_D
-     8   y, c, inve, w, pinf, lab, k    No    0.964991    0.154521     0.857143       Inf   non_invertible_singular_D</code></pre><p>Converting <code>sw_abcd</code> via <code>to_state_space(to_dsge_state_space(sw_abcd))</code> produces a standard <code>StateSpaceModel</code> compatible with Kalman filtering, smoothing, and log-likelihood evaluation.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>reduction</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:predetermined</code> (<code>to_abcd</code>/<code>check_invertibility</code>), <code>:minimal</code> (<code>shock_recoverability</code>/<code>search_invertible_observables</code>)</td><td style="text-align: right">State-dimension reduction: <code>:predetermined</code>, <code>:minimal</code> (Kalman staircase), or <code>:none</code></td></tr><tr><td style="text-align: right"><code>measurement_error</code></td><td style="text-align: right"><code>Union{Nothing,Real,AbstractVector,AbstractMatrix}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Measurement error standard deviation(s) or covariance appended as auxiliary innovations</td></tr><tr><td style="text-align: right"><code>tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code> (<code>to_abcd</code>), <code>1e-8</code> (<code>check_invertibility</code>/<code>search_invertible_observables</code>)</td><td style="text-align: right">Rank cutoff or unit-circle invertibility boundary tolerance</td></tr><tr><td style="text-align: right"><code>abcd_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code></td><td style="text-align: right">Predetermined-state and Kalman-staircase SVD tolerance in wrapper entry points</td></tr><tr><td style="text-align: right"><code>max_var_lags</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>50</code></td><td style="text-align: right">Number of <code>VAR(∞)</code> lag matrices <span>$\Pi_j = C M^{j-1} B D^{-1}$</span> stored when invertible</td></tr><tr><td style="text-align: right"><code>rcond_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-12</code></td><td style="text-align: right">Conditioning tolerance for symmetric Moore–Penrose pseudoinverses in Riccati and recoverability routines</td></tr><tr><td style="text-align: right"><code>max_lead</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>12</code></td><td style="text-align: right">Maximum lead horizon <span>$h$</span> evaluated in <code>shock_recoverability</code></td></tr><tr><td style="text-align: right"><code>n_obs_effective</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1000</code></td><td style="text-align: right">Effective sample size attached to the <code>VARModel</code> returned by <code>population_var</code></td></tr><tr><td style="text-align: right"><code>unit_root_damping</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-5</code></td><td style="text-align: right">Mild radial damping applied to unit-root states before solving Lyapunov autocovariances</td></tr><tr><td style="text-align: right"><code>identification</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:best_rotation</code></td><td style="text-align: right">SVAR rotation scheme in <code>compare_dsge_svar_irf</code> (<code>:best_rotation</code>, <code>:cholesky</code>, <code>:sign</code>)</td></tr><tr><td style="text-align: right"><code>must_include</code></td><td style="text-align: right"><code>AbstractVector</code></td><td style="text-align: right"><code>Symbol[]</code></td><td style="text-align: right">Observables required in every candidate subset during <code>search_invertible_observables</code></td></tr><tr><td style="text-align: right"><code>max_combinations</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>2000</code></td><td style="text-align: right">Combinatorial cap before <code>search_invertible_observables</code> switches to beam/greedy search</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Reporting</th></tr><tr><td style="text-align: right"><code>ABCDSystem{T}</code></td><td style="text-align: right"><code>A</code>, <code>B</code>, <code>C</code>, <code>D</code>, <code>c_state</code>, <code>d_obs</code>, <code>state_names</code>, <code>obs_names</code>, <code>shock_names</code></td><td style="text-align: right"><code>report</code>, <code>nstates</code>, <code>nobservables</code>, <code>nshocks</code>, <code>nvars</code>, <code>is_square</code>, <code>is_stable</code>, <code>irf</code>, <code>fevd</code>, <code>analytical_moments</code>, <code>check_invertibility</code>, <code>to_dsge_state_space</code></td></tr><tr><td style="text-align: right"><code>InvertibilityResult{T}</code></td><td style="text-align: right"><code>invertible::Bool</code>, <code>status::Symbol</code>, <code>max_modulus::T</code>, <code>zero_re</code>, <code>zero_im</code>, <code>n_unstable</code>, <code>n_infinite_zeros</code>, <code>M</code>, <code>Omega</code>, <code>var_lag_matrices</code>, <code>rank_D</code></td><td style="text-align: right"><code>report</code>, <code>is_invertible</code>, <code>StatsAPI.pvalue</code>, <code>.eigenvalues</code>, <code>.transmission_zeros</code>, <code>.rho</code>, <code>.Pi</code></td></tr><tr><td style="text-align: right"><code>InnovationsRepresentation{T}</code></td><td style="text-align: right"><code>A</code>, <code>K</code>, <code>C</code>, <code>Sigma_u</code>, <code>P</code>, <code>abcd</code>, <code>converged</code></td><td style="text-align: right"><code>report</code>, <code>irf</code></td></tr><tr><td style="text-align: right"><code>ShockRecoverabilityResult{T}</code></td><td style="text-align: right"><code>R2_by_lead::Matrix{T}</code>, <code>R2_contemp::Vector{T}</code>, <code>shock_names</code>, <code>max_lead</code>, <code>is_invertible</code></td><td style="text-align: right"><code>report</code></td></tr><tr><td style="text-align: right"><code>DSGEVARIRFAudit{T}</code></td><td style="text-align: right"><code>p</code>, <code>horizon</code>, <code>total_l2</code>, <code>noninvert_l2</code>, <code>truncation_l2</code>, <code>max_abs_error</code>, <code>irf_dsge</code>, <code>irf_wold</code>, <code>irf_var</code></td><td style="text-align: right"><code>report</code></td></tr><tr><td style="text-align: right"><code>ObservableSearchResult{T}</code></td><td style="text-align: right"><code>observables</code>, <code>is_invertible</code>, <code>rho</code>, <code>min_R2</code>, <code>mean_R2</code>, <code>cond_D</code>, <code>status</code>, <code>k</code>, <code>n_evaluated</code>, <code>total_combinations</code>, <code>used_greedy</code></td><td style="text-align: right"><code>report</code>, <code>Tables.jl</code> / <code>DataFrame(srch)</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Kalman-Staircase-Minimal-Realization"><a class="docs-heading-anchor" href="#Kalman-Staircase-Minimal-Realization">Kalman Staircase Minimal Realization</a><a id="Kalman-Staircase-Minimal-Realization-1"></a><a class="docs-heading-anchor-permalink" href="#Kalman-Staircase-Minimal-Realization" title="Permalink"></a></h3><p>When <code>reduction=:minimal</code>, <code>to_abcd</code> applies orthogonal Householder–SVD staircase deflation to eliminate uncontrollable modes (states unaffected by <span>$B$</span>) and unobservable modes (states invisible through <span>$C$</span>). The resulting minimal state space preserves every population autocovariance, transfer function, and impulse response identically while removing redundant static equations and auxiliary identities that would otherwise inflate the dimension of <span>$M$</span> or introduce spurious pencil zeros.</p><h3 id="Rosenbrock-Pencil-Deflation"><a class="docs-heading-anchor" href="#Rosenbrock-Pencil-Deflation">Rosenbrock Pencil Deflation</a><a id="Rosenbrock-Pencil-Deflation-1"></a><a class="docs-heading-anchor-permalink" href="#Rosenbrock-Pencil-Deflation" title="Permalink"></a></h3><p>For square systems with full-rank <span>$D$</span>, <code>check_invertibility</code> computes the Schur eigenvalues of <span>$M = A - B D^{-1} C$</span> directly. For tall systems (<span>$k &gt; m$</span>) or news-shock models where <span>$D$</span> is rank-deficient, it deflates infinite transmission zeros from the Rosenbrock pencil <span>$P(z)$</span> using orthogonal staircase transformations before extracting finite generalized eigenvalues via QZ decomposition (<a href="../../bibliography/#komunjer_ng2011" id="komunjer_ng2011-cite-2">Komunjer and Ng 2011</a>).</p><h3 id="Riccati-Innovations-Filtering"><a class="docs-heading-anchor" href="#Riccati-Innovations-Filtering">Riccati Innovations Filtering</a><a id="Riccati-Innovations-Filtering-1"></a><a class="docs-heading-anchor-permalink" href="#Riccati-Innovations-Filtering" title="Permalink"></a></h3><p>Independently of invertibility, <code>innovations_representation</code> solves the discrete algebraic Riccati equation <span>$P = A P A&#39; + B B&#39; - (A P C&#39; + B D&#39;)(C P C&#39; + D D&#39;)^{-1}(C P A&#39; + D B&#39;)$</span> to obtain the unique minimum-phase Kalman gain <span>$K$</span> and Wold innovation covariance <span>$\Sigma_u$</span>, which then drive the Kalman-smoother shock recoverability recursion of <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-3">Sims (2012)</a> and the Yule–Walker population <span>$\text{VAR}(p)$</span> projection of <a href="../../bibliography/#ravenna2007" id="ravenna2007-cite-2">Ravenna (2007)</a>.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><strong><code>ArgumentError</code></strong>: raised for mismatched matrix dimensions in <code>ABCDSystem</code>, unknown observable names, invalid <code>reduction</code> tokens, non-positive <code>rcond_tol</code> or <code>max_combinations</code>, or explosive <span>$A$</span> matrices (spectral radius exceeding <span>$1 + 10^{-4}$</span>) in population autocovariance computations.</li><li><strong><code>SingularSystemError</code></strong>: raised if a degenerate observation system yields a singular innovation covariance or non-convergent Riccati iteration.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007">Fernández-Villaverde, Jesús, Juan F. Rubio-Ramírez, Thomas J. Sargent, and Mark W. Watson. 2007.</a> &quot;ABCs (and Ds) of Understanding VARs.&quot; <a href="https://doi.org/10.1257/aer.97.3.1021"><em>American Economic Review</em> 97 (3): 1021–1026</a>.</div></li><li><div><a href="../../bibliography/#giannone_reichlin2006">Giannone, Domenico and Lucrezia Reichlin. 2006.</a> &quot;Does Information Help Recovering Structural Shocks from Past Observations?&quot; <a href="https://doi.org/10.1162/jeea.2006.4.2-3.455"><em>Journal of the European Economic Association</em> 4 (2–3): 455–465</a>.</div></li><li><div><a href="../../bibliography/#komunjer_ng2011">Komunjer, Ivana and Serena Ng. 2011.</a> &quot;Dynamic Identification of Dynamic Stochastic General Equilibrium Models.&quot; <a href="https://doi.org/10.3982/ECTA8916"><em>Econometrica</em> 79 (6): 1995–2032</a>.</div></li><li><div><a href="../../bibliography/#ravenna2007">Ravenna, Federico. 2007.</a> &quot;Vector Autoregressions and Reduced Form Representations of DSGE Models.&quot; <a href="https://doi.org/10.1016/j.jmoneco.2006.09.002"><em>Journal of Monetary Economics</em> 54 (7): 2048–2064</a>.</div></li><li><div><a href="../../bibliography/#sims2012_news">Sims, Eric R. 2012.</a> &quot;News, Non-Invertibility, and Structural VARs.&quot; <a href="https://doi.org/10.1108/S0731-9053(2012)0000028006"><em>Advances in Econometrics</em> 28: 81–135</a>.</div></li><li><div><a href="../../bibliography/#smets_wouters2007">Smets, Frank and Rafael Wouters. 2007.</a> &quot;Shocks and Frictions in US Business Cycles: A Bayesian DSGE Approach.&quot; <a href="https://doi.org/10.1257/aer.97.3.586"><em>American Economic Review</em> 97 (3): 586–606</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../first_order_perturbation/#first_order_perturbation">First-Order Linear Perturbation</a>, <a href="../higher_order_perturbation/#higher_order_perturbation">Higher-Order Pruned Perturbation</a>, <a href="../dsge_var/#dsge_var">DSGE-VAR Prior Estimation</a>, <a href="../state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../epstein_zin_perturbation/">« Recursive Preference Perturbation</a><a class="docs-footer-nextpage" href="../spectral_projection/">Spectral Projection Solvers »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+     1   y, q_b        Yes    0.859796    1.000000     1.000000    2.7959   invertible
+     2   y, c           No    0.000000    0.000000     0.500000       Inf   non_invertible_singular_D
+     3   y, tau         No    0.000000    0.000000     0.500000       Inf   non_invertible_singular_D</code></pre><p>Converting <code>lwy_abcd</code> via <code>to_state_space(to_dsge_state_space(lwy_abcd))</code> produces a standard <code>StateSpaceModel</code> compatible with Kalman filtering, smoothing, and log-likelihood evaluation. For larger medium-scale New Keynesian invertibility comparisons (for example, levels versus first-differenced growth rates), pre-packaged specifications such as <code>Presets.smets_wouters_2007()</code> follow the identical workflow.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>reduction</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:predetermined</code> (<code>to_abcd</code>/<code>check_invertibility</code>), <code>:minimal</code> (<code>shock_recoverability</code>/<code>search_invertible_observables</code>)</td><td style="text-align: right">State-dimension reduction: <code>:predetermined</code>, <code>:minimal</code> (Kalman staircase), or <code>:none</code></td></tr><tr><td style="text-align: right"><code>measurement_error</code></td><td style="text-align: right"><code>Union{Nothing,Real,AbstractVector,AbstractMatrix}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Measurement error standard deviation(s) or covariance appended as auxiliary innovations</td></tr><tr><td style="text-align: right"><code>tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code> (<code>to_abcd</code>), <code>1e-8</code> (<code>check_invertibility</code>/<code>search_invertible_observables</code>)</td><td style="text-align: right">Rank cutoff or unit-circle invertibility boundary tolerance</td></tr><tr><td style="text-align: right"><code>abcd_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code></td><td style="text-align: right">Predetermined-state and Kalman-staircase SVD tolerance in wrapper entry points</td></tr><tr><td style="text-align: right"><code>max_var_lags</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>50</code></td><td style="text-align: right">Number of <code>VAR(∞)</code> lag matrices <span>$\Pi_j = C M^{j-1} B D^{-1}$</span> stored when invertible</td></tr><tr><td style="text-align: right"><code>rcond_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-12</code></td><td style="text-align: right">Conditioning tolerance for symmetric Moore–Penrose pseudoinverses in Riccati and recoverability routines</td></tr><tr><td style="text-align: right"><code>max_lead</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>12</code></td><td style="text-align: right">Maximum lead horizon <span>$h$</span> evaluated in <code>shock_recoverability</code></td></tr><tr><td style="text-align: right"><code>n_obs_effective</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1000</code></td><td style="text-align: right">Effective sample size attached to the <code>VARModel</code> returned by <code>population_var</code></td></tr><tr><td style="text-align: right"><code>unit_root_damping</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-5</code></td><td style="text-align: right">Mild radial damping applied to unit-root states before solving Lyapunov autocovariances</td></tr><tr><td style="text-align: right"><code>identification</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:best_rotation</code></td><td style="text-align: right">SVAR rotation scheme in <code>compare_dsge_svar_irf</code> (<code>:best_rotation</code>, <code>:cholesky</code>, <code>:sign</code>)</td></tr><tr><td style="text-align: right"><code>must_include</code></td><td style="text-align: right"><code>AbstractVector</code></td><td style="text-align: right"><code>Symbol[]</code></td><td style="text-align: right">Observables required in every candidate subset during <code>search_invertible_observables</code></td></tr><tr><td style="text-align: right"><code>max_combinations</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>2000</code></td><td style="text-align: right">Combinatorial cap before <code>search_invertible_observables</code> switches to beam/greedy search</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Reporting</th></tr><tr><td style="text-align: right"><code>ABCDSystem{T}</code></td><td style="text-align: right"><code>A</code>, <code>B</code>, <code>C</code>, <code>D</code>, <code>c_state</code>, <code>d_obs</code>, <code>state_names</code>, <code>obs_names</code>, <code>shock_names</code></td><td style="text-align: right"><code>report</code>, <code>nstates</code>, <code>nobservables</code>, <code>nshocks</code>, <code>nvars</code>, <code>is_square</code>, <code>is_stable</code>, <code>irf</code>, <code>fevd</code>, <code>analytical_moments</code>, <code>check_invertibility</code>, <code>to_dsge_state_space</code></td></tr><tr><td style="text-align: right"><code>InvertibilityResult{T}</code></td><td style="text-align: right"><code>invertible::Bool</code>, <code>status::Symbol</code>, <code>max_modulus::T</code>, <code>zero_re</code>, <code>zero_im</code>, <code>n_unstable</code>, <code>n_infinite_zeros</code>, <code>M</code>, <code>Omega</code>, <code>var_lag_matrices</code>, <code>rank_D</code></td><td style="text-align: right"><code>report</code>, <code>is_invertible</code>, <code>StatsAPI.pvalue</code>, <code>.eigenvalues</code>, <code>.transmission_zeros</code>, <code>.rho</code>, <code>.Pi</code></td></tr><tr><td style="text-align: right"><code>InnovationsRepresentation{T}</code></td><td style="text-align: right"><code>A</code>, <code>K</code>, <code>C</code>, <code>Sigma_u</code>, <code>P</code>, <code>abcd</code>, <code>converged</code></td><td style="text-align: right"><code>report</code>, <code>irf</code></td></tr><tr><td style="text-align: right"><code>ShockRecoverabilityResult{T}</code></td><td style="text-align: right"><code>R2_by_lead::Matrix{T}</code>, <code>R2_contemp::Vector{T}</code>, <code>shock_names</code>, <code>max_lead</code>, <code>is_invertible</code></td><td style="text-align: right"><code>report</code></td></tr><tr><td style="text-align: right"><code>DSGEVARIRFAudit{T}</code></td><td style="text-align: right"><code>p</code>, <code>horizon</code>, <code>total_l2</code>, <code>noninvert_l2</code>, <code>truncation_l2</code>, <code>max_abs_error</code>, <code>irf_dsge</code>, <code>irf_wold</code>, <code>irf_var</code></td><td style="text-align: right"><code>report</code></td></tr><tr><td style="text-align: right"><code>ObservableSearchResult{T}</code></td><td style="text-align: right"><code>observables</code>, <code>is_invertible</code>, <code>rho</code>, <code>min_R2</code>, <code>mean_R2</code>, <code>cond_D</code>, <code>status</code>, <code>k</code>, <code>n_evaluated</code>, <code>total_combinations</code>, <code>used_greedy</code></td><td style="text-align: right"><code>report</code>, <code>Tables.jl</code> / <code>DataFrame(srch)</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Kalman-Staircase-Minimal-Realization"><a class="docs-heading-anchor" href="#Kalman-Staircase-Minimal-Realization">Kalman Staircase Minimal Realization</a><a id="Kalman-Staircase-Minimal-Realization-1"></a><a class="docs-heading-anchor-permalink" href="#Kalman-Staircase-Minimal-Realization" title="Permalink"></a></h3><p>When <code>reduction=:minimal</code>, <code>to_abcd</code> applies orthogonal Householder–SVD staircase deflation to eliminate uncontrollable modes (states unaffected by <span>$B$</span>) and unobservable modes (states invisible through <span>$C$</span>). The resulting minimal state space preserves every population autocovariance, transfer function, and impulse response identically while removing redundant static equations and auxiliary identities that would otherwise inflate the dimension of <span>$M$</span> or introduce spurious pencil zeros.</p><h3 id="Rosenbrock-Pencil-Deflation"><a class="docs-heading-anchor" href="#Rosenbrock-Pencil-Deflation">Rosenbrock Pencil Deflation</a><a id="Rosenbrock-Pencil-Deflation-1"></a><a class="docs-heading-anchor-permalink" href="#Rosenbrock-Pencil-Deflation" title="Permalink"></a></h3><p>For square systems with full-rank <span>$D$</span>, <code>check_invertibility</code> computes the Schur eigenvalues of <span>$M = A - B D^{-1} C$</span> directly. For tall systems (<span>$k &gt; m$</span>) or news-shock models where <span>$D$</span> is rank-deficient, it deflates infinite transmission zeros from the Rosenbrock pencil <span>$P(z)$</span> using orthogonal staircase transformations before extracting finite generalized eigenvalues via QZ decomposition (<a href="../../bibliography/#komunjer_ng2011" id="komunjer_ng2011-cite-2">Komunjer and Ng 2011</a>).</p><h3 id="Riccati-Innovations-Filtering"><a class="docs-heading-anchor" href="#Riccati-Innovations-Filtering">Riccati Innovations Filtering</a><a id="Riccati-Innovations-Filtering-1"></a><a class="docs-heading-anchor-permalink" href="#Riccati-Innovations-Filtering" title="Permalink"></a></h3><p>Independently of invertibility, <code>innovations_representation</code> solves the discrete algebraic Riccati equation <span>$P = A P A&#39; + B B&#39; - (A P C&#39; + B D&#39;)(C P C&#39; + D D&#39;)^{-1}(C P A&#39; + D B&#39;)$</span> to obtain the unique minimum-phase Kalman gain <span>$K$</span> and Wold innovation covariance <span>$\Sigma_u$</span>, which then drive the Kalman-smoother shock recoverability recursion of <a href="../../bibliography/#sims2012_news" id="sims2012_news-cite-3">Sims (2012)</a> and the Yule–Walker population <span>$\text{VAR}(p)$</span> projection of <a href="../../bibliography/#ravenna2007" id="ravenna2007-cite-2">Ravenna (2007)</a>.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><strong><code>ArgumentError</code></strong>: raised for mismatched matrix dimensions in <code>ABCDSystem</code>, unknown observable names, invalid <code>reduction</code> tokens, non-positive <code>rcond_tol</code> or <code>max_combinations</code>, or explosive <span>$A$</span> matrices (spectral radius exceeding <span>$1 + 10^{-4}$</span>) in population autocovariance computations.</li><li><strong><code>SingularSystemError</code></strong>: raised if a degenerate observation system yields a singular innovation covariance or non-convergent Riccati iteration.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#fernandez_villaverde_rubio_ramirez_sargent_watson2007">Fernández-Villaverde, Jesús, Juan F. Rubio-Ramírez, Thomas J. Sargent, and Mark W. Watson. 2007.</a> &quot;ABCs (and Ds) of Understanding VARs.&quot; <a href="https://doi.org/10.1257/aer.97.3.1021"><em>American Economic Review</em> 97 (3): 1021–1026</a>.</div></li><li><div><a href="../../bibliography/#giannone_reichlin2006">Giannone, Domenico and Lucrezia Reichlin. 2006.</a> &quot;Does Information Help Recovering Structural Shocks from Past Observations?&quot; <a href="https://doi.org/10.1162/jeea.2006.4.2-3.455"><em>Journal of the European Economic Association</em> 4 (2–3): 455–465</a>.</div></li><li><div><a href="../../bibliography/#komunjer_ng2011">Komunjer, Ivana and Serena Ng. 2011.</a> &quot;Dynamic Identification of Dynamic Stochastic General Equilibrium Models.&quot; <a href="https://doi.org/10.3982/ECTA8916"><em>Econometrica</em> 79 (6): 1995–2032</a>.</div></li><li><div><a href="../../bibliography/#leeper_walker_yang2013">Leeper, Eric M., Todd B. Walker, and Shu-Chun Susan Yang. 2013.</a> &quot;Fiscal Foresight and Information Flows.&quot; <a href="https://doi.org/10.3982/ECTA8337"><em>Econometrica</em> 81 (3): 1115–1145</a>.</div></li><li><div><a href="../../bibliography/#ravenna2007">Ravenna, Federico. 2007.</a> &quot;Vector Autoregressions and Reduced Form Representations of DSGE Models.&quot; <a href="https://doi.org/10.1016/j.jmoneco.2006.09.002"><em>Journal of Monetary Economics</em> 54 (7): 2048–2064</a>.</div></li><li><div><a href="../../bibliography/#sims2012_news">Sims, Eric R. 2012.</a> &quot;News, Non-Invertibility, and Structural VARs.&quot; <a href="https://doi.org/10.1108/S0731-9053(2012)0000028006"><em>Advances in Econometrics</em> 28: 81–135</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../first_order_perturbation/#first_order_perturbation">First-Order Linear Perturbation</a>, <a href="../higher_order_perturbation/#higher_order_perturbation">Higher-Order Pruned Perturbation</a>, <a href="../dsge_var/#dsge_var">DSGE-VAR Prior Estimation</a>, <a href="../state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../epstein_zin_perturbation/">« Recursive Preference Perturbation</a><a class="docs-footer-nextpage" href="../spectral_projection/">Spectral Projection Solvers »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 12:30">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

@@ -21,195 +21,425 @@ sim = simulate(sol::DSGESolution, T_periods; shock_draws=nothing, seed=nothing,
                rng=Random.default_rng())
 dm  = determinacy_region(econ::Economy; params, grids, div=1.0 + 1e-8,
                          method=:gensys, threaded=true, verbose=false,
-                         parallel=:threads, workers=nothing)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Solve the calibrated real business cycle <code>Economy</code> to first order via Sims&#39;s <code>:gensys</code> solver and display its equilibrium summary:</p><pre><code class="language-julia hljs">sol = solve(rbc; method=:gensys)
-report(sol)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
+                         parallel=:threads, workers=nothing)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Solve the transparent medium-scale New Keynesian <code>Economy</code> (capital accumulation, external habit formation, investment adjustment costs, Rotemberg sticky prices, and four structural shocks) to first order via Sims&#39;s <code>:gensys</code> solver, then inspect its equilibrium summary, impulse responses, and multi-shock forecast error variance decomposition across technology (<code>ε_a</code>), demand (<code>ε_d</code>), cost-push markup (<code>ε_p</code>), and monetary policy (<code>ε_r</code>) innovations:</p><pre><code class="language-julia hljs">using MacroEconometricModels, Statistics
 
-  Variables                   4
-  Shocks                      1
+nk_ms = @model MediumScaleNK begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        h_hab = 0.60
+        κ_i = 4.0
+        σ_c = 1.0
+        φ_l = 1.0
+        θ_p = 6.0
+        φ_p = 60.0
+        ρ_i = 0.75
+        φ_π = 1.50
+        φ_y = 0.125
+        ρ_a = 0.90
+        σ_a = 0.007
+        ρ_d = 0.80
+        σ_d = 0.020
+        ρ_p = 0.60
+        σ_p = 0.003
+        σ_r = 0.004
+        mc_ss := (θ_p - 1.0) / θ_p
+        rk_ss := 1.0 / β - 1.0 + δ
+        R_ss  := 1.0 / β
+        kl_ss := (α * mc_ss / rk_ss)^(1.0 / (1.0 - α))
+        w_ss  := (1.0 - α) * mc_ss * kl_ss^α
+        L_ss  := 1.0 / 3.0
+        K_ss  := kl_ss * L_ss
+        Y_ss  := K_ss^α * L_ss^(1.0 - α)
+        I_ss  := δ * K_ss
+        C_ss  := Y_ss - I_ss
+        χ_l   := w_ss * (C_ss * (1.0 - h_hab))^(-σ_c) * L_ss^(-φ_l)
+    end
+    @variables Y, C, I, K, L, w, rk, q, pi, R, a, d, u_p, m_pol, dY, pi_net, R_net
+    @shocks begin
+        ε_a ~ Normal(0, σ_a)
+        ε_d ~ Normal(0, σ_d)
+        ε_p ~ Normal(0, σ_p)
+        ε_r ~ Normal(0, σ_r)
+    end
+    @equations begin
+        :prod   =&gt; Y[t] = exp(a[t]) * K[t - 1]^α * L[t]^(1.0 - α)
+        :res    =&gt; C[t] + I[t] + 0.5 * φ_p * (pi[t] - 1.0)^2 * Y[t] = Y[t]
+        :kacc   =&gt; K[t] = (1.0 - δ) * K[t - 1] + (1.0 - 0.5 * κ_i * (I[t] / I[t - 1] - 1.0)^2) * I[t]
+        :euler  =&gt; 1.0 = β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (R[t] / pi[t + 1])]
+        :labor  =&gt; χ_l * L[t]^φ_l = w[t] * exp(d[t]) * (C[t] - h_hab * C[t - 1])^(-σ_c)
+        :mrts   =&gt; rk[t] / w[t] = (α / (1.0 - α)) * (L[t] / K[t - 1])
+        :invfoc =&gt; q[t] * (1.0 - 0.5 * κ_i * (I[t] / I[t - 1] - 1.0)^2 - κ_i * (I[t] / I[t - 1] - 1.0) * (I[t] / I[t - 1])) + β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * q[t + 1] * κ_i * (I[t + 1] / I[t] - 1.0) * (I[t + 1] / I[t])^2] = 1.0
+        :tobinq =&gt; q[t] = β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (rk[t + 1] + q[t + 1] * (1.0 - δ))]
+        :nkpc   =&gt; (1.0 - θ_p) + θ_p * ((rk[t] / α)^α * (w[t] / (1.0 - α))^(1.0 - α) / exp(a[t])) + φ_p * u_p[t] - φ_p * (pi[t] - 1.0) * pi[t] + φ_p * β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (pi[t + 1] - 1.0) * pi[t + 1] * (Y[t + 1] / Y[t])] = 0.0
+        :taylor =&gt; log(R[t] / R_ss) = ρ_i * log(R[t - 1] / R_ss) + (1.0 - ρ_i) * (φ_π * log(pi[t]) + φ_y * log(Y[t] / Y_ss)) + m_pol[t]
+        :tfp    =&gt; a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :demand =&gt; d[t] = ρ_d * d[t - 1] + ε_d[t]
+        :markup =&gt; u_p[t] = ρ_p * u_p[t - 1] + ε_p[t]
+        :monpol =&gt; m_pol[t] = ε_r[t]
+        :dy_obs =&gt; dY[t] = log(Y[t] / Y[t - 1])
+        :pi_obs =&gt; pi_net[t] = log(pi[t])
+        :rn_obs =&gt; R_net[t] = log(R[t] / R_ss)
+    end
+    @steady_state begin
+        Y = Y_ss; C = C_ss; I = I_ss; K = K_ss; L = L_ss
+        w = w_ss; rk = rk_ss; q = 1.0; pi = 1.0; R = R_ss
+        a = 0.0; d = 0.0; u_p = 0.0; m_pol = 0.0
+        dY = 0.0; pi_net = 0.0; R_net = 0.0
+    end
+end
+
+sol = solve(nk_ms; method=:gensys)
+report(sol)
+
+ir_nk = irf(sol, 12)
+report(ir_nk)
+
+fv_nk = fevd(sol, 20)
+report(fv_nk)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
+
+  Variables                  17
+  Shocks                      4
   Method                 gensys
   Existence                 Yes
   Uniqueness                Yes
-  Stable eigenvalues          4
+  Stable eigenvalues         17
   Unstable eigenvalues        0
-  Max |eigenvalue(G1)|   0.9653
+  Max |eigenvalue(G1)|   0.9491
 
-  Steady State
+    Steady State
 
-  Y    3.704059
-  C    2.754327
-  K   37.989254
-  A    1.000000</code></pre><p>Inspect the model-implied impulse responses and forecast error variance decomposition over a 12-quarter horizon:</p><pre><code class="language-julia hljs">ir_rbc = irf(sol, 12)
-report(ir_rbc)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">  Impulse Response Functions
+  Y        1.114339
+  C        0.876239
+  I        0.238100
+  K        9.523987
+  L        0.333333
+  w        1.782942
+  rk       0.035101
+  q        1.000000
+  pi       1.000000
+  R        1.010101
+  a        0.000000
+  d        0.000000
+  u_p      0.000000
+  m_pol    0.000000
+  dY       0.000000
+  pi_net   0.000000
+  R_net    0.000000
 
-  Variables                4
-  Shocks                   1
+  Impulse Response Functions
+
+  Variables               17
+  Shocks                   4
   Horizon     12 (h = 0..11)
   CI                    None
 
-                    Shock: ε_A
+                         Shock: ε_a
 
-         h=0      h=1      h=4      h=8     h=11
+               h=0       h=1       h=4       h=8      h=11
 
-  Y   0.0370   0.0344   0.0279   0.0214   0.0177
-  C   0.0059   0.0067   0.0084   0.0094   0.0096
-  K   0.0312   0.0582   0.1182   0.1625   0.1776
-  A   0.0100   0.0090   0.0066   0.0043   0.0031</code></pre><pre><code class="language-julia hljs">fv_rbc = fevd(sol, 12)
-report(fv_rbc)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Forecast Error Variance Decomposition
+  Y         0.0020    0.0038    0.0055    0.0045    0.0036
+  C         0.0013    0.0023    0.0031    0.0022    0.0018
+  I         0.0008    0.0014    0.0024    0.0023    0.0018
+  K         0.0008    0.0021    0.0084    0.0167    0.0212
+  L        -0.0027   -0.0015    0.0000    0.0002    0.0002
+  w        -0.0080   -0.0001    0.0063    0.0051    0.0042
+  rk       -0.0004   -0.0002    0.0001    0.0001    0.0000
+  q         0.0017    0.0029    0.0019    0.0004    0.0000
+  pi       -0.0033   -0.0021   -0.0009   -0.0007   -0.0006
+  R        -0.0012   -0.0016   -0.0013   -0.0008   -0.0006
+  a         0.0070    0.0063    0.0046    0.0030    0.0022
+  d         0.0000    0.0000    0.0000    0.0000    0.0000
+  u_p       0.0000    0.0000    0.0000    0.0000    0.0000
+  m_pol     0.0000    0.0000    0.0000    0.0000    0.0000
+  dY        0.0018    0.0016    0.0001   -0.0003   -0.0002
+  pi_net   -0.0033   -0.0021   -0.0009   -0.0007   -0.0006
+  R_net    -0.0012   -0.0016   -0.0013   -0.0008   -0.0006
 
-  Variables    4
-  Shocks       1
-  Horizon     12
+                         Shock: ε_d
 
-    h = 1
+               h=0       h=1       h=4       h=8      h=11
 
-         ε_A
+  Y         0.0042    0.0051    0.0024    0.0001   -0.0005
+  C         0.0050    0.0065    0.0047    0.0020    0.0008
+  I        -0.0008   -0.0015   -0.0024   -0.0019   -0.0013
+  K        -0.0008   -0.0022   -0.0084   -0.0160   -0.0191
+  L         0.0020    0.0024    0.0012    0.0003    0.0001
+  w         0.0004    0.0019   -0.0011   -0.0019   -0.0017
+  rk        0.0002    0.0003    0.0001    0.0000    0.0000
+  q        -0.0023   -0.0031   -0.0022   -0.0003    0.0002
+  pi        0.0011    0.0009    0.0002    0.0001    0.0001
+  R         0.0005    0.0009    0.0009    0.0004    0.0003
+  a         0.0000    0.0000    0.0000    0.0000    0.0000
+  d         0.0200    0.0160    0.0082    0.0034    0.0017
+  u_p       0.0000    0.0000    0.0000    0.0000    0.0000
+  m_pol     0.0000    0.0000    0.0000    0.0000    0.0000
+  dY        0.0038    0.0007   -0.0009   -0.0003   -0.0001
+  pi_net    0.0011    0.0009    0.0002    0.0001    0.0001
+  R_net     0.0005    0.0009    0.0008    0.0004    0.0002
 
-  Y   100.0%
-  C   100.0%
-  K   100.0%
-  A   100.0%
+                         Shock: ε_p
 
-    h = 4
+               h=0       h=1       h=4       h=8      h=11
 
-         ε_A
+  Y        -0.0020   -0.0032   -0.0026   -0.0008   -0.0004
+  C        -0.0013   -0.0021   -0.0014   -0.0003   -0.0002
+  I        -0.0007   -0.0011   -0.0011   -0.0005   -0.0002
+  K        -0.0007   -0.0018   -0.0053   -0.0076   -0.0079
+  L        -0.0009   -0.0015   -0.0011   -0.0002    0.0000
+  w        -0.0118   -0.0147   -0.0074   -0.0015   -0.0007
+  rk       -0.0003   -0.0004   -0.0002    0.0000    0.0000
+  q        -0.0048   -0.0044   -0.0007    0.0004    0.0003
+  pi        0.0036    0.0012   -0.0001    0.0000    0.0001
+  R         0.0013    0.0013    0.0004    0.0000    0.0000
+  a         0.0000    0.0000    0.0000    0.0000    0.0000
+  d         0.0000    0.0000    0.0000    0.0000    0.0000
+  u_p       0.0030    0.0018    0.0004    0.0001    0.0000
+  m_pol     0.0000    0.0000    0.0000    0.0000    0.0000
+  dY       -0.0018   -0.0011    0.0005    0.0002    0.0001
+  pi_net    0.0036    0.0012   -0.0001    0.0000    0.0001
+  R_net     0.0013    0.0013    0.0004    0.0000    0.0000
 
-  Y   100.0%
-  C   100.0%
-  K   100.0%
-  A   100.0%
+                         Shock: ε_r
 
-    h = 8
+               h=0       h=1       h=4       h=8      h=11
 
-         ε_A
+  Y        -0.0035   -0.0037   -0.0012   -0.0002   -0.0001
+  C        -0.0028   -0.0029   -0.0007   -0.0001   -0.0001
+  I        -0.0007   -0.0008   -0.0005   -0.0001    0.0000
+  K        -0.0007   -0.0015   -0.0032   -0.0039   -0.0038
+  L        -0.0016   -0.0017   -0.0005    0.0000    0.0000
+  w        -0.0230   -0.0152   -0.0024   -0.0002   -0.0002
+  rk       -0.0006   -0.0005   -0.0001    0.0000    0.0000
+  q        -0.0087   -0.0037    0.0004    0.0002    0.0001
+  pi       -0.0031   -0.0019   -0.0002    0.0000    0.0000
+  R         0.0028    0.0013    0.0000    0.0000    0.0000
+  a         0.0000    0.0000    0.0000    0.0000    0.0000
+  d         0.0000    0.0000    0.0000    0.0000    0.0000
+  u_p       0.0000    0.0000    0.0000    0.0000    0.0000
+  m_pol     0.0040    0.0000    0.0000    0.0000    0.0000
+  dY       -0.0031   -0.0002    0.0007    0.0001    0.0000
+  pi_net   -0.0031   -0.0019   -0.0002    0.0000    0.0000
+  R_net     0.0027    0.0013    0.0000    0.0000    0.0000
 
-  Y   100.0%
-  C   100.0%
-  K   100.0%
-  A   100.0%
+Forecast Error Variance Decomposition
 
-    h = 12
+  Variables   17
+  Shocks       4
+  Horizon     20
 
-         ε_A
+                    h = 1
 
-  Y   100.0%
-  C   100.0%
-  K   100.0%
-  A   100.0%</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Given a compiled nonlinear rational-expectations economy <span>$f(y_t, y_{t-1}, \mathbb{E}_t[y_{t+1}], \varepsilon_t; \theta) = 0$</span> with shock covariance <span>$\Sigma_\varepsilon(\theta) = L_\varepsilon L_\varepsilon&#39;$</span>, <code>steady_state</code> computes the deterministic fixed point <span>$f(\bar{y}, \bar{y}, \bar{y}, 0; \theta) = 0$</span>. Expanding <span>$f$</span> to first order around <span>$\bar{y}$</span> in a single <code>ForwardDiff</code> pass over the zero-<code>eval</code> <code>TapeKernel</code> yields the canonical Sims linear system (<a href="../../bibliography/#sims2002" id="sims2002-cite-2">Sims 2002</a>):</p><p class="math-container">\[\Gamma_0 \, \hat{y}_t = \Gamma_1 \, \hat{y}_{t-1} + C + \Psi \, \varepsilon_t + \Pi \, \eta_t\]</p><p>where:</p><ul><li><span>$\hat{y}_t = y_t - \bar{y}$</span> is the <span>$n \times 1$</span> vector of endogenous variable deviations from steady state (or levels when <code>linear=true</code>),</li><li><span>$\Gamma_0 = J_{\text{cur}}$</span> and <span>$\Gamma_1 = -J_{\text{lag}}$</span> are the <span>$n \times n$</span> contemporaneous and lagged Jacobians,</li><li><span>$C$</span> is the <span>$n \times 1$</span> constant intercept (identically zero around a nonlinear steady state and <span>$-f(\bar{y},\bar{y},\bar{y},0;\theta)$</span> for pre-linearized models with drift),</li><li><span>$\Psi = -J_{\text{shock}} L_\varepsilon$</span> is the <span>$n \times n_\varepsilon$</span> shock impact matrix incorporating <code>@shocks</code> standard deviations and <code>corr(...)</code> factors,</li><li><span>$\Pi = -J_{\text{lead}, \text{fwd}}$</span> is the <span>$n \times n_\eta$</span> expectation-error loading restricted to the <span>$n_\eta$</span> forward-looking variables, with <span>$\eta_t = y_{\text{fwd}, t} - \mathbb{E}_{t-1}[y_{\text{fwd}, t}]$</span>.</li></ul><p>When the generalized eigenvalue conditions for existence and uniqueness hold (<a href="../../bibliography/#blanchard_kahn1980" id="blanchard_kahn1980-cite-2">Blanchard and Kahn 1980</a>; <a href="../../bibliography/#klein2000" id="klein2000-cite-2">Klein 2000</a>; <a href="../../bibliography/#sims2002" id="sims2002-cite-3">Sims 2002</a>), the unique bounded rational-expectations equilibrium reduces to the linear Markov transition:</p><p class="math-container">\[\hat{y}_t = C_{\text{sol}} + G_1 \, \hat{y}_{t-1} + \text{impact} \cdot \varepsilon_t, \qquad \Sigma_y = G_1 \Sigma_y G_1&#39; + \text{impact} \cdot \text{impact}&#39;\]</p><p>where:</p><ul><li><span>$G_1 \in \mathbb{R}^{n \times n}$</span> is the stable equilibrium transition matrix with spectral radius <span>$\rho(G_1) &lt; \text{div}$</span>,</li><li><span>$\text{impact} \in \mathbb{R}^{n \times n_\varepsilon}$</span> maps unit-variance structural innovations <span>$\varepsilon_t$</span> onto contemporaneous endogenous responses,</li><li><span>$C_{\text{sol}} \in \mathbb{R}^{n}$</span> is the equilibrium constant drift vector,</li><li><span>$\Sigma_y \in \mathbb{R}^{n \times n}$</span> is the unconditional model covariance matrix solved via the discrete Lyapunov equation and exposed as <code>sol.Sigma</code>.</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Steady-State-Linearization"><a class="docs-heading-anchor" href="#Steady-State-Linearization">Steady-State Linearization</a><a id="Steady-State-Linearization-1"></a><a class="docs-heading-anchor-permalink" href="#Steady-State-Linearization" title="Permalink"></a></h3><p>Evaluate the validated steady state, inspect the linearized canonical system matrices via <code>linearize</code>, and verify solver equivalence across <code>:gensys</code>, <code>:klein</code>, and <code>:blanchard_kahn</code>:</p><pre><code class="language-julia hljs">ss_rbc = steady_state(rbc)
-ld_rbc = linearize(rbc; ss=ss_rbc)
-report(ld_rbc)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Linearized DSGE — Canonical Form
+              ε_a      ε_d      ε_p      ε_r
 
-  State dimension      6
-  Shocks               1
-  Expectation errors   2
-  rank(Γ₀)             5</code></pre><pre><code class="language-julia hljs">sol_k = solve(rbc; ss=ss_rbc, method=:klein)
-report(sol_k)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
+  Y         10.7%    46.8%    10.8%    31.8%
+  C          4.4%    69.1%     4.8%    21.6%
+  I         26.5%    29.2%    23.0%    21.3%
+  K         26.5%    29.2%    23.0%    21.3%
+  L         49.5%    26.5%     6.1%    18.0%
+  w          8.8%     0.0%    19.1%    72.1%
+  rk        26.3%     6.3%    14.9%    52.4%
+  q          2.8%     5.0%    21.2%    70.9%
+  pi        31.4%     3.3%    37.5%    27.8%
+  R         12.6%     2.5%    15.2%    69.7%
+  a        100.0%     0.0%     0.0%     0.0%
+  d          0.0%   100.0%     0.0%     0.0%
+  u_p        0.0%     0.0%   100.0%     0.0%
+  m_pol      0.0%     0.0%     0.0%   100.0%
+  dY        10.7%    46.8%    10.8%    31.8%
+  pi_net    31.4%     3.3%    37.5%    27.8%
+  R_net     12.6%     2.5%    15.2%    69.7%
 
-  Variables                   4
-  Shocks                      1
+                    h = 4
+
+              ε_a      ε_d      ε_p      ε_r
+
+  Y         32.2%    34.0%    16.6%    17.3%
+  C         12.7%    69.1%     7.2%    11.0%
+  I         37.3%    38.5%    16.9%     7.3%
+  K         35.2%    36.8%    18.7%     9.4%
+  L         23.9%    39.3%    17.9%    18.9%
+  w          7.0%     0.3%    39.3%    53.4%
+  rk        12.7%    12.8%    33.2%    41.3%
+  q         12.7%    15.9%    26.6%    44.8%
+  pi        37.1%     4.7%    29.1%    29.1%
+  R         32.8%    11.3%    19.0%    36.9%
+  a        100.0%     0.0%     0.0%     0.0%
+  d          0.0%   100.0%     0.0%     0.0%
+  u_p        0.0%     0.0%   100.0%     0.0%
+  m_pol      0.0%     0.0%     0.0%   100.0%
+  dY        17.8%    41.6%    11.9%    28.6%
+  pi_net    37.1%     4.7%    29.1%    29.1%
+  R_net     32.8%    11.3%    19.0%    36.9%
+
+                    h = 8
+
+              ε_a      ε_d      ε_p      ε_r
+
+  Y         50.6%    23.7%    14.3%    11.4%
+  C         19.4%    66.5%     6.2%     7.9%
+  I         44.3%    41.5%    10.8%     3.4%
+  K         41.7%    40.8%    13.1%     4.5%
+  L         21.4%    40.6%    20.6%    17.4%
+  w         13.7%     0.9%    39.0%    46.5%
+  rk        13.6%    13.2%    35.2%    38.0%
+  q         14.8%    18.7%    24.9%    41.6%
+  pi        40.1%     4.6%    27.7%    27.6%
+  R         40.2%    14.7%    15.7%    29.5%
+  a        100.0%     0.0%     0.0%     0.0%
+  d          0.0%   100.0%     0.0%     0.0%
+  u_p        0.0%     0.0%   100.0%     0.0%
+  m_pol      0.0%     0.0%     0.0%   100.0%
+  dY        16.6%    42.6%    13.0%    27.8%
+  pi_net    40.1%     4.6%    27.7%    27.6%
+  R_net     40.2%    14.7%    15.7%    29.5%
+
+                    h = 12
+
+              ε_a      ε_d      ε_p      ε_r
+
+  Y         58.1%    20.0%    12.3%     9.6%
+  C         23.0%    63.9%     5.8%     7.3%
+  I         48.5%    40.5%     8.5%     2.6%
+  K         46.2%    41.3%     9.7%     2.8%
+  L         21.5%    40.6%    20.6%    17.3%
+  w         17.3%     1.5%    37.1%    44.0%
+  rk        13.9%    13.5%    34.9%    37.6%
+  q         14.8%    18.7%    25.0%    41.5%
+  pi        41.8%     4.5%    26.8%    26.8%
+  R         43.0%    14.9%    14.6%    27.5%
+  a        100.0%     0.0%     0.0%     0.0%
+  d          0.0%   100.0%     0.0%     0.0%
+  u_p        0.0%     0.0%   100.0%     0.0%
+  m_pol      0.0%     0.0%     0.0%   100.0%
+  dY        17.1%    42.5%    13.0%    27.4%
+  pi_net    41.8%     4.5%    26.8%    26.8%
+  R_net     43.0%    14.9%    14.6%    27.5%
+
+                    h = 20
+
+              ε_a      ε_d      ε_p      ε_r
+
+  Y         62.8%    18.0%    10.8%     8.4%
+  C         27.5%    60.1%     5.6%     6.9%
+  I         51.9%    38.3%     7.5%     2.3%
+  K         52.7%    39.0%     6.7%     1.7%
+  L         21.6%    40.7%    20.5%    17.2%
+  w         20.9%     2.3%    35.2%    41.6%
+  rk        13.9%    14.4%    34.5%    37.1%
+  q         14.8%    18.9%    24.9%    41.3%
+  pi        43.5%     4.7%    25.9%    25.8%
+  R         45.5%    14.9%    13.8%    25.8%
+  a        100.0%     0.0%     0.0%     0.0%
+  d          0.0%   100.0%     0.0%     0.0%
+  u_p        0.0%     0.0%   100.0%     0.0%
+  m_pol      0.0%     0.0%     0.0%   100.0%
+  dY        17.5%    42.3%    13.0%    27.3%
+  pi_net    43.5%     4.7%    25.9%    25.8%
+  R_net     45.5%    14.9%    13.8%    25.8%</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Given a compiled nonlinear rational-expectations economy <span>$f(y_t, y_{t-1}, \mathbb{E}_t[y_{t+1}], \varepsilon_t; \theta) = 0$</span> with shock covariance <span>$\Sigma_\varepsilon(\theta) = L_\varepsilon L_\varepsilon&#39;$</span>, <code>steady_state</code> computes the deterministic fixed point <span>$f(\bar{y}, \bar{y}, \bar{y}, 0; \theta) = 0$</span>. Expanding <span>$f$</span> to first order around <span>$\bar{y}$</span> in a single <code>ForwardDiff</code> pass over the zero-<code>eval</code> <code>TapeKernel</code> yields the canonical Sims linear system (<a href="../../bibliography/#sims2002" id="sims2002-cite-2">Sims 2002</a>):</p><p class="math-container">\[\Gamma_0 \, \hat{y}_t = \Gamma_1 \, \hat{y}_{t-1} + C + \Psi \, \varepsilon_t + \Pi \, \eta_t\]</p><p>where:</p><ul><li><span>$\hat{y}_t = y_t - \bar{y}$</span> is the <span>$n \times 1$</span> vector of endogenous variable deviations from steady state (or levels when <code>linear=true</code>),</li><li><span>$\Gamma_0 = J_{\text{cur}}$</span> and <span>$\Gamma_1 = -J_{\text{lag}}$</span> are the <span>$n \times n$</span> contemporaneous and lagged Jacobians,</li><li><span>$C$</span> is the <span>$n \times 1$</span> constant intercept (identically zero around a nonlinear steady state and <span>$-f(\bar{y},\bar{y},\bar{y},0;\theta)$</span> for pre-linearized models with drift),</li><li><span>$\Psi = -J_{\text{shock}} L_\varepsilon$</span> is the <span>$n \times n_\varepsilon$</span> shock impact matrix incorporating <code>@shocks</code> standard deviations and <code>corr(...)</code> factors,</li><li><span>$\Pi = -J_{\text{lead}, \text{fwd}}$</span> is the <span>$n \times n_\eta$</span> expectation-error loading restricted to the <span>$n_\eta$</span> forward-looking variables, with <span>$\eta_t = y_{\text{fwd}, t} - \mathbb{E}_{t-1}[y_{\text{fwd}, t}]$</span>.</li></ul><p>When the generalized eigenvalue conditions for existence and uniqueness hold (<a href="../../bibliography/#blanchard_kahn1980" id="blanchard_kahn1980-cite-2">Blanchard and Kahn 1980</a>; <a href="../../bibliography/#klein2000" id="klein2000-cite-2">Klein 2000</a>; <a href="../../bibliography/#sims2002" id="sims2002-cite-3">Sims 2002</a>), the unique bounded rational-expectations equilibrium reduces to the linear Markov transition:</p><p class="math-container">\[\hat{y}_t = C_{\text{sol}} + G_1 \, \hat{y}_{t-1} + \text{impact} \cdot \varepsilon_t, \qquad \Sigma_y = G_1 \Sigma_y G_1&#39; + \text{impact} \cdot \text{impact}&#39;\]</p><p>where:</p><ul><li><span>$G_1 \in \mathbb{R}^{n \times n}$</span> is the stable equilibrium transition matrix with spectral radius <span>$\rho(G_1) &lt; \text{div}$</span>,</li><li><span>$\text{impact} \in \mathbb{R}^{n \times n_\varepsilon}$</span> maps unit-variance structural innovations <span>$\varepsilon_t$</span> onto contemporaneous endogenous responses,</li><li><span>$C_{\text{sol}} \in \mathbb{R}^{n}$</span> is the equilibrium constant drift vector,</li><li><span>$\Sigma_y \in \mathbb{R}^{n \times n}$</span> is the unconditional model covariance matrix solved via the discrete Lyapunov equation and exposed as <code>sol.Sigma</code>.</li></ul><p>In the medium-scale New Keynesian benchmark (<a href="../../bibliography/#christiano_eichenbaum_evans2005" id="christiano_eichenbaum_evans2005-cite-2">Christiano, Eichenbaum, and Evans 2005</a>; <a href="../../bibliography/#smets_wouters2007" id="smets_wouters2007-cite-1">Smets and Wouters 2007</a>) defined in <code>## Quick Start</code>, every structural friction appears explicitly in <code>@equations</code>: external habit <span>$h_{\text{hab}} = 0.60$</span>, quadratic investment adjustment cost <span>$\kappa_i = 4.0$</span>, Rotemberg price rigidity <span>$\phi_p = 60.0$</span>, interest-rate smoothing <span>$\rho_i = 0.75$</span>, and four distinct structural shocks (<code>ε_a</code>, <code>ε_d</code>, <code>ε_p</code>, <code>ε_r</code>).</p><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Steady-State-Linearization"><a class="docs-heading-anchor" href="#Steady-State-Linearization">Steady-State Linearization</a><a id="Steady-State-Linearization-1"></a><a class="docs-heading-anchor-permalink" href="#Steady-State-Linearization" title="Permalink"></a></h3><p>Evaluate the validated steady state, inspect the linearized canonical system matrices via <code>linearize</code>, and verify solver equivalence across <code>:gensys</code>, <code>:klein</code>, and <code>:blanchard_kahn</code>:</p><pre><code class="language-julia hljs">ss_nk = steady_state(nk_ms)
+ld_nk = linearize(nk_ms; ss=ss_nk)
+report(ld_nk)
+
+sol_k = solve(nk_ms; ss=ss_nk, method=:klein)
+fig_irf = plot_result(ir_nk)
+fig_fevd = plot_result(fv_nk)
+report(sol_k)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Linearized DSGE — Canonical Form
+
+  State dimension      23
+  Shocks                4
+  Expectation errors    6
+  rank(Γ₀)             21
+
+          DSGE Solution
+
+  Variables                  17
+  Shocks                      4
   Method                  klein
   Existence                 Yes
   Uniqueness                Yes
-  Stable eigenvalues          4
+  Stable eigenvalues         17
   Unstable eigenvalues        0
-  Max |eigenvalue(G1)|   0.9653
+  Max |eigenvalue(G1)|   0.9491
 
-  Steady State
+    Steady State
 
-  Y    3.704059
-  C    2.754327
-  K   37.989254
-  A    1.000000</code></pre><p>All three linear rational-expectations solvers (<code>:gensys</code>, <code>:klein</code>, and <code>:blanchard_kahn</code>) recover identical transition matrices <span>$G_1$</span> and shock loadings to machine precision on determinate economies, while <code>steady_state_sensitivity(rbc, ss_rbc)</code> computes exact analytical parameter derivatives <span>$\partial \bar{y} / \partial \theta$</span> via the Implicit Function Theorem without finite differences.</p><pre><code class="language-julia hljs">plot_result(irf(sol, 40))
-plot_result(fevd(sol, 40))</code></pre><p><img src="../../assets/plots/dsge_irf.svg" alt="DSGE first-order impulse responses"/> <img src="../../assets/plots/dsge_irf_dark.svg" alt="DSGE first-order impulse responses (dark)"/></p><p><img src="../../assets/plots/dsge_fevd.svg" alt="DSGE forecast error variance decomposition"/> <img src="../../assets/plots/dsge_fevd_dark.svg" alt="DSGE forecast error variance decomposition (dark)"/></p><h3 id="Medium-Scale-New-Keynesian-Dynamics"><a class="docs-heading-anchor" href="#Medium-Scale-New-Keynesian-Dynamics">Medium-Scale New Keynesian Dynamics</a><a id="Medium-Scale-New-Keynesian-Dynamics-1"></a><a class="docs-heading-anchor-permalink" href="#Medium-Scale-New-Keynesian-Dynamics" title="Permalink"></a></h3><p>Solve the 40-variable, 7-shock medium-scale New Keynesian benchmark of <a href="../../bibliography/#smets_wouters2007" id="smets_wouters2007-cite-1">Smets and Wouters (2007)</a> directly from <code>Presets.smets_wouters_2007()</code>:</p><pre><code class="language-julia hljs">sw = Presets.smets_wouters_2007()
-sw_sol = solve(sw; method=:gensys)
-report(sw_sol)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
-
-  Variables                  40
-  Shocks                      7
-  Method                 gensys
-  Existence                 Yes
-  Uniqueness                Yes
-  Stable eigenvalues         40
-  Unstable eigenvalues        0
-  Max |eigenvalue(G1)|   0.9762
-
-     Steady State
-
-  labobs    -0.103065
-  robs       1.589136
-  pinfobs    0.817982
-  dy         0.432026
-  dc         0.432026
-  dinve      0.432026
-  dw         0.432026
-  ewma       0.000000
-  epinfma    0.000000
-  zcapf      0.000000
-  rkf        0.000000
-  kf         0.000000
-  pkf        0.000000
-  cf         0.000000
-  invef      0.000000
-  yf         0.000000
-  labf       0.000000
-  wf         0.000000
-  rrf        0.000000
-  mc         0.000000
-  zcap       0.000000
-  rk         0.000000
-  k          0.000000
-  pk         0.000000
-  c          0.000000
-  inve       0.000000
-  y          0.000000
-  lab        0.000000
-  pinf       0.000000
-  w          0.000000
-  r          0.000000
-  a          0.000000
-  b          0.000000
-  g          0.000000
-  qs         0.000000
-  ms         0.000000
-  spinf      0.000000
-  sw         0.000000
-  kpf        0.000000
-  kp         0.000000</code></pre><p>The medium-scale economy satisfies Blanchard–Kahn existence and uniqueness cleanly across all 40 endogenous variables and 7 structural shocks, yielding a stationary state-space system ready for policy analysis, invertibility testing, and likelihood-based estimation.</p><h3 id="Historical-Decomposition"><a class="docs-heading-anchor" href="#Historical-Decomposition">Historical Decomposition</a><a id="Historical-Decomposition-1"></a><a class="docs-heading-anchor-permalink" href="#Historical-Decomposition" title="Permalink"></a></h3><p>Simulate an 80-quarter sample from the RBC solution and pass the observed output series to <code>historical_decomposition</code>, which runs the exact Kalman smoother to recover structural shock realizations and decompose every observation into initial-condition and shock contributions:</p><pre><code class="language-julia hljs">sim_rbc = simulate(sol, 80; rng=rng)
-hd_rbc = historical_decomposition(sol, sim_rbc, [:Y])
-report(hd_rbc)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">       Historical Decomposition
+  Y        1.114339
+  C        0.876239
+  I        0.238100
+  K        9.523987
+  L        0.333333
+  w        1.782942
+  rk       0.035101
+  q        1.000000
+  pi       1.000000
+  R        1.010101
+  a        0.000000
+  d        0.000000
+  u_p      0.000000
+  m_pol    0.000000
+  dY       0.000000
+  pi_net   0.000000
+  R_net    0.000000</code></pre><p>All three linear rational-expectations solvers (<code>:gensys</code>, <code>:klein</code>, and <code>:blanchard_kahn</code>) recover identical transition matrices <span>$G_1$</span> and shock loadings to machine precision on determinate economies, while <code>steady_state_sensitivity(nk_ms, ss_nk)</code> computes exact analytical parameter derivatives <span>$\partial \bar{y} / \partial \theta$</span> via the Implicit Function Theorem without finite differences. Larger pre-packaged specifications remain available as convenience library builders such as <code>Presets.smets_wouters_2007()</code>.</p><p><img src="../../assets/plots/dsge_irf.svg" alt="DSGE first-order impulse responses"/> <img src="../../assets/plots/dsge_irf_dark.svg" alt="DSGE first-order impulse responses (dark)"/></p><p><img src="../../assets/plots/dsge_fevd.svg" alt="DSGE forecast error variance decomposition"/> <img src="../../assets/plots/dsge_fevd_dark.svg" alt="DSGE forecast error variance decomposition (dark)"/></p><h3 id="Historical-Decomposition"><a class="docs-heading-anchor" href="#Historical-Decomposition">Historical Decomposition</a><a id="Historical-Decomposition-1"></a><a class="docs-heading-anchor-permalink" href="#Historical-Decomposition" title="Permalink"></a></h3><p>Extract quarterly postwar US real GDP (<code>GDPC1</code>), the GDP deflator (<code>GDPCTPI</code>), and the effective federal funds rate (<code>FEDFUNDS</code>) from <code>load_example(:fred_qd)</code> (<a href="../../bibliography/#mccracken_ng2020" id="mccracken_ng2020-cite-30">McCracken and Ng 2021</a>) over <code>1984Q1–2024Q4</code>. Because the four-shock economy exceeds the three observables, the Kalman smoother recovers exact structural innovations with zero measurement error and attributes each historical quarter to technology, demand, markup, and monetary policy shocks:</p><pre><code class="language-julia hljs">qd = load_example(:fred_qd)[&quot;1984Q1&quot; =&gt; &quot;2024Q4&quot;, [&quot;GDPC1&quot;, &quot;GDPCTPI&quot;, &quot;FEDFUNDS&quot;]]
+dy = diff(log.(qd[:, &quot;GDPC1&quot;]))
+dpi = diff(log.(qd[:, &quot;GDPCTPI&quot;]))
+rn = qd[2:end, &quot;FEDFUNDS&quot;] ./ 400.0
+obs_mat = hcat(dy .- mean(dy), dpi .- mean(dpi), rn .- mean(rn))
+qd_obs = TimeSeriesData(obs_mat; varnames=[&quot;dY&quot;, &quot;pi_net&quot;, &quot;R_net&quot;],
+                        frequency=Quarterly, dates=qd.dates[2:end])
+hd_us = historical_decomposition(sol, qd_obs, [:dY, :pi_net, :R_net])
+fig_hd = plot_result(hd_us)
+report(hd_us)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">         Historical Decomposition
 
   Specification
 
-  Identification method   dsge_linear
-  Variables                         1
-  Shocks                            1
-  Sample (adjusted)            1 – 80
-  Time periods                     80
+  Identification method       dsge_linear
+  Variables                             3
+  Shocks                                4
+  Sample (adjusted)       1984Q2 – 2024Q4
+  Time periods                        163
 
-Contribution Summary (mean absolute contribution)
+            Contribution Summary (mean absolute contribution)
 
-  Variable   shock: ε_A   Initial
+  Variable   shock: ε_a   shock: ε_d   shock: ε_p   shock: ε_r   Initial
 
-  Y              2.8981    2.8555
+  dY             0.0011       0.0047       0.0004       0.0009    0.0003
+  pi_net         0.0067       0.0055       0.0009       0.0025    0.0011
+  R_net          0.0065       0.0090       0.0005       0.0018    0.0014
 
 
-  Decomposition identity   Passed</code></pre><p><img src="../../assets/plots/dsge_hd.svg" alt="DSGE historical shock decomposition"/> <img src="../../assets/plots/dsge_hd_dark.svg" alt="DSGE historical shock decomposition (dark)"/></p><h3 id="Determinacy-Region-Mapping"><a class="docs-heading-anchor" href="#Determinacy-Region-Mapping">Determinacy Region Mapping</a><a id="Determinacy-Region-Mapping-1"></a><a class="docs-heading-anchor-permalink" href="#Determinacy-Region-Mapping" title="Permalink"></a></h3><p>Map equilibrium determinacy of the three-equation New Keynesian model across the inflation feedback coefficient <span>$\phi_\pi \in [0.4, 2.0]$</span> using <code>determinacy_region</code>:</p><pre><code class="language-julia hljs">dm = determinacy_region(nk; params=:φ_π, grids=range(0.4, 2.0; length=17))
-report(dm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          Determinacy Region
+  Decomposition identity   Passed</code></pre><p><img src="../../assets/plots/dsge_hd.svg" alt="DSGE historical shock decomposition"/> <img src="../../assets/plots/dsge_hd_dark.svg" alt="DSGE historical shock decomposition (dark)"/></p><h3 id="Determinacy-Region-Mapping"><a class="docs-heading-anchor" href="#Determinacy-Region-Mapping">Determinacy Region Mapping</a><a id="Determinacy-Region-Mapping-1"></a><a class="docs-heading-anchor-permalink" href="#Determinacy-Region-Mapping" title="Permalink"></a></h3><p>Map equilibrium determinacy across both the inflation feedback coefficient <span>$\phi_\pi \in [0.6, 1.8]$</span> and the output response coefficient <span>$\phi_y \in [0.0, 0.6]$</span> using a two-dimensional <code>determinacy_region</code> sweep:</p><pre><code class="language-julia hljs">dm = determinacy_region(nk_ms;
+    params=[:φ_π, :φ_y],
+    grids=[range(0.6, 1.8; length=13), range(0.0, 0.6; length=7)])
+report(dm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                   Determinacy Region
 
-  Swept parameters               φ_π
-  Grid                            17
-  Range              0.4000 … 2.0000
-  Solver                     :gensys
-  div                   1.0000000100
+  Swept parameters                            φ_π, φ_y
+  Grid                                          13 × 7
+  Range              0.6000 … 1.8000,  0.0000 … 0.6000
+  Solver                                       :gensys
+  div                                     1.0000000100
 
             Verdicts
 
   Region          Cells   Share
 
-  determinate        11   64.7%
-  indeterminate       6   35.3%
+  determinate        62   68.1%
+  indeterminate      29   31.9%
 
 
   Map  (D determinate, I indeterminate, . no stable solution, x solve failed)
-  IIIIIIDDDDDDDDDDD
-  φ_π: 0.4000 → 2.0000
-  Boundary at 0.9500  (± half a grid step)</code></pre><p>The sweep locates the Taylor-principle determinacy threshold near <span>$\phi_\pi \approx 1$</span>: values below unity yield sunspot indeterminacy (<code>eu == [1, 0]</code>), whereas active monetary policy above unity delivers a unique stable equilibrium (<code>eu == [1, 1]</code>).</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:auto</code></td><td style="text-align: right">Linear solver in <code>solve</code>: <code>:auto</code> (<code>:gensys</code> at <code>order=1</code>), <code>:gensys</code>, <code>:blanchard_kahn</code>, <code>:klein</code></td></tr><tr><td style="text-align: right"><code>order</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1</code></td><td style="text-align: right">Perturbation order in <code>solve</code> (<code>1</code> for linear first-order perturbation)</td></tr><tr><td style="text-align: right"><code>ss</code></td><td style="text-align: right"><code>Union{Nothing,EconomySteadyState}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Precomputed deterministic steady state reused across <code>linearize</code> and <code>solve</code></td></tr><tr><td style="text-align: right"><code>initial_guess</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional initial steady-state vector passed to <code>steady_state</code></td></tr><tr><td style="text-align: right"><code>validate</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Validate analytical and numerical steady-state residuals against <code>SS_RESIDUAL_TOL</code></td></tr><tr><td style="text-align: right"><code>tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code></td><td style="text-align: right">Residual convergence tolerance in <code>steady_state</code></td></tr><tr><td style="text-align: right"><code>div</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1.0 + 1e-8</code></td><td style="text-align: right">Stable/unstable generalized eigenvalue modulus boundary</td></tr><tr><td style="text-align: right"><code>cluster_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-6</code></td><td style="text-align: right">Warning threshold for eigenvalues clustering near the unit circle</td></tr><tr><td style="text-align: right"><code>rank_rtol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-8</code></td><td style="text-align: right">Scale-relative SVD tolerance for Sims existence and uniqueness rank tests</td></tr><tr><td style="text-align: right"><code>sparse</code></td><td style="text-align: right"><code>Union{Bool,Symbol}</code></td><td style="text-align: right"><code>:auto</code></td><td style="text-align: right">Sparse Newton-GMRES Klein routing (<code>:auto</code> activates when post-elimination dynamic pencil size <span>$n_d + n_{\text{fwd}} \ge 600$</span> and density <span>$\le 0.05$</span>)</td></tr><tr><td style="text-align: right"><code>shock_size</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1.0</code></td><td style="text-align: right">Impulse size in structural shock standard deviations for <code>irf</code></td></tr><tr><td style="text-align: right"><code>states</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:observables</code></td><td style="text-align: right">Series decomposed in <code>historical_decomposition</code>: <code>:observables</code> or <code>:all</code></td></tr><tr><td style="text-align: right"><code>measurement_error</code></td><td style="text-align: right"><code>Union{Nothing,Symbol,AbstractVector}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Observation noise SDs, <code>:auto</code> (10% of series variance), or <code>nothing</code></td></tr><tr><td style="text-align: right"><code>threaded</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Parallelize parameter grid points across threads in <code>determinacy_region</code></td></tr><tr><td style="text-align: right"><code>verbose</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Emit diagnostic progress messages during <code>determinacy_region</code> sweeps</td></tr><tr><td style="text-align: right"><code>parallel</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:threads</code></td><td style="text-align: right">Execution backend in <code>determinacy_region</code> (<code>:threads</code>, <code>:distributed</code>, or <code>:auto</code>)</td></tr><tr><td style="text-align: right"><code>workers</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector{Int}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional explicit worker process IDs when <code>parallel</code> resolves to <code>:distributed</code></td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Reporting</th></tr><tr><td style="text-align: right"><code>EconomySteadyState{T}</code></td><td style="text-align: right"><code>values::Vector{T}</code>, <code>original::Vector{T}</code>, <code>params::Vector{T}</code>, <code>residual_norm::T</code>, <code>converged::Bool</code>, <code>economy::Economy</code></td><td style="text-align: right"><code>report</code>, <code>linearize(ss)</code>, <code>solve(ss)</code></td></tr><tr><td style="text-align: right"><code>LinearDSGE{T}</code></td><td style="text-align: right"><code>Gamma0::Matrix{T}</code>, <code>Gamma1::Matrix{T}</code>, <code>C::Vector{T}</code>, <code>Psi::Matrix{T}</code>, <code>Pi::Matrix{T}</code>, <code>spec</code></td><td style="text-align: right"><code>report</code>, <code>blanchard_kahn</code>, <code>klein</code></td></tr><tr><td style="text-align: right"><code>DSGESolution{T}</code></td><td style="text-align: right"><code>G1::Matrix{T}</code>, <code>impact::Matrix{T}</code>, <code>C_sol::Vector{T}</code>, <code>eu::Vector{Int}</code>, <code>method::Symbol</code>, <code>eigenvalues::Vector{ComplexF64}</code>, <code>linear::LinearDSGE{T}</code></td><td style="text-align: right"><code>report</code>, <code>sol.Sigma</code>, <code>nvars</code>, <code>nshocks</code>, <code>is_determined</code>, <code>is_stable</code>, <code>irf</code>, <code>fevd</code>, <code>simulate</code>, <code>historical_decomposition</code>, <code>to_abcd</code></td></tr><tr><td style="text-align: right"><code>DeterminacyMap{T}</code></td><td style="text-align: right"><code>params::Vector{Symbol}</code>, <code>axes::Vector{Vector{T}}</code>, <code>verdict::Matrix{Int}</code>, <code>eu::Array{Int,3}</code>, <code>failures::Dict</code>, <code>div::Float64</code>, <code>method::Symbol</code></td><td style="text-align: right"><code>report</code>, <code>determinacy_boundary</code>, <code>determinacy_label</code>, <code>DETERMINACY_CODES</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Companion-QZ-Reduction"><a class="docs-heading-anchor" href="#Companion-QZ-Reduction">Companion-QZ Reduction</a><a id="Companion-QZ-Reduction-1"></a><a class="docs-heading-anchor-permalink" href="#Companion-QZ-Reduction" title="Permalink"></a></h3><p>All three linear solvers recast <span>$f_{\text{lead}} \mathbb{E}_t[\hat{y}_{t+1}] + f_0 \hat{y}_t + f_1 \hat{y}_{t-1} + f_\varepsilon \varepsilon_t = 0$</span> as the quadratic matrix equation <span>$f_{\text{lead}} G^2 + f_0 G + f_1 = 0$</span> and solve its reduced Sims canonical pencil via pivoted QR static-variable elimination and a single real generalized Schur (QZ) decomposition (<a href="../../bibliography/#klein2000" id="klein2000-cite-3">Klein 2000</a>; <a href="../../bibliography/#sims2002" id="sims2002-cite-4">Sims 2002</a>). Under <code>:gensys</code>, the QZ core certifies both determinacy and the stable solvent first; the undetermined-coefficients fixed-point iteration <span>$G_{k+1} = -(f_0 + f_{\text{lead}} G_k)^{-1} f_1$</span> runs only as a fallback when QZ fails to certify a determinate (<code>eu == [1, 1]</code>) equilibrium and never runs on indeterminate (<code>eu == [1, 0]</code>) or non-existent (<code>eu[1] == 0</code>) points. For large sparse models (post-elimination dynamic pencil size <span>$n_d + n_{\text{fwd}} \ge 600$</span>, density <span>$\le 0.05$</span>), <code>sparse=:auto</code> solves the quadratic matrix equation via preconditioned Newton-GMRES before checking stability. Parameter sweeps in <code>determinacy_region</code> reuse the baseline steady state whenever dynamic-only parameters leave steady-state residuals within tolerance, warm-start otherwise, and evaluate QZ existence and uniqueness directly; see <a href="../../getting_started/installation/#installation">Installation</a> for OpenBLAS, hybrid performance-core thread capping, custom user-loop BLAS guards, and multi-process <code>Distributed</code> worker tuning.</p><h3 id="Sims-Existence-and-Uniqueness-Conditions"><a class="docs-heading-anchor" href="#Sims-Existence-and-Uniqueness-Conditions">Sims Existence and Uniqueness Conditions</a><a id="Sims-Existence-and-Uniqueness-Conditions-1"></a><a class="docs-heading-anchor-permalink" href="#Sims-Existence-and-Uniqueness-Conditions" title="Permalink"></a></h3><p>Rather than relying solely on root counting (<a href="../../bibliography/#blanchard_kahn1980" id="blanchard_kahn1980-cite-3">Blanchard and Kahn 1980</a>), determinacy <code>eu = [exist, unique]</code> is verified directly on the ordered QZ subspaces of the Sims canonical pencil (<a href="../../bibliography/#sims2002" id="sims2002-cite-5">Sims 2002</a>). Existence requires <span>$\operatorname{col}(Q_2 \Psi) \subseteq \operatorname{col}(Q_2 \Pi)$</span> so unstable roots can be suppressed by endogenous forecast errors, while uniqueness requires <span>$\operatorname{row}(Q_1 \Pi) \subseteq \operatorname{row}(Q_2 \Pi)$</span> so no sunspot equilibria survive. Both subspace inclusions are evaluated via singular-value principal angles at tolerance <code>rank_rtol</code>.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><strong><code>DSGESolveError</code></strong>: raised when <code>steady_state</code> fails to converge, when an analytical <code>@steady_state</code> override violates <code>SS_RESIDUAL_TOL</code>, or when a likelihood evaluation encounters an indeterminate or explosive parameter draw.</li><li><strong><code>SpecificationError</code></strong>: raised when equation and endogenous variable counts mismatch or when a <code>@calibrate</code> target does not reference a free parameter.</li><li><strong><code>StochasticSingularityError</code></strong>: raised by <code>historical_decomposition</code> when <span>$n_{\text{obs}} &gt; n_\varepsilon$</span> with <code>measurement_error=nothing</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#blanchard_kahn1980">Blanchard, Olivier Jean and Charles M. Kahn. 1980.</a> &quot;The Solution of Linear Difference Models Under Rational Expectations.&quot; <a href="https://doi.org/10.2307/1912186"><em>Econometrica</em> 48 (5): 1305–1311</a>.</div></li><li><div><a href="../../bibliography/#klein2000">Klein, Paul. 2000.</a> &quot;Using the Generalized Schur Form to Solve a Multivariate Linear Rational Expectations Model.&quot; <a href="https://doi.org/10.1016/S0165-1889(99)00045-7"><em>Journal of Economic Dynamics and Control</em> 24 (10): 1405–1423</a>.</div></li><li><div><a href="../../bibliography/#sims2002">Sims, Christopher A. 2002.</a> &quot;Solving Linear Rational Expectations Models.&quot; <a href="https://doi.org/10.1023/A:1020517101123"><em>Computational Economics</em> 20 (1–2): 1–20</a>.</div></li><li><div><a href="../../bibliography/#smets_wouters2007">Smets, Frank and Rafael Wouters. 2007.</a> &quot;Shocks and Frictions in US Business Cycles: A Bayesian DSGE Approach.&quot; <a href="https://doi.org/10.1257/aer.97.3.586"><em>American Economic Review</em> 97 (3): 586–606</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../../getting_started/installation/#installation">Installation</a>, <a href="../dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../higher_order_perturbation/#higher_order_perturbation">Higher-Order Pruned Perturbation</a>, <a href="../abcd_invertibility/#abcd_invertibility">State-Space Invertibility Diagnostics</a>, <a href="../spectral_projection/#spectral_projection">Spectral Projection Solvers</a>, <a href="../state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../extending_blocks/">« Custom Model Extensions</a><a class="docs-footer-nextpage" href="../higher_order_perturbation/">Higher-Order Pruned Perturbation »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+  IIIIIII
+  IIIIIII
+  IIIIIII
+  IIIIIII
+  IDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  DDDDDDD
+  rows: φ_π 0.6000 → 1.8000 (top→bottom)
+  cols: φ_y 0.0000 → 0.6000 (left→right)</code></pre><p>The two-dimensional grid traces the generalized Taylor-principle frontier: passive rules with <span>$\phi_\pi &lt; 0.98$</span> and weak output feedback admit sunspot indeterminacy (<code>eu == [1, 0]</code>), whereas stronger inflation or output stabilization restores a unique bounded equilibrium (<code>eu == [1, 1]</code>).</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:auto</code></td><td style="text-align: right">Linear solver in <code>solve</code>: <code>:auto</code> (<code>:gensys</code> at <code>order=1</code>), <code>:gensys</code>, <code>:blanchard_kahn</code>, <code>:klein</code></td></tr><tr><td style="text-align: right"><code>order</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1</code></td><td style="text-align: right">Perturbation order in <code>solve</code> (<code>1</code> for linear first-order perturbation)</td></tr><tr><td style="text-align: right"><code>ss</code></td><td style="text-align: right"><code>Union{Nothing,EconomySteadyState}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Precomputed deterministic steady state reused across <code>linearize</code> and <code>solve</code></td></tr><tr><td style="text-align: right"><code>initial_guess</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional initial steady-state vector passed to <code>steady_state</code></td></tr><tr><td style="text-align: right"><code>validate</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Validate analytical and numerical steady-state residuals against <code>SS_RESIDUAL_TOL</code></td></tr><tr><td style="text-align: right"><code>tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-10</code></td><td style="text-align: right">Residual convergence tolerance in <code>steady_state</code></td></tr><tr><td style="text-align: right"><code>div</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1.0 + 1e-8</code></td><td style="text-align: right">Stable/unstable generalized eigenvalue modulus boundary</td></tr><tr><td style="text-align: right"><code>cluster_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-6</code></td><td style="text-align: right">Warning threshold for eigenvalues clustering near the unit circle</td></tr><tr><td style="text-align: right"><code>rank_rtol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-8</code></td><td style="text-align: right">Scale-relative SVD tolerance for Sims existence and uniqueness rank tests</td></tr><tr><td style="text-align: right"><code>sparse</code></td><td style="text-align: right"><code>Union{Bool,Symbol}</code></td><td style="text-align: right"><code>:auto</code></td><td style="text-align: right">Sparse Newton-GMRES Klein routing (<code>:auto</code> activates when post-elimination dynamic pencil size <span>$n_d + n_{\text{fwd}} \ge 600$</span> and density <span>$\le 0.05$</span>)</td></tr><tr><td style="text-align: right"><code>shock_size</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1.0</code></td><td style="text-align: right">Impulse size in structural shock standard deviations for <code>irf</code></td></tr><tr><td style="text-align: right"><code>states</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:observables</code></td><td style="text-align: right">Series decomposed in <code>historical_decomposition</code>: <code>:observables</code> or <code>:all</code></td></tr><tr><td style="text-align: right"><code>measurement_error</code></td><td style="text-align: right"><code>Union{Nothing,Symbol,AbstractVector}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Observation noise SDs, <code>:auto</code> (10% of series variance), or <code>nothing</code></td></tr><tr><td style="text-align: right"><code>threaded</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Parallelize parameter grid points across threads in <code>determinacy_region</code></td></tr><tr><td style="text-align: right"><code>verbose</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Emit diagnostic progress messages during <code>determinacy_region</code> sweeps</td></tr><tr><td style="text-align: right"><code>parallel</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:threads</code></td><td style="text-align: right">Execution backend in <code>determinacy_region</code> (<code>:threads</code>, <code>:distributed</code>, or <code>:auto</code>)</td></tr><tr><td style="text-align: right"><code>workers</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector{Int}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional explicit worker process IDs when <code>parallel</code> resolves to <code>:distributed</code></td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Reporting</th></tr><tr><td style="text-align: right"><code>EconomySteadyState{T}</code></td><td style="text-align: right"><code>values::Vector{T}</code>, <code>original::Vector{T}</code>, <code>params::Vector{T}</code>, <code>residual_norm::T</code>, <code>converged::Bool</code>, <code>economy::Economy</code></td><td style="text-align: right"><code>report</code>, <code>linearize(ss)</code>, <code>solve(ss)</code></td></tr><tr><td style="text-align: right"><code>LinearDSGE{T}</code></td><td style="text-align: right"><code>Gamma0::Matrix{T}</code>, <code>Gamma1::Matrix{T}</code>, <code>C::Vector{T}</code>, <code>Psi::Matrix{T}</code>, <code>Pi::Matrix{T}</code>, <code>spec</code></td><td style="text-align: right"><code>report</code>, <code>blanchard_kahn</code>, <code>klein</code></td></tr><tr><td style="text-align: right"><code>DSGESolution{T}</code></td><td style="text-align: right"><code>G1::Matrix{T}</code>, <code>impact::Matrix{T}</code>, <code>C_sol::Vector{T}</code>, <code>eu::Vector{Int}</code>, <code>method::Symbol</code>, <code>eigenvalues::Vector{ComplexF64}</code>, <code>linear::LinearDSGE{T}</code></td><td style="text-align: right"><code>report</code>, <code>sol.Sigma</code>, <code>nvars</code>, <code>nshocks</code>, <code>is_determined</code>, <code>is_stable</code>, <code>irf</code>, <code>fevd</code>, <code>simulate</code>, <code>historical_decomposition</code>, <code>to_abcd</code></td></tr><tr><td style="text-align: right"><code>DeterminacyMap{T}</code></td><td style="text-align: right"><code>params::Vector{Symbol}</code>, <code>axes::Vector{Vector{T}}</code>, <code>verdict::Matrix{Int}</code>, <code>eu::Array{Int,3}</code>, <code>failures::Dict</code>, <code>div::Float64</code>, <code>method::Symbol</code></td><td style="text-align: right"><code>report</code>, <code>determinacy_boundary</code>, <code>determinacy_label</code>, <code>DETERMINACY_CODES</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Companion-QZ-Reduction"><a class="docs-heading-anchor" href="#Companion-QZ-Reduction">Companion-QZ Reduction</a><a id="Companion-QZ-Reduction-1"></a><a class="docs-heading-anchor-permalink" href="#Companion-QZ-Reduction" title="Permalink"></a></h3><p>All three linear solvers recast <span>$f_{\text{lead}} \mathbb{E}_t[\hat{y}_{t+1}] + f_0 \hat{y}_t + f_1 \hat{y}_{t-1} + f_\varepsilon \varepsilon_t = 0$</span> as the quadratic matrix equation <span>$f_{\text{lead}} G^2 + f_0 G + f_1 = 0$</span> and solve its reduced Sims canonical pencil via pivoted QR static-variable elimination and a single real generalized Schur (QZ) decomposition (<a href="../../bibliography/#klein2000" id="klein2000-cite-3">Klein 2000</a>; <a href="../../bibliography/#sims2002" id="sims2002-cite-4">Sims 2002</a>). Under <code>:gensys</code>, the QZ core certifies both determinacy and the stable solvent first; the undetermined-coefficients fixed-point iteration <span>$G_{k+1} = -(f_0 + f_{\text{lead}} G_k)^{-1} f_1$</span> runs only as a fallback when QZ fails to certify a determinate (<code>eu == [1, 1]</code>) equilibrium and never runs on indeterminate (<code>eu == [1, 0]</code>) or non-existent (<code>eu[1] == 0</code>) points. For large sparse models (post-elimination dynamic pencil size <span>$n_d + n_{\text{fwd}} \ge 600$</span>, density <span>$\le 0.05$</span>), <code>sparse=:auto</code> solves the quadratic matrix equation via preconditioned Newton-GMRES before checking stability. Parameter sweeps in <code>determinacy_region</code> reuse the baseline steady state whenever dynamic-only parameters leave steady-state residuals within tolerance, warm-start otherwise, and evaluate QZ existence and uniqueness directly; see <a href="../../getting_started/installation/#installation">Installation</a> for OpenBLAS, hybrid performance-core thread capping, custom user-loop BLAS guards, and multi-process <code>Distributed</code> worker tuning.</p><h3 id="Sims-Existence-and-Uniqueness-Conditions"><a class="docs-heading-anchor" href="#Sims-Existence-and-Uniqueness-Conditions">Sims Existence and Uniqueness Conditions</a><a id="Sims-Existence-and-Uniqueness-Conditions-1"></a><a class="docs-heading-anchor-permalink" href="#Sims-Existence-and-Uniqueness-Conditions" title="Permalink"></a></h3><p>Rather than relying solely on root counting (<a href="../../bibliography/#blanchard_kahn1980" id="blanchard_kahn1980-cite-3">Blanchard and Kahn 1980</a>), determinacy <code>eu = [exist, unique]</code> is verified directly on the ordered QZ subspaces of the Sims canonical pencil (<a href="../../bibliography/#sims2002" id="sims2002-cite-5">Sims 2002</a>). Existence requires <span>$\operatorname{col}(Q_2 \Psi) \subseteq \operatorname{col}(Q_2 \Pi)$</span> so unstable roots can be suppressed by endogenous forecast errors, while uniqueness requires <span>$\operatorname{row}(Q_1 \Pi) \subseteq \operatorname{row}(Q_2 \Pi)$</span> so no sunspot equilibria survive. Both subspace inclusions are evaluated via singular-value principal angles at tolerance <code>rank_rtol</code>.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><strong><code>DSGESolveError</code></strong>: raised when <code>steady_state</code> fails to converge, when an analytical <code>@steady_state</code> override violates <code>SS_RESIDUAL_TOL</code>, or when a likelihood evaluation encounters an indeterminate or explosive parameter draw.</li><li><strong><code>SpecificationError</code></strong>: raised when equation and endogenous variable counts mismatch or when a <code>@calibrate</code> target does not reference a free parameter.</li><li><strong><code>StochasticSingularityError</code></strong>: raised by <code>historical_decomposition</code> when <span>$n_{\text{obs}} &gt; n_\varepsilon$</span> with <code>measurement_error=nothing</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#blanchard_kahn1980">Blanchard, Olivier Jean and Charles M. Kahn. 1980.</a> &quot;The Solution of Linear Difference Models Under Rational Expectations.&quot; <a href="https://doi.org/10.2307/1912186"><em>Econometrica</em> 48 (5): 1305–1311</a>.</div></li><li><div><a href="../../bibliography/#christiano_eichenbaum_evans2005">Christiano, Lawrence J., Martin Eichenbaum, and Charles L. Evans. 2005.</a> &quot;Nominal Rigidities and the Dynamic Effects of a Shock to Monetary Policy.&quot; <a href="https://doi.org/10.1086/426038"><em>Journal of Political Economy</em> 113 (1): 1–45</a>.</div></li><li><div><a href="../../bibliography/#klein2000">Klein, Paul. 2000.</a> &quot;Using the Generalized Schur Form to Solve a Multivariate Linear Rational Expectations Model.&quot; <a href="https://doi.org/10.1016/S0165-1889(99)00045-7"><em>Journal of Economic Dynamics and Control</em> 24 (10): 1405–1423</a>.</div></li><li><div><a href="../../bibliography/#mccracken_ng2020">McCracken, Michael W. and Serena Ng. 2021.</a> &quot;FRED-QD: A Quarterly Database for Macroeconomic Research.&quot; <a href="https://doi.org/10.20955/r.103.1-44"><em>Federal Reserve Bank of St. Louis Review</em> 103 (1): 1–44</a>.</div></li><li><div><a href="../../bibliography/#sims2002">Sims, Christopher A. 2002.</a> &quot;Solving Linear Rational Expectations Models.&quot; <a href="https://doi.org/10.1023/A:1020517101123"><em>Computational Economics</em> 20 (1–2): 1–20</a>.</div></li><li><div><a href="../../bibliography/#smets_wouters2007">Smets, Frank and Rafael Wouters. 2007.</a> &quot;Shocks and Frictions in US Business Cycles: A Bayesian DSGE Approach.&quot; <a href="https://doi.org/10.1257/aer.97.3.586"><em>American Economic Review</em> 97 (3): 586–606</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../../getting_started/installation/#installation">Installation</a>, <a href="../dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../higher_order_perturbation/#higher_order_perturbation">Higher-Order Pruned Perturbation</a>, <a href="../abcd_invertibility/#abcd_invertibility">State-Space Invertibility Diagnostics</a>, <a href="../spectral_projection/#spectral_projection">Spectral Projection Solvers</a>, <a href="../state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../extending_blocks/">« Custom Model Extensions</a><a class="docs-footer-nextpage" href="../higher_order_perturbation/">Higher-Order Pruned Perturbation »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 12:30">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

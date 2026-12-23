@@ -8,194 +8,207 @@ m = estimate_panel_iv(pd, depvar, exog, endog, instruments=Symbol[];
 # Weak-instrument-robust Anderson–Rubin test and confidence set
 ar_test = test_anderson_rubin(m, beta0; cov_type=nothing, clusters=nothing)
 ar_ci   = anderson_rubin_ci(m; conf_level=0.90, n_grid=1001, span=20,
-                            grid=nothing, cov_type=nothing, clusters=nothing)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Estimate an overidentified fixed-effects IV model (<code>model=:fe</code>) with entity-clustered standard errors on a panel where both the endogenous regressor <code>x_en</code> and the exogenous control <code>x</code> correlate with unobserved unit heterogeneity <code>alpha_i</code>:</p><pre><code class="language-julia hljs">m_feiv = estimate_panel_iv(pd_iv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:fe, cov_type=:cluster)
-report(m_feiv)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                   Panel IV Regression — FE-IV
+                            grid=nothing, cov_type=nothing, clusters=nothing)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Estimate an overidentified fixed-effects IV wage equation (<code>model=:fe</code>) on the balanced BLS National Longitudinal Survey of Young Women panel (<code>320</code> workers across <code>6</code> waves, 1980–1988; (<a href="../../bibliography/#bls_nls_yw" id="bls_nls_yw-cite-3">U.S. Bureau of Labor Statistics 1988</a>)), instrumenting employer tenure (<code>tenure</code>) with respondent age (<code>age</code>) and total labor-market experience (<code>exper</code>), then test <span>$H_0: \beta_{\mathrm{tenure}} = 0.05$</span> with the worker-clustered Anderson–Rubin statistic and invert the test to compute the weak-IV-robust confidence set:</p><pre><code class="language-julia hljs">using MacroEconometricModels
+nls = load_example(:nls_wages)
+m_feiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:age, :exper]; model=:fe, cov_type=:cluster)
+ar_t = test_anderson_rubin(m_feiv, 0.05; clusters=m_feiv.data.group_id)
+ar_s = anderson_rubin_ci(m_feiv; clusters=m_feiv.data.group_id)
+report(m_feiv)
+report(ar_t)
+report(ar_s)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                    Panel IV Regression — FE-IV
 
-  Dependent variable                y   Number of obs                                        720
-  Estimator                     FE-IV   Number of groups                                      60
-  Sample                       1 – 12   Obs per group (min/avg/max)               12 / 12.0 / 12
-  Balanced                        Yes   F(2, 59)                                         1106.98
-  Cov. type            Cluster-robust   Prob &gt; F                                         &lt;0.0001
-  Endogenous                     x_en   Within / Between / Overall R²   0.8693 / 0.9761 / 0.9089
-  Instruments                  z1, z2   Root MSE                                          1.0081
-  1st-stage F                  458.96   sigma_u / rho                            1.0254 / 0.5085
-  Hansen J stat.                 0.24
-  Hansen J p-val               0.6226
-  Cragg-Donald F               458.96
-  Kleibergen-Paap F            491.07
+  Dependent variable            lwage   Number of obs                                        1920
+  Estimator                     FE-IV   Number of groups                                      320
+  Sample                  1980 – 1988   Obs per group (min/avg/max)                   6 / 6.0 / 6
+  Balanced                        Yes   F(4, 319)                                           39.13
+  Cov. type            Cluster-robust   Prob &gt; F                                          &lt;0.0001
+  Endogenous                   tenure   Within / Between / Overall R²   -0.0264 / 0.0911 / 0.0952
+  Instruments              age, exper   Root MSE                                           0.2243
+  1st-stage F                  671.67   sigma_u / rho                             0.3797 / 0.7414
+  Hansen J stat.                 2.89
+  Hansen J p-val               0.0892
+  Cragg-Donald F               671.67
+  Kleibergen-Paap F            549.11
   Stock-Yogo 10%                19.93
 
-                                  Coefficients
+                                    Coefficients
 
-          Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
+              Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
 
-  x      1.0325     0.0324   31.8591   &lt;0.0001       0.9791        1.0859   ***
-  x_en   1.4663     0.0454   32.2889   &lt;0.0001       1.3915        1.5411   ***
+  union      0.0991     0.0303    3.2741    0.0011       0.0493        0.1489   ***
+  south     -0.1578     0.0658   -2.3973    0.0166      -0.2662       -0.0495   **
+  married    0.0314     0.0315    0.9971    0.3189      -0.0204        0.0833
+  tenure     0.0508     0.0042   12.1659   &lt;0.0001       0.0439        0.0577   ***
 
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Test the true structural slope <span>$\beta_{\mathrm{endog}} = 1.5$</span> with the cluster-robust Anderson–Rubin statistic and invert the test to obtain a weak-IV-robust confidence set:</p><pre><code class="language-julia hljs">ar_t = test_anderson_rubin(m_feiv, 1.5; clusters=m_feiv.data.group_id)
-ar_s = anderson_rubin_ci(m_feiv; clusters=m_feiv.data.group_id)
-report(ar_t)
-report(ar_s)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Anderson-Rubin Test (weak-instrument robust)
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
+Anderson-Rubin Test (weak-instrument robust)
 
-  Null hypothesis (H₀)    x_en = 1.5000
-  Alternative (H₁)        x_en ≠ 1.5000
-  Covariance             Cluster-robust
-  Excluded instruments                2
+  Null hypothesis (H₀)   tenure = 0.0500
+  Alternative (H₁)       tenure ≠ 0.0500
+  Covariance              Cluster-robust
+  Excluded instruments                 2
 
                            Results
 
-  AR statistic                                        0.3902
+  AR statistic                                        1.3510
   Distribution                                       χ²(2)/2
-  P-value                                             0.6769
+  P-value                                             0.2590
   Conclusion     Fail to reject H₀ at 10% significance level
 
 *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
        Anderson-Rubin Confidence Set
 
-  Endogenous regressor               x_en
-  2SLS estimate                    1.4663
-  90% AR set             [1.3579, 1.5589]
-  Shape                  bounded interval
-  90% Wald CI            [1.3916, 1.5410]
-  Excluded instruments                  2
-  Critical value                   2.3026
-  Searched range         [0.5581, 2.3746]</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Consider a linear structural panel equation containing time-varying exogenous regressors <span>$X_{1,it}$</span>, time-varying endogenous regressors <span>$X_{2,it}$</span>, time-invariant exogenous variables <span>$W_{1,i}$</span>, and time-invariant endogenous variables <span>$W_{2,i}$</span> ((<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-3">Baltagi 2021</a>); (<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-1">Hausman and Taylor 1981</a>)):</p><p class="math-container">\[y_{it} = X_{1,it}&#39;\beta_1 + X_{2,it}&#39;\beta_2 + W_{1,i}&#39;\gamma_1 + W_{2,i}&#39;\gamma_2 + \alpha_i + \varepsilon_{it}\]</p><p>where:</p><ul><li><span>$y_{it}$</span> is the outcome for unit <span>$i = 1, \dots, N$</span> in period <span>$t = 1, \dots, T_i$</span>.</li><li><span>$X_{1,it} \in \mathbb{R}^{k_1}$</span> and <span>$W_{1,i} \in \mathbb{R}^{g_1}$</span> are exogenous regressors orthogonal to <span>$\varepsilon_{it}$</span> (and, under <code>:re</code> or <code>:hausman_taylor</code>, orthogonal to <span>$\alpha_i$</span>).</li><li><span>$X_{2,it} \in \mathbb{R}^{k_2}$</span> is correlated with <span>$\varepsilon_{it}$</span> (and possibly <span>$\alpha_i$</span>), requiring excluded time-varying instruments <span>$Z_{it} \in \mathbb{R}^{m}$</span> satisfying <span>$\mathbb{E}[Z_{it}\varepsilon_{it} \mid \alpha_i] = 0$</span> with <span>$m \ge k_2$</span> for <code>:fe</code>, <code>:re</code>, and <code>:fd</code>.</li><li><span>$W_{2,i} \in \mathbb{R}^{g_2}$</span> is time-invariant and correlated with <span>$\alpha_i$</span> (such as schooling correlated with unobserved individual ability), identified in Hausman–Taylor estimation without external instruments provided <span>$k_1 \ge g_2$</span>.</li></ul><p>Each panel IV estimator applies a transformation to control for <span>$\alpha_i$</span> prior to two-stage least squares:</p><ul><li><strong>FE-IV (<code>:fe</code>)</strong>: within-demeans <span>$(y, X, Z)$</span> before 2SLS, allowing arbitrary correlation between <span>$\alpha_i$</span> and all regressors and instruments.</li><li><strong>EC2SLS (<code>:re</code>)</strong>: applies Swamy–Arora quasi-demeaning and instruments the transformed design using both within deviations <span>$\tilde{Z}_{it}$</span> and between means <span>$\bar{Z}_i$</span> (Baltagi 1981; (<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-4">Baltagi 2021</a>)).</li><li><strong>FD-IV (<code>:fd</code>)</strong>: first-differences <span>$(y, X, Z)$</span> before 2SLS, consistent under sequential exogeneity when idiosyncratic shocks are persistent.</li><li><strong>Hausman–Taylor (<code>:hausman_taylor</code>)</strong>: exploits within-unit deviations <span>$\tilde{X}_{1,it}$</span>, <span>$\tilde{X}_{2,it}$</span> alongside entity means <span>$\bar{X}_{1,i}$</span> and <span>$W_{1,i}$</span> as internal instruments in a random-effects GLS-IV step ((<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-2">Hausman and Taylor 1981</a>)).</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Comparing-Panel-IV-Estimators"><a class="docs-heading-anchor" href="#Comparing-Panel-IV-Estimators">Comparing Panel IV Estimators</a><a id="Comparing-Panel-IV-Estimators-1"></a><a class="docs-heading-anchor-permalink" href="#Comparing-Panel-IV-Estimators" title="Permalink"></a></h3><p>When entity effects <span>$\alpha_i$</span> are orthogonal to exogenous regressors and instruments, Baltagi&#39;s EC2SLS (<code>model=:re</code>) exploits both within and between variation for efficiency, whereas <code>:fe</code> and <code>:fd</code> remain consistent even when <span>$\alpha_i$</span> correlates arbitrarily with <span>$X$</span> and <span>$Z$</span>. Compare all three estimators on a calibrated panel with orthogonal entity effects:</p><pre><code class="language-julia hljs">alpha_re = repeat(randn(rng, N_iv), inner=T_iv)
-x_re = randn(rng, n_iv)
-z1_re = randn(rng, n_iv)
-z2_re = randn(rng, n_iv)
-eps_re = randn(rng, n_iv)
-xen_re = 0.8 .* z1_re .- 0.6 .* z2_re .+ 0.7 .* eps_re .+ 0.4 .* randn(rng, n_iv)
-y_re = alpha_re .+ 1.0 .* x_re .+ 1.5 .* xen_re .+ eps_re
-
-pd_reiv = xtset(DataFrame(id=id_iv, t=t_iv, y=y_re, x=x_re,
-                          x_en=xen_re, z1=z1_re, z2=z2_re), :id, :t)
-
-m_reiv = estimate_panel_iv(pd_reiv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:re, cov_type=:cluster)
-m_fdiv = estimate_panel_iv(pd_reiv, :y, [:x], [:x_en], [:z1, :z2];
-                           model=:fd, cov_type=:cluster)
-report(m_reiv)
-report(m_fdiv)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                   Panel IV Regression — RE-IV
-
-  Dependent variable                y   Number of obs                                        720
-  Estimator                     RE-IV   Number of groups                                      60
-  Sample                       1 – 12   Obs per group (min/avg/max)               12 / 12.0 / 12
-  Balanced                        Yes   F(2, 59)                                         1635.43
-  Cov. type            Cluster-robust   Prob &gt; F                                         &lt;0.0001
-  Endogenous                     x_en   Within / Between / Overall R²   0.8724 / 0.4817 / 0.8325
-  Instruments                  z1, z2   Root MSE                                          1.0216
-  1st-stage F                  199.26   sigma_u / rho                            0.8607 / 0.4152
-  Hansen J stat.                 0.93
-  Hansen J p-val               0.9207
-  Cragg-Donald F               199.26
-  Kleibergen-Paap F            192.84
-  Stock-Yogo 10%                26.87
-
-                                  Coefficients
-
-          Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
-
-  x      1.0583     0.0414   25.5719   &lt;0.0001       0.9902        1.1265   ***
-  x_en   1.4921     0.0340   43.9328   &lt;0.0001       1.4362        1.5480   ***
-
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
-                                   Panel IV Regression — FD-IV
-
-  Dependent variable                y   Number of obs                                        660
-  Estimator                     FD-IV   Number of groups                                      60
-  Sample                       1 – 12   Obs per group (min/avg/max)               12 / 12.0 / 12
-  Balanced                        Yes   F(2, 59)                                          906.89
-  Cov. type            Cluster-robust   Prob &gt; F                                         &lt;0.0001
-  Endogenous                     x_en   Within / Between / Overall R²   0.8701 / 0.0000 / 0.8701
-  Instruments                  z1, z2   Root MSE                                          1.4391
-  1st-stage F                  444.70   sigma_u / rho                            0.0000 / 0.0000
-  Hansen J stat.                 0.86
-  Hansen J p-val               0.3537
-  Cragg-Donald F               444.70
-  Kleibergen-Paap F            431.06
-  Stock-Yogo 10%                19.93
-
-                                  Coefficients
-
-          Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
-
-  x      1.0278     0.0451   22.7723   &lt;0.0001       0.9534        1.1021   ***
-  x_en   1.4967     0.0449   33.3589   &lt;0.0001       1.4228        1.5706   ***
-
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>All three estimators recover the true structural parameters <span>$(1.0, 1.5)$</span>. Every <code>PanelIVModel</code> table reports the excluded-instrument partial first-stage <span>$F$</span>-statistic, Cragg–Donald <span>$F$</span>, Kleibergen–Paap <span>$rk$</span> Wald <span>$F$</span>, Stock–Yogo 10% maximal-bias critical value ((<a href="../../bibliography/#staiger_stock1997" id="staiger_stock1997-cite-5">Staiger and Stock 1997</a>)), and the Sargan or entity-clustered Hansen <span>$J$</span> overidentification test.</p><h3 id="Hausman–Taylor-Estimation-of-Time-Invariant-Returns"><a class="docs-heading-anchor" href="#Hausman–Taylor-Estimation-of-Time-Invariant-Returns">Hausman–Taylor Estimation of Time-Invariant Returns</a><a id="Hausman–Taylor-Estimation-of-Time-Invariant-Returns-1"></a><a class="docs-heading-anchor-permalink" href="#Hausman–Taylor-Estimation-of-Time-Invariant-Returns" title="Permalink"></a></h3><p>In panel earnings equations, fixed effects absorb time-invariant schooling <span>$W_{2,i}$</span>, while random effects suffer from ability bias when schooling correlates with unobserved worker heterogeneity <span>$\alpha_i$</span>. In the Hausman–Taylor design below, time-varying experience (<code>x1</code>) and firm tenure (<code>x2</code>) are exogenous to <span>$\alpha_i$</span> and correlated across workers with schooling (<code>schooling</code>), while time-varying union status (<code>union_tv</code>) and schooling correlate with <span>$\alpha_i$</span>:</p><pre><code class="language-julia hljs">N_ht, T_ht = 120, 8
-n_ht = N_ht * T_ht
-id_ht = repeat(1:N_ht, inner=T_ht)
-t_ht  = repeat(1:T_ht, outer=N_ht)
-
-g_bar1 = randn(rng, N_ht)
-g_bar2 = randn(rng, N_ht)
-ability = randn(rng, N_ht)
-region_ex = randn(rng, N_ht)
-schooling = 0.7 .* g_bar1 .+ 0.6 .* g_bar2 .+ 0.6 .* ability .+ 0.4 .* randn(rng, N_ht)
-
-alpha_ht = repeat(ability, inner=T_ht)
-x1_ht = repeat(g_bar1, inner=T_ht) .+ randn(rng, n_ht)
-x2_ht = repeat(g_bar2, inner=T_ht) .+ randn(rng, n_ht)
-union_tv = 0.5 .* alpha_ht .+ randn(rng, n_ht)
-z_ti = repeat(region_ex, inner=T_ht)
-s_ti = repeat(schooling, inner=T_ht)
-y_ht = 0.5 .+ 0.8 .* x1_ht .- 0.4 .* x2_ht .+ 1.2 .* union_tv .+
-       0.6 .* z_ti .+ 0.9 .* s_ti .+ alpha_ht .+ 0.7 .* randn(rng, n_ht)
-
-pd_ht = xtset(DataFrame(id=id_ht, t=t_ht, y=y_ht, x1=x1_ht, x2=x2_ht,
-                        union_tv=union_tv, region=z_ti, schooling=s_ti), :id, :t)
-
-m_ht = estimate_panel_iv(pd_ht, :y, [:x1, :x2], [:union_tv];
-                         model=:hausman_taylor,
-                         time_invariant_exog=[:region],
-                         time_invariant_endog=[:schooling],
-                         cov_type=:cluster)
-report(m_ht)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                 Panel IV Regression — Hausman-Taylor
-
-  Dependent variable                     y   Number of obs                                        960
-  Estimator                 Hausman-Taylor   Number of groups                                     120
-  Sample                             1 – 8   Obs per group (min/avg/max)                  8 / 8.0 / 8
-  Balanced                             Yes   F(5, 119)                                         713.36
-  Cov. type                 Cluster-robust   Prob &gt; F                                         &lt;0.0001
-  Endogenous           union_tv, schooling   Within / Between / Overall R²   0.8009 / 0.8892 / 0.8625
-  Instruments               x1, x2, region   Root MSE                                          0.6858
-  1st-stage F                       194.61   sigma_u / rho                            1.0821 / 0.7134
-  Hansen J stat.                      0.01
-  Hansen J p-val                    0.9265
-  Cragg-Donald F                    352.07
-  Kleibergen-Paap F                 378.54
-
-                                      Coefficients
-
-                Coef.   Std.Err.          t     P&gt;|t|   90% CI Low   90% CI High
-
-  x1           0.7728     0.0219    35.2652   &lt;0.0001       0.7367        0.8089   ***
-  x2          -0.3991     0.0233   -17.1306   &lt;0.0001      -0.4374       -0.3607   ***
-  union_tv     1.1555     0.0253    45.6246   &lt;0.0001       1.1138        1.1972   ***
-  region       0.6706     0.0857     7.8233   &lt;0.0001       0.5294        0.8117   ***
-  schooling    0.8587     0.1054     8.1471   &lt;0.0001       0.6852        1.0323   ***
-
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Because two time-varying exogenous variables (<code>x1</code>, <code>x2</code>) instrument a single time-invariant endogenous regressor (<code>schooling</code>), the order condition <span>$k_1 = 2 \ge g_2 = 1$</span> is satisfied with one overidentifying restriction, and Hausman–Taylor recovers both the time-varying slopes and the return to schooling <span>$\gamma_2 = 0.9$</span> without external instruments.</p><h3 id="Weak-Instrument-Robust-Confidence-Sets"><a class="docs-heading-anchor" href="#Weak-Instrument-Robust-Confidence-Sets">Weak-Instrument-Robust Confidence Sets</a><a id="Weak-Instrument-Robust-Confidence-Sets-1"></a><a class="docs-heading-anchor-permalink" href="#Weak-Instrument-Robust-Confidence-Sets" title="Permalink"></a></h3><p>When instruments are moderately weak, conventional 2SLS Wald intervals can under-cover even in large panels ((<a href="../../bibliography/#anderson_rubin1949" id="anderson_rubin1949-cite-5">Anderson and Rubin 1949</a>)). Compare the cluster-robust Anderson–Rubin test against the 2SLS Wald interval when the first-stage slope is reduced:</p><pre><code class="language-julia hljs">z1_m = randn(rng, n_iv)
-z2_m = randn(rng, n_iv)
-eps_m = randn(rng, n_iv)
-xen_m = 0.35 .* z1_m .- 0.25 .* z2_m .+ 0.5 .* alpha_iv .+ 0.7 .* eps_m .+ 0.8 .* randn(rng, n_iv)
-y_m = alpha_iv .+ 1.0 .* x_ex .+ 1.5 .* xen_m .+ eps_m
-
-pd_mod = xtset(DataFrame(id=id_iv, t=t_iv, y=y_m, x=x_ex,
-                         x_en=xen_m, z1=z1_m, z2=z2_m), :id, :t)
-m_feiv_mod = estimate_panel_iv(pd_mod, :y, [:x], [:x_en], [:z1, :z2];
-                               model=:fe, cov_type=:cluster)
-ar_ci_mod = anderson_rubin_ci(m_feiv_mod; clusters=m_feiv_mod.data.group_id)
-report(ar_ci_mod)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">       Anderson-Rubin Confidence Set
-
-  Endogenous regressor                x_en
-  2SLS estimate                     1.3530
-  90% AR set              [1.0618, 1.5454]
+  Endogenous regressor              tenure
+  2SLS estimate                     0.0508
+  90% AR set              [0.0446, 0.0575]
   Shape                   bounded interval
-  90% Wald CI             [1.1816, 1.5244]
+  90% Wald CI             [0.0439, 0.0577]
   Excluded instruments                   2
   Critical value                    2.3026
-  Searched range         [-0.7309, 3.4370]</code></pre><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><h3 id="estimate_panel_iv-Keywords"><a class="docs-heading-anchor" href="#estimate_panel_iv-Keywords"><code>estimate_panel_iv</code> Keywords</a><a id="estimate_panel_iv-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#estimate_panel_iv-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>model</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:fe</code></td><td style="text-align: left">Panel IV estimator: <code>:fe</code> (FE-IV), <code>:re</code> (EC2SLS), <code>:fd</code> (FD-IV), or <code>:hausman_taylor</code>.</td></tr><tr><td style="text-align: left"><code>cov_type</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:cluster</code></td><td style="text-align: left">Covariance estimator: <code>:ols</code>, <code>:cluster</code>, <code>:twoway</code>, or <code>:driscoll_kraay</code>.</td></tr><tr><td style="text-align: left"><code>time_invariant_exog</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>Symbol[]</code></td><td style="text-align: left">Time-invariant exogenous variables <span>$W_{1,i}$</span> (<code>model=:hausman_taylor</code> only).</td></tr><tr><td style="text-align: left"><code>time_invariant_endog</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>Symbol[]</code></td><td style="text-align: left">Time-invariant endogenous variables <span>$W_{2,i}$</span> (<code>model=:hausman_taylor</code> only).</td></tr></table><h3 id="Anderson–Rubin-Inference-Keywords"><a class="docs-heading-anchor" href="#Anderson–Rubin-Inference-Keywords">Anderson–Rubin Inference Keywords</a><a id="Anderson–Rubin-Inference-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#Anderson–Rubin-Inference-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>cov_type</code></td><td style="text-align: left"><code>Union{Nothing,Symbol}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Covariance type (<code>:ols</code>, <code>:hc0</code>–<code>:hc3</code>, or <code>:cluster</code>); <code>nothing</code> inherits from the model.</td></tr><tr><td style="text-align: left"><code>clusters</code></td><td style="text-align: left"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Cluster identifier vector required when <code>cov_type=:cluster</code>.</td></tr><tr><td style="text-align: left"><code>conf_level</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>0.90</code></td><td style="text-align: left">Nominal coverage probability for <code>anderson_rubin_ci</code> (<code>DEFAULT_CI_MICRO</code>).</td></tr><tr><td style="text-align: left"><code>n_grid</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>1001</code></td><td style="text-align: left">Number of grid points searched by <code>anderson_rubin_ci</code>.</td></tr><tr><td style="text-align: left"><code>span</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>20</code></td><td style="text-align: left">Half-width of the default search interval in multiples of the 2SLS standard error.</td></tr><tr><td style="text-align: left"><code>grid</code></td><td style="text-align: left"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Explicit grid overriding <code>span</code> and <code>n_grid</code> in <code>anderson_rubin_ci</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><p><code>PanelIVModel{T}</code> implements <code>StatsAPI.RegressionModel</code> (<code>coef</code>, <code>vcov</code>, <code>stderror</code>, <code>confint</code>, <code>residuals</code>, <code>predict</code>, <code>nobs</code>, <code>dof</code>, <code>dof_residual</code>, <code>r2</code>, <code>islinear</code>) with 90% default confidence intervals (<code>DEFAULT_CI_MICRO</code>), plus <code>report</code> and <code>plot_result</code>.</p><table><tr><th style="text-align: left">Struct</th><th style="text-align: left">Key Fields</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>beta</code>, <code>vcov_mat</code>, <code>residuals</code>, <code>fitted</code>, <code>y</code>, <code>X</code>, <code>Z</code></td><td style="text-align: left">2SLS estimates, covariance, transformed data, and transformed instrument matrix.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>r2_within</code>, <code>r2_between</code>, <code>r2_overall</code>, <code>sigma_u</code>, <code>sigma_e</code>, <code>rho</code></td><td style="text-align: left">Goodness-of-fit decompositions and random/idiosyncratic error standard deviations.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>first_stage_f</code>, <code>cragg_donald_f</code>, <code>kleibergen_paap_f</code>, <code>stock_yogo_10pct</code></td><td style="text-align: left">Partial first-stage <span>$F$</span>, Cragg–Donald <span>$F$</span>, Kleibergen–Paap <span>$rk$</span> <span>$F$</span>, and Stock–Yogo 10% critical value.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>sargan_stat</code>, <code>sargan_pval</code>, <code>endog_names</code>, <code>instrument_names</code>, <code>method</code></td><td style="text-align: left">Overidentification test statistic and p-value, variable metadata, and estimator tag (<code>:fe_iv</code>, <code>:re_iv</code>, <code>:fd_iv</code>, <code>:hausman_taylor</code>).</td></tr><tr><td style="text-align: left"><code>AndersonRubinTest{T}</code></td><td style="text-align: left"><code>beta0</code>, <code>statistic</code>, <code>p_value</code>, <code>df1</code>, <code>df2</code>, <code>distribution</code>, <code>cov_type</code></td><td style="text-align: left">Tested null vector, AR statistic, tail p-value, degrees of freedom, and reference distribution (<code>:F</code> or <code>:chisq</code>).</td></tr><tr><td style="text-align: left"><code>AndersonRubinCI{T}</code></td><td style="text-align: left"><code>intervals</code>, <code>is_empty</code>, <code>is_whole_line</code>, <code>bounded</code>, <code>level</code>, <code>wald_lower</code>, <code>wald_upper</code></td><td style="text-align: left">Connected AR confidence set components, topology indicators, and 2SLS Wald comparison bounds.</td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Transformed-Two-Stage-Least-Squares"><a class="docs-heading-anchor" href="#Transformed-Two-Stage-Least-Squares">Transformed Two-Stage Least Squares</a><a id="Transformed-Two-Stage-Least-Squares-1"></a><a class="docs-heading-anchor-permalink" href="#Transformed-Two-Stage-Least-Squares" title="Permalink"></a></h3><p>Let <span>$\widetilde{y}, \widetilde{X}, \widetilde{Z}$</span> denote the panel-transformed outcome, regressor matrix, and full instrument matrix (within-demeaned for <code>:fe</code>, first-differenced for <code>:fd</code>, or Swamy–Arora quasi-demeaned with stacked <span>$[\tilde{Z}, \bar{Z}]$</span> instruments for <code>:re</code>). Panel 2SLS and the Sargan–Hansen overidentification test satisfy ((<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-5">Baltagi 2021</a>); (<a href="../../bibliography/#wooldridge2010" id="wooldridge2010-cite-14">Wooldridge 2010</a>)):</p><p class="math-container">\[\hat{\beta}_{\mathrm{IV}} = \left(\widetilde{X}&#39; P_{\widetilde{Z}} \widetilde{X}\right)^{-1}
+  Searched range         [-0.0327, 0.1343]</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Consider a linear structural panel equation containing time-varying exogenous regressors <span>$X_{1,it}$</span>, time-varying endogenous regressors <span>$X_{2,it}$</span>, time-invariant exogenous variables <span>$W_{1,i}$</span>, and time-invariant endogenous variables <span>$W_{2,i}$</span> ((<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-3">Baltagi 2021</a>); (<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-3">Hausman and Taylor 1981</a>)):</p><p class="math-container">\[y_{it} = X_{1,it}&#39;\beta_1 + X_{2,it}&#39;\beta_2 + W_{1,i}&#39;\gamma_1 + W_{2,i}&#39;\gamma_2 + \alpha_i + \varepsilon_{it}\]</p><p>where:</p><ul><li><span>$y_{it}$</span> is the outcome for unit <span>$i = 1, \dots, N$</span> in period <span>$t = 1, \dots, T_i$</span>.</li><li><span>$X_{1,it} \in \mathbb{R}^{k_1}$</span> and <span>$W_{1,i} \in \mathbb{R}^{g_1}$</span> are exogenous regressors orthogonal to <span>$\varepsilon_{it}$</span> (and, under <code>:re</code> or <code>:hausman_taylor</code>, orthogonal to <span>$\alpha_i$</span>).</li><li><span>$X_{2,it} \in \mathbb{R}^{k_2}$</span> is correlated with <span>$\varepsilon_{it}$</span> (and possibly <span>$\alpha_i$</span>), requiring excluded time-varying instruments <span>$Z_{it} \in \mathbb{R}^{m}$</span> satisfying <span>$\mathbb{E}[Z_{it}\varepsilon_{it} \mid \alpha_i] = 0$</span> with <span>$m \ge k_2$</span> for <code>:fe</code>, <code>:re</code>, and <code>:fd</code>.</li><li><span>$W_{2,i} \in \mathbb{R}^{g_2}$</span> is time-invariant and correlated with <span>$\alpha_i$</span> (such as schooling correlated with unobserved individual ability), identified in Hausman–Taylor estimation without external instruments provided <span>$k_1 \ge g_2$</span>.</li></ul><p>Each panel IV estimator applies a transformation to control for <span>$\alpha_i$</span> prior to two-stage least squares:</p><ul><li><strong>FE-IV (<code>:fe</code>)</strong>: within-demeans <span>$(y, X, Z)$</span> before 2SLS, allowing arbitrary correlation between <span>$\alpha_i$</span> and all regressors and instruments.</li><li><strong>EC2SLS (<code>:re</code>)</strong>: applies Swamy–Arora quasi-demeaning and instruments the transformed design using both within deviations <span>$\tilde{Z}_{it}$</span> and between means <span>$\bar{Z}_i$</span> (Baltagi 1981; (<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-4">Baltagi 2021</a>)).</li><li><strong>FD-IV (<code>:fd</code>)</strong>: first-differences <span>$(y, X, Z)$</span> before 2SLS, consistent under sequential exogeneity when idiosyncratic shocks are persistent.</li><li><strong>Hausman–Taylor (<code>:hausman_taylor</code>)</strong>: exploits within-unit deviations <span>$\tilde{X}_{1,it}$</span>, <span>$\tilde{X}_{2,it}$</span> alongside entity means <span>$\bar{X}_{1,i}$</span> and <span>$W_{1,i}$</span> as internal instruments in a random-effects GLS-IV step ((<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-4">Hausman and Taylor 1981</a>)).</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Comparing-Panel-IV-Estimators"><a class="docs-heading-anchor" href="#Comparing-Panel-IV-Estimators">Comparing Panel IV Estimators</a><a id="Comparing-Panel-IV-Estimators-1"></a><a class="docs-heading-anchor-permalink" href="#Comparing-Panel-IV-Estimators" title="Permalink"></a></h3><p>Compare Baltagi&#39;s EC2SLS (<code>model=:re</code>), which combines within and between variation under orthogonality of entity effects <span>$\alpha_i$</span> using <code>age</code> to instrument <code>tenure</code>, against first-difference IV (<code>model=:fd</code>), which removes <span>$\alpha_i$</span> by differencing consecutive survey waves and uses <code>exper</code> because wave-to-wave changes in <code>age</code> advance almost uniformly across respondents on <code>:nls_wages</code>:</p><pre><code class="language-julia hljs">m_reiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:age]; model=:re, cov_type=:cluster)
+m_fdiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                           [:exper]; model=:fd, cov_type=:cluster)
+report(m_reiv)
+report(m_fdiv)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                    Panel IV Regression — RE-IV
+
+  Dependent variable            lwage   Number of obs                                        1920
+  Estimator                     RE-IV   Number of groups                                      320
+  Sample                  1980 – 1988   Obs per group (min/avg/max)                   6 / 6.0 / 6
+  Balanced                        Yes   F(4, 319)                                           43.36
+  Cov. type            Cluster-robust   Prob &gt; F                                          &lt;0.0001
+  Endogenous                   tenure   Within / Between / Overall R²   -0.0302 / 0.0887 / 0.0931
+  Instruments                     age   Root MSE                                           0.2257
+  1st-stage F                  239.66   sigma_u / rho                             0.3497 / 0.7060
+  Hansen J stat.                 3.87
+  Hansen J p-val               0.4235
+  Cragg-Donald F               239.66
+  Kleibergen-Paap F            219.36
+  Stock-Yogo 10%                26.87
+
+                                    Coefficients
+
+              Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
+
+  union      0.0901     0.0274    3.2922    0.0010       0.0451        0.1352   ***
+  south     -0.1366     0.0426   -3.2082    0.0014      -0.2067       -0.0665   ***
+  married    0.0337     0.0275    1.2261    0.2203      -0.0115        0.0789
+  tenure     0.0512     0.0042   12.2573   &lt;0.0001       0.0443        0.0580   ***
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
+                                    Panel IV Regression — FD-IV
+
+  Dependent variable            lwage   Number of obs                                          640
+  Estimator                     FD-IV   Number of groups                                       320
+  Sample                  1980 – 1988   Obs per group (min/avg/max)                    6 / 6.0 / 6
+  Balanced                        Yes   F(4, 319)                                             0.54
+  Cov. type            Cluster-robust   Prob &gt; F                                            0.7084
+  Endogenous                   tenure   Within / Between / Overall R²   -0.0162 / 0.0000 / -0.0162
+  Instruments                   exper   Root MSE                                            0.2476
+  1st-stage F                   43.51   sigma_u / rho                              0.0000 / 0.0000
+  Cragg-Donald F                43.51
+  Kleibergen-Paap F             26.37
+  Stock-Yogo 10%                16.38
+
+                                  Coefficients
+
+              Coef.   Std.Err.         t    P&gt;|t|   90% CI Low   90% CI High
+
+  union      0.0163     0.0366    0.4445   0.6569      -0.0440        0.0765
+  south     -0.3850     0.2881   -1.3364   0.1819      -0.8595        0.0896
+  married   -0.0129     0.0280   -0.4621   0.6442      -0.0590        0.0331
+  tenure     0.0265     0.0350    0.7561   0.4499      -0.0312        0.0841
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>All three estimators recover a positive tenure return alongside a union wage premium and negative Southern regional differential. Every <code>PanelIVModel</code> table reports the excluded-instrument partial first-stage <span>$F$</span>-statistic, Cragg–Donald <span>$F$</span>, Kleibergen–Paap <span>$rk$</span> Wald <span>$F$</span>, Stock–Yogo 10% maximal-bias critical value ((<a href="../../bibliography/#staiger_stock1997" id="staiger_stock1997-cite-5">Staiger and Stock 1997</a>)), and the Sargan or entity-clustered Hansen <span>$J$</span> overidentification test.</p><h3 id="Hausman–Taylor-Estimation-of-Time-Invariant-Returns"><a class="docs-heading-anchor" href="#Hausman–Taylor-Estimation-of-Time-Invariant-Returns">Hausman–Taylor Estimation of Time-Invariant Returns</a><a id="Hausman–Taylor-Estimation-of-Time-Invariant-Returns-1"></a><a class="docs-heading-anchor-permalink" href="#Hausman–Taylor-Estimation-of-Time-Invariant-Returns" title="Permalink"></a></h3><p>In longitudinal wage equations, within fixed effects absorb time-invariant completed schooling (<code>educ</code>), while standard random effects suffer from ability bias when schooling correlates with unobserved worker heterogeneity <span>$\alpha_i$</span>. Following <a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-5">Hausman and Taylor (1981)</a>, classify time-varying <code>exper</code>, <code>hours</code>, <code>south</code>, and <code>married</code> as exogenous (<code>X_1</code>), time-varying <code>tenure</code> and <code>union</code> as endogenous (<code>X_2</code>), demographic indicator <code>black</code> as time-invariant exogenous (<code>W_1</code>), and <code>educ</code> as time-invariant endogenous (<code>W_2</code>):</p><pre><code class="language-julia hljs">m_ht = estimate_panel_iv(nls, :lwage,
+                         [:exper, :hours, :south, :married],
+                         [:tenure, :union];
+                         model=:hausman_taylor,
+                         time_invariant_exog=[:black],
+                         time_invariant_endog=[:educ],
+                         cov_type=:cluster)
+report(m_ht)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                         Panel IV Regression — Hausman-Taylor
+
+  Dependent variable                                 lwage   Number of obs                                       1920
+  Estimator                                 Hausman-Taylor   Number of groups                                     320
+  Sample                                       1980 – 1988   Obs per group (min/avg/max)                  6 / 6.0 / 6
+  Balanced                                             Yes   F(8, 319)                                          43.96
+  Cov. type                                 Cluster-robust   Prob &gt; F                                         &lt;0.0001
+  Endogenous                           tenure, union, educ   Within / Between / Overall R²   0.2545 / 0.2969 / 0.2829
+  Instruments          exper, hours, south, married, black   Root MSE                                          0.1912
+  1st-stage F                                        14.55   sigma_u / rho                            0.3085 / 0.7225
+  Hansen J stat.                                      3.31
+  Hansen J p-val                                    0.3468
+  Cragg-Donald F                                     15.34
+  Kleibergen-Paap F                                  10.52
+
+                                    Coefficients
+
+              Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
+
+  exper      0.0365     0.0033   11.1870   &lt;0.0001       0.0311        0.0419   ***
+  hours     -0.0061     0.0023   -2.6978    0.0070      -0.0098       -0.0024   ***
+  south     -0.1218     0.0437   -2.7872    0.0054      -0.1936       -0.0499   ***
+  married    0.0135     0.0227    0.5947    0.5521      -0.0239        0.0509
+  tenure    -0.0009     0.0030   -0.2987    0.7652      -0.0059        0.0041
+  union      0.0783     0.0262    2.9897    0.0028       0.0352        0.1213   ***
+  black      0.1008     0.0636    1.5842    0.1133      -0.0039        0.2055
+  educ       0.1183     0.0452    2.6167    0.0089       0.0439        0.1927   ***
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Because four time-varying exogenous regressors (<code>k_1 = 4</code>) exceed the single time-invariant endogenous variable (<code>g_2 = 1</code>), the Hausman–Taylor order condition is satisfied with strong internal instruments (first-stage <span>$F &gt; 10$</span>) and identifies a positive, economically plausible return to schooling without external instruments.</p><h3 id="Anderson–Rubin-Confidence-Sets-Across-Specifications"><a class="docs-heading-anchor" href="#Anderson–Rubin-Confidence-Sets-Across-Specifications">Anderson–Rubin Confidence Sets Across Specifications</a><a id="Anderson–Rubin-Confidence-Sets-Across-Specifications-1"></a><a class="docs-heading-anchor-permalink" href="#Anderson–Rubin-Confidence-Sets-Across-Specifications" title="Permalink"></a></h3><p>To assess sensitivity to the exclusion restriction and overidentification, compare the worker-clustered Anderson–Rubin test of <span>$H_0: \beta_{\mathrm{tenure}} = 0.0$</span> and inverted confidence set ((<a href="../../bibliography/#anderson_rubin1949" id="anderson_rubin1949-cite-5">Anderson and Rubin 1949</a>)) for the just-identified FE-IV model (<code>instruments=[:age]</code>) against the overidentified specification (<code>instruments=[:age, :exper]</code>):</p><pre><code class="language-julia hljs">m_feiv_just = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
+                                [:age]; model=:fe, cov_type=:cluster)
+ar_zero = test_anderson_rubin(m_feiv_just, 0.0; clusters=m_feiv_just.data.group_id)
+ar_ci_just = anderson_rubin_ci(m_feiv_just; clusters=m_feiv_just.data.group_id)
+report(m_feiv_just)
+report(ar_zero)
+report(ar_ci_just)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                                    Panel IV Regression — FE-IV
+
+  Dependent variable            lwage   Number of obs                                        1920
+  Estimator                     FE-IV   Number of groups                                      320
+  Sample                  1980 – 1988   Obs per group (min/avg/max)                   6 / 6.0 / 6
+  Balanced                        Yes   F(4, 319)                                           38.04
+  Cov. type            Cluster-robust   Prob &gt; F                                          &lt;0.0001
+  Endogenous                   tenure   Within / Between / Overall R²   -0.0391 / 0.0907 / 0.0948
+  Instruments                     age   Root MSE                                           0.2257
+  1st-stage F                 1248.68   sigma_u / rho                             0.3819 / 0.7412
+  Cragg-Donald F              1248.68
+  Kleibergen-Paap F           1011.76
+  Stock-Yogo 10%                16.38
+
+                                    Coefficients
+
+              Coef.   Std.Err.         t     P&gt;|t|   90% CI Low   90% CI High
+
+  union      0.0999     0.0305    3.2774    0.0011       0.0497        0.1500   ***
+  south     -0.1584     0.0658   -2.4053    0.0163      -0.2667       -0.0500   **
+  married    0.0312     0.0317    0.9855    0.3245      -0.0209        0.0834
+  tenure     0.0520     0.0043   12.0636   &lt;0.0001       0.0449        0.0591   ***
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
+Anderson-Rubin Test (weak-instrument robust)
+
+  Null hypothesis (H₀)   tenure = 0.0000
+  Alternative (H₁)       tenure ≠ 0.0000
+  Covariance              Cluster-robust
+  Excluded instruments                 1
+
+                       Results
+
+  AR statistic                         203.0701 ***
+  Distribution                              χ²(1)/1
+  P-value                                   &lt;0.0001
+  Conclusion     Reject H₀ at 1% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
+       Anderson-Rubin Confidence Set
+
+  Endogenous regressor              tenure
+  2SLS estimate                     0.0520
+  90% AR set              [0.0447, 0.0603]
+  Shape                   bounded interval
+  90% Wald CI             [0.0449, 0.0591]
+  Excluded instruments                   1
+  Critical value                    2.7055
+  Searched range         [-0.0342, 0.1383]</code></pre><p>Both the just-identified and overidentified Anderson–Rubin sets exclude zero cleanly and closely track the 2SLS Wald interval because <code>age</code> and <code>exper</code> provide strong within-worker variation in tenure.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><h3 id="estimate_panel_iv-Keywords"><a class="docs-heading-anchor" href="#estimate_panel_iv-Keywords"><code>estimate_panel_iv</code> Keywords</a><a id="estimate_panel_iv-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#estimate_panel_iv-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>model</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:fe</code></td><td style="text-align: left">Panel IV estimator: <code>:fe</code> (FE-IV), <code>:re</code> (EC2SLS), <code>:fd</code> (FD-IV), or <code>:hausman_taylor</code>.</td></tr><tr><td style="text-align: left"><code>cov_type</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:cluster</code></td><td style="text-align: left">Covariance estimator: <code>:ols</code>, <code>:cluster</code>, <code>:twoway</code>, or <code>:driscoll_kraay</code>.</td></tr><tr><td style="text-align: left"><code>time_invariant_exog</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>Symbol[]</code></td><td style="text-align: left">Time-invariant exogenous variables <span>$W_{1,i}$</span> (<code>model=:hausman_taylor</code> only).</td></tr><tr><td style="text-align: left"><code>time_invariant_endog</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>Symbol[]</code></td><td style="text-align: left">Time-invariant endogenous variables <span>$W_{2,i}$</span> (<code>model=:hausman_taylor</code> only).</td></tr></table><h3 id="Anderson–Rubin-Inference-Keywords"><a class="docs-heading-anchor" href="#Anderson–Rubin-Inference-Keywords">Anderson–Rubin Inference Keywords</a><a id="Anderson–Rubin-Inference-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#Anderson–Rubin-Inference-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>cov_type</code></td><td style="text-align: left"><code>Union{Nothing,Symbol}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Covariance type (<code>:ols</code>, <code>:hc0</code>–<code>:hc3</code>, or <code>:cluster</code>); <code>nothing</code> inherits from the model.</td></tr><tr><td style="text-align: left"><code>clusters</code></td><td style="text-align: left"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Cluster identifier vector required when <code>cov_type=:cluster</code>.</td></tr><tr><td style="text-align: left"><code>conf_level</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>0.90</code></td><td style="text-align: left">Nominal coverage probability for <code>anderson_rubin_ci</code> (<code>DEFAULT_CI_MICRO</code>).</td></tr><tr><td style="text-align: left"><code>n_grid</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>1001</code></td><td style="text-align: left">Number of grid points searched by <code>anderson_rubin_ci</code>.</td></tr><tr><td style="text-align: left"><code>span</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>20</code></td><td style="text-align: left">Half-width of the default search interval in multiples of the 2SLS standard error.</td></tr><tr><td style="text-align: left"><code>grid</code></td><td style="text-align: left"><code>Union{Nothing,AbstractVector}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Explicit grid overriding <code>span</code> and <code>n_grid</code> in <code>anderson_rubin_ci</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><p><code>PanelIVModel{T}</code> implements <code>StatsAPI.RegressionModel</code> (<code>coef</code>, <code>vcov</code>, <code>stderror</code>, <code>confint</code>, <code>residuals</code>, <code>predict</code>, <code>nobs</code>, <code>dof</code>, <code>dof_residual</code>, <code>r2</code>, <code>islinear</code>) with 90% default confidence intervals (<code>DEFAULT_CI_MICRO</code>), plus <code>report</code> and <code>plot_result</code>.</p><table><tr><th style="text-align: left">Struct</th><th style="text-align: left">Key Fields</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>beta</code>, <code>vcov_mat</code>, <code>residuals</code>, <code>fitted</code>, <code>y</code>, <code>X</code>, <code>Z</code></td><td style="text-align: left">2SLS estimates, covariance, transformed data, and transformed instrument matrix.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>r2_within</code>, <code>r2_between</code>, <code>r2_overall</code>, <code>sigma_u</code>, <code>sigma_e</code>, <code>rho</code></td><td style="text-align: left">Goodness-of-fit decompositions and random/idiosyncratic error standard deviations.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>first_stage_f</code>, <code>cragg_donald_f</code>, <code>kleibergen_paap_f</code>, <code>stock_yogo_10pct</code></td><td style="text-align: left">Partial first-stage <span>$F$</span>, Cragg–Donald <span>$F$</span>, Kleibergen–Paap <span>$rk$</span> <span>$F$</span>, and Stock–Yogo 10% critical value.</td></tr><tr><td style="text-align: left"><code>PanelIVModel{T}</code></td><td style="text-align: left"><code>sargan_stat</code>, <code>sargan_pval</code>, <code>endog_names</code>, <code>instrument_names</code>, <code>method</code></td><td style="text-align: left">Overidentification test statistic and p-value, variable metadata, and estimator tag (<code>:fe_iv</code>, <code>:re_iv</code>, <code>:fd_iv</code>, <code>:hausman_taylor</code>).</td></tr><tr><td style="text-align: left"><code>AndersonRubinTest{T}</code></td><td style="text-align: left"><code>beta0</code>, <code>statistic</code>, <code>p_value</code>, <code>df1</code>, <code>df2</code>, <code>distribution</code>, <code>cov_type</code></td><td style="text-align: left">Tested null vector, AR statistic, tail p-value, degrees of freedom, and reference distribution (<code>:F</code> or <code>:chisq</code>).</td></tr><tr><td style="text-align: left"><code>AndersonRubinCI{T}</code></td><td style="text-align: left"><code>intervals</code>, <code>is_empty</code>, <code>is_whole_line</code>, <code>bounded</code>, <code>level</code>, <code>wald_lower</code>, <code>wald_upper</code></td><td style="text-align: left">Connected AR confidence set components, topology indicators, and 2SLS Wald comparison bounds.</td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Transformed-Two-Stage-Least-Squares"><a class="docs-heading-anchor" href="#Transformed-Two-Stage-Least-Squares">Transformed Two-Stage Least Squares</a><a id="Transformed-Two-Stage-Least-Squares-1"></a><a class="docs-heading-anchor-permalink" href="#Transformed-Two-Stage-Least-Squares" title="Permalink"></a></h3><p>Let <span>$\widetilde{y}, \widetilde{X}, \widetilde{Z}$</span> denote the panel-transformed outcome, regressor matrix, and full instrument matrix (within-demeaned for <code>:fe</code>, first-differenced for <code>:fd</code>, or Swamy–Arora quasi-demeaned with stacked <span>$[\tilde{Z}, \bar{Z}]$</span> instruments for <code>:re</code>). Panel 2SLS and the Sargan–Hansen overidentification test satisfy ((<a href="../../bibliography/#baltagi2021" id="baltagi2021-cite-5">Baltagi 2021</a>); (<a href="../../bibliography/#wooldridge2010" id="wooldridge2010-cite-14">Wooldridge 2010</a>)):</p><p class="math-container">\[\hat{\beta}_{\mathrm{IV}} = \left(\widetilde{X}&#39; P_{\widetilde{Z}} \widetilde{X}\right)^{-1}
 \widetilde{X}&#39; P_{\widetilde{Z}} \widetilde{y}, \qquad
-J = \hat{g}&#39; \widehat{\Omega}^{-1} \hat{g} \;\xrightarrow{d}\; \chi^2_{m - k}\]</p><p>where:</p><ul><li><span>$P_{\widetilde{Z}} = \widetilde{Z}(\widetilde{Z}&#39;\widetilde{Z})^{-1}\widetilde{Z}&#39;$</span> is the orthogonal projection onto the transformed instrument space.</li><li><span>$\hat{g} = \widetilde{Z}&#39; \hat{e}$</span> is the sample moment vector constructed from transformed 2SLS residuals <span>$\hat{e} = \widetilde{y} - \widetilde{X}\hat{\beta}_{\mathrm{IV}}$</span>.</li><li><span>$\widehat{\Omega} = \hat{\sigma}^2 \widetilde{Z}&#39;\widetilde{Z}$</span> yields the homoskedastic Sargan statistic under <code>cov_type=:ols</code>, while <span>$\widehat{\Omega} = \sum_{g=1}^N (\widetilde{Z}_g&#39;\hat{e}_g)(\widetilde{Z}_g&#39;\hat{e}_g)&#39;$</span> yields the entity-clustered Hansen <span>$J$</span> statistic under robust covariance types.</li></ul><h3 id="Hausman–Taylor-Variance-Components"><a class="docs-heading-anchor" href="#Hausman–Taylor-Variance-Components">Hausman–Taylor Variance Components</a><a id="Hausman–Taylor-Variance-Components-1"></a><a class="docs-heading-anchor-permalink" href="#Hausman–Taylor-Variance-Components" title="Permalink"></a></h3><p>Hausman–Taylor estimation proceeds in three stages ((<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-3">Hausman and Taylor 1981</a>)):</p><ol><li>Estimate <span>$\hat{\beta}_{\mathrm{W}}$</span> on time-varying regressors <span>$[X_1, X_2]$</span> by within-FE to obtain consistent within residuals and <span>$\hat{\sigma}_{\varepsilon}^2$</span>.</li><li>Regress the entity-averaged within residuals <span>$\bar{d}_i = \bar{y}_i - \bar{X}_i&#39;\hat{\beta}_{\mathrm{W}}$</span> on <span>$[W_{1,i}, W_{2,i}]$</span> by 2SLS using <span>$[X_{1,it}, W_{1,i}]$</span> (via group means <span>$\bar{X}_{1,i}$</span> and <span>$W_{1,i}$</span>) as instruments to recover <span>$\hat{\sigma}_u^2$</span> and quasi-demeaning weight <span>$\hat{\theta}_i$</span>.</li><li>Perform 2SLS on the quasi-demeaned equation with instrument matrix <span>$[\tilde{X}_1, \tilde{X}_2, \bar{X}_1, W_1]$</span>.</li></ol><h3 id="Anderson–Rubin-Weak-IV-Inference"><a class="docs-heading-anchor" href="#Anderson–Rubin-Weak-IV-Inference">Anderson–Rubin Weak-IV Inference</a><a id="Anderson–Rubin-Weak-IV-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Anderson–Rubin-Weak-IV-Inference" title="Permalink"></a></h3><p>Under <span>$H_0: \beta_{\mathrm{endog}} = \beta_0$</span>, the adjusted transformed outcome <span>$\tilde{y}(\beta_0) = \widetilde{y} - \widetilde{X}_{\mathrm{endog}}\beta_0$</span> is orthogonal to the excluded instruments regardless of first-stage instrument strength ((<a href="../../bibliography/#anderson_rubin1949" id="anderson_rubin1949-cite-6">Anderson and Rubin 1949</a>)). Letting <span>$Z_{\perp}$</span> be an orthonormal basis for the excluded instruments after partialling out included exogenous regressors, <code>test_anderson_rubin</code> evaluates the Wald statistic for <span>$\gamma = 0$</span> in the auxiliary regression of <span>$\tilde{y}(\beta_0)$</span> on <span>$Z_{\perp}$</span>, and <code>anderson_rubin_ci</code> inverts this test over a refined grid so unbounded, disjoint, or empty confidence sets are preserved faithfully.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown for unknown <code>model</code> or <code>cov_type</code> symbols; empty <code>instruments</code> or <code>endog</code> in <code>:fe</code>/<code>:re</code>/<code>:fd</code>; order-condition violations (fewer instruments than endogenous variables, or <span>$k_1 &lt; g_2$</span> in Hausman–Taylor); missing column names; invoking <code>anderson_rubin_ci</code> on models with more than one endogenous regressor; or omitting <code>clusters</code> when <code>cov_type=:cluster</code> in <code>test_anderson_rubin</code>.</li><li>Weak-instrument warning: <code>estimate_panel_iv</code> emits a diagnostic warning whenever <code>first_stage_f &lt; 10</code> ((<a href="../../bibliography/#staiger_stock1997" id="staiger_stock1997-cite-6">Staiger and Stock 1997</a>)).</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#anderson_rubin1949">Anderson, T. W. and Herman Rubin. 1949.</a> &quot;Estimation of the Parameters of a Single Equation in a Complete System of Stochastic Equations.&quot; <a href="https://doi.org/10.1214/aoms/1177730090"><em>Annals of Mathematical Statistics</em> 20 (1): 46–63</a>.</div></li><li><div><a href="../../bibliography/#baltagi2021">Baltagi, Badi H. 2021.</a> <em>Econometric Analysis of Panel Data</em>. Springer.</div></li><li><div><a href="../../bibliography/#hausman_taylor1981">Hausman, Jerry A. and William E. Taylor. 1981.</a> &quot;Panel Data and Unobservable Individual Effects.&quot; <a href="https://doi.org/10.2307/1911406"><em>Econometrica</em> 49 (6): 1377–1398</a>.</div></li><li><div><a href="../../bibliography/#staiger_stock1997">Staiger, Douglas and James H. Stock. 1997.</a> &quot;Instrumental Variables Regression with Weak Instruments.&quot; <a href="https://doi.org/10.2307/2171753"><em>Econometrica</em> 65 (3): 557–586</a>.</div></li><li><div><a href="../../bibliography/#wooldridge2010">Wooldridge, Jeffrey M. 2010.</a> <em>Econometric Analysis of Cross Section and Panel Data</em>. MIT Press.</div></li></ul></div><p><strong>See also:</strong> <a href="../static_panel/#static_panel">Static Linear Panel Models</a>, <a href="../dynamic_panel_gmm/#dynamic_panel_gmm">Dynamic Panel GMM</a>, <a href="../instrumental_variables/#instrumental_variables">Instrumental Variables Regression</a>, <a href="../gmm/#gmm">Generalized Method of Moments</a>, <a href="../../api/regression/#api_regression">Regression Econometrics API</a>, <a href="../../api/#api_page">API Reference</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../static_panel/">« Static Linear Panel Models</a><a class="docs-footer-nextpage" href="../dynamic_panel_gmm/">Dynamic Panel GMM »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+J = \hat{g}&#39; \widehat{\Omega}^{-1} \hat{g} \;\xrightarrow{d}\; \chi^2_{m - k}\]</p><p>where:</p><ul><li><span>$P_{\widetilde{Z}} = \widetilde{Z}(\widetilde{Z}&#39;\widetilde{Z})^{-1}\widetilde{Z}&#39;$</span> is the orthogonal projection onto the transformed instrument space.</li><li><span>$\hat{g} = \widetilde{Z}&#39; \hat{e}$</span> is the sample moment vector constructed from transformed 2SLS residuals <span>$\hat{e} = \widetilde{y} - \widetilde{X}\hat{\beta}_{\mathrm{IV}}$</span>.</li><li><span>$\widehat{\Omega} = \hat{\sigma}^2 \widetilde{Z}&#39;\widetilde{Z}$</span> yields the homoskedastic Sargan statistic under <code>cov_type=:ols</code>, while <span>$\widehat{\Omega} = \sum_{g=1}^N (\widetilde{Z}_g&#39;\hat{e}_g)(\widetilde{Z}_g&#39;\hat{e}_g)&#39;$</span> yields the entity-clustered Hansen <span>$J$</span> statistic under robust covariance types.</li></ul><h3 id="Hausman–Taylor-Variance-Components"><a class="docs-heading-anchor" href="#Hausman–Taylor-Variance-Components">Hausman–Taylor Variance Components</a><a id="Hausman–Taylor-Variance-Components-1"></a><a class="docs-heading-anchor-permalink" href="#Hausman–Taylor-Variance-Components" title="Permalink"></a></h3><p>Hausman–Taylor estimation proceeds in three stages ((<a href="../../bibliography/#hausman_taylor1981" id="hausman_taylor1981-cite-6">Hausman and Taylor 1981</a>)):</p><ol><li>Estimate <span>$\hat{\beta}_{\mathrm{W}}$</span> on time-varying regressors <span>$[X_1, X_2]$</span> by within-FE to obtain consistent within residuals and <span>$\hat{\sigma}_{\varepsilon}^2$</span>.</li><li>Regress the entity-averaged within residuals <span>$\bar{d}_i = \bar{y}_i - \bar{X}_i&#39;\hat{\beta}_{\mathrm{W}}$</span> on <span>$[W_{1,i}, W_{2,i}]$</span> by 2SLS using <span>$[X_{1,it}, W_{1,i}]$</span> (via group means <span>$\bar{X}_{1,i}$</span> and <span>$W_{1,i}$</span>) as instruments to recover <span>$\hat{\sigma}_u^2$</span> and quasi-demeaning weight <span>$\hat{\theta}_i$</span>.</li><li>Perform 2SLS on the quasi-demeaned equation with instrument matrix <span>$[\tilde{X}_1, \tilde{X}_2, \bar{X}_1, W_1]$</span>.</li></ol><h3 id="Anderson–Rubin-Weak-IV-Inference"><a class="docs-heading-anchor" href="#Anderson–Rubin-Weak-IV-Inference">Anderson–Rubin Weak-IV Inference</a><a id="Anderson–Rubin-Weak-IV-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Anderson–Rubin-Weak-IV-Inference" title="Permalink"></a></h3><p>Under <span>$H_0: \beta_{\mathrm{endog}} = \beta_0$</span>, the adjusted transformed outcome <span>$\tilde{y}(\beta_0) = \widetilde{y} - \widetilde{X}_{\mathrm{endog}}\beta_0$</span> is orthogonal to the excluded instruments regardless of first-stage instrument strength ((<a href="../../bibliography/#anderson_rubin1949" id="anderson_rubin1949-cite-6">Anderson and Rubin 1949</a>)). Letting <span>$Z_{\perp}$</span> be an orthonormal basis for the excluded instruments after partialling out included exogenous regressors, <code>test_anderson_rubin</code> evaluates the Wald statistic for <span>$\gamma = 0$</span> in the auxiliary regression of <span>$\tilde{y}(\beta_0)$</span> on <span>$Z_{\perp}$</span>, and <code>anderson_rubin_ci</code> inverts this test over a refined grid so unbounded, disjoint, or empty confidence sets are preserved faithfully.</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown for unknown <code>model</code> or <code>cov_type</code> symbols; empty <code>instruments</code> or <code>endog</code> in <code>:fe</code>/<code>:re</code>/<code>:fd</code>; order-condition violations (fewer instruments than endogenous variables, or <span>$k_1 &lt; g_2$</span> in Hausman–Taylor); missing column names; invoking <code>anderson_rubin_ci</code> on models with more than one endogenous regressor; or omitting <code>clusters</code> when <code>cov_type=:cluster</code> in <code>test_anderson_rubin</code>.</li><li>Weak-instrument warning: <code>estimate_panel_iv</code> emits a diagnostic warning whenever <code>first_stage_f &lt; 10</code> ((<a href="../../bibliography/#staiger_stock1997" id="staiger_stock1997-cite-6">Staiger and Stock 1997</a>)).</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#anderson_rubin1949">Anderson, T. W. and Herman Rubin. 1949.</a> &quot;Estimation of the Parameters of a Single Equation in a Complete System of Stochastic Equations.&quot; <a href="https://doi.org/10.1214/aoms/1177730090"><em>Annals of Mathematical Statistics</em> 20 (1): 46–63</a>.</div></li><li><div><a href="../../bibliography/#baltagi2021">Baltagi, Badi H. 2021.</a> <em>Econometric Analysis of Panel Data</em>. Springer.</div></li><li><div><a href="../../bibliography/#hausman_taylor1981">Hausman, Jerry A. and William E. Taylor. 1981.</a> &quot;Panel Data and Unobservable Individual Effects.&quot; <a href="https://doi.org/10.2307/1911406"><em>Econometrica</em> 49 (6): 1377–1398</a>.</div></li><li><div><a href="../../bibliography/#staiger_stock1997">Staiger, Douglas and James H. Stock. 1997.</a> &quot;Instrumental Variables Regression with Weak Instruments.&quot; <a href="https://doi.org/10.2307/2171753"><em>Econometrica</em> 65 (3): 557–586</a>.</div></li><li><div><a href="../../bibliography/#wooldridge2010">Wooldridge, Jeffrey M. 2010.</a> <em>Econometric Analysis of Cross Section and Panel Data</em>. MIT Press.</div></li><li><div><a href="../../bibliography/#bls_nls_yw">U.S. Bureau of Labor Statistics. 1988.</a> &quot;National Longitudinal Survey of Young Women, 1968–1988 Cohort.&quot; U.S. Department of Labor, Bureau of Labor Statistics National Longitudinal Surveys Public-Use Data.</div></li></ul></div><p><strong>See also:</strong> <a href="../static_panel/#static_panel">Static Linear Panel Models</a>, <a href="../dynamic_panel_gmm/#dynamic_panel_gmm">Dynamic Panel GMM</a>, <a href="../instrumental_variables/#instrumental_variables">Instrumental Variables Regression</a>, <a href="../gmm/#gmm">Generalized Method of Moments</a>, <a href="../../api/regression/#api_regression">Regression Econometrics API</a>, <a href="../../api/#api_page">API Reference</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../static_panel/">« Static Linear Panel Models</a><a class="docs-footer-nextpage" href="../dynamic_panel_gmm/">Dynamic Panel GMM »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 12:30">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

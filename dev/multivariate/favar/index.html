@@ -22,9 +22,25 @@ qf_vb  = estimate_qfavar(X, key_indices, r, p, [0.10, 0.50, 0.90];
                          method=:vb, vb_maxiter=100, vb_tol=1e-4, n_draws=200, seed=nothing)
 qir    = irf(qf_vb, H; space=:panel, shock=nothing, shock_size=1.0,
              tau_profile=0.10, ci_method=:credible)
-qfc    = forecast(qf_2s, h; space=:panel, rearrange=true)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Fit a two-step Bernanke–Boivin–Eliasz FAVAR(2) combining two purged latent macro factors with the federal funds rate (<code>FEDFUNDS</code>) on the 12-series <code>FRED-MD</code> panel (1999–2018):</p><pre><code class="language-julia hljs">favar = estimate_favar(X_fav, key_idx, 2, 2;
+qfc    = forecast(qf_2s, h; space=:panel, rearrange=true)</code></pre><h2 id="Quick-Start"><a class="docs-heading-anchor" href="#Quick-Start">Quick Start</a><a id="Quick-Start-1"></a><a class="docs-heading-anchor-permalink" href="#Quick-Start" title="Permalink"></a></h2><p>Fit a two-step Bernanke–Boivin–Eliasz FAVAR(2) combining two purged latent macro factors with the federal funds rate (<code>FEDFUNDS</code>) on the 12-series <code>FRED-MD</code> panel (1999–2018), and compute panel-wide structural impulse responses to a Cholesky monetary policy shock across all 12 macroeconomic observables:</p><pre><code class="language-julia hljs">using MacroEconometricModels
+
+md = load_example(:fred_md)
+panel_cols = [
+    &quot;INDPRO&quot;, &quot;IPFINAL&quot;, &quot;CUMFNS&quot;, &quot;PAYEMS&quot;, &quot;MANEMP&quot;, &quot;UNRATE&quot;,
+    &quot;RPI&quot;, &quot;HOUST&quot;, &quot;CPIAUCSL&quot;, &quot;PCEPI&quot;, &quot;WPSFD49207&quot;, &quot;FEDFUNDS&quot;,
+]
+md_sub = extract_balanced(apply_tcode(md[:, panel_cols])[&quot;1999-01&quot; =&gt; &quot;2018-12&quot;, :])
+X_fav = to_matrix(md_sub)
+key_idx = [length(panel_cols)]  # FEDFUNDS
+
+favar = estimate_favar(X_fav, key_idx, 2, 2;
                        method=:two_step, panel_varnames=panel_cols)
-report(favar)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">FAVAR(2) — 2 factors, 1 key vars
+report(favar)
+
+ir_panel = irf(favar, 12; method=:cholesky, space=:panel)
+fig_factors = plot_result(favar)
+fig_panel_irf = plot_result(ir_panel; shock=&quot;FEDFUNDS&quot;, ncols=3)
+report(ir_panel)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">FAVAR(2) — 2 factors, 1 key vars
 
   Specification
 
@@ -33,78 +49,79 @@ report(favar)</code></pre><pre class="documenter-example-output"><code class="no
   VAR variables             3
   Panel variables          12
   VAR lags (p)              2
-  Observations            236
-  Effective obs           234
-  AIC (per obs.)        -5.32
-  BIC                   -5.01
-  Log-lik           -352.4835
+  Observations            240
+  Effective obs           238
+  AIC (per obs.)        -5.33
+  BIC                   -5.02
+  Log-lik           -358.4348
 
       Variance Explained (PCA)
 
              Variance   Cumulative
 
-  Factor 1      33.3%        33.3%
-  Factor 2      21.1%        54.4%</code></pre><p>Compute panel-wide structural impulse responses to a Cholesky monetary policy shock across all 12 macroeconomic observables:</p><pre><code class="language-julia hljs">ir_panel = irf(favar, 12; method=:cholesky, space=:panel)
-report(ir_panel)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">  Impulse Response Functions
+  Factor 1      33.2%        33.2%
+  Factor 2      21.1%        54.3%
+
+  Impulse Response Functions
 
   Variables               12
   Shocks                   3
   Horizon     12 (h = 0..11)
   CI                    None
 
-                              Shock: F1
+                           Shock: F1
 
-                   h=0        h=1        h=4         h=8        h=11
+                   h=0       h=1       h=4       h=8      h=11
 
-  INDPRO       -0.0041    -0.0010    -0.0010     -0.0005     -0.0004
-  IPFINAL      -0.0038    -0.0009    -0.0010     -0.0005     -0.0004
-  CUMFNS       -0.2857    -0.0736    -0.0787     -0.0422     -0.0292
-  PAYEMS       -0.0007    -0.0002    -0.0002     -0.0001     -0.0001
-  MANEMP       -0.0018    -0.0005    -0.0006     -0.0003     -0.0002
-  UNRATE        0.0620     0.0168     0.0182      0.0099      0.0068
-  RPI          -0.0017    -0.0003    -0.0003     -0.0001     -0.0001
-  HOUST        -0.0502    -0.0149    -0.0171     -0.0097     -0.0067
-  CPIAUCSL      0.0009     0.0001   2.94e-05   -1.33e-05   -1.62e-06
-  PCEPI         0.0006   4.14e-05   1.59e-05   -1.08e-05   -2.27e-06
-  WPSFD49207    0.0021     0.0001   1.43e-05     -0.0001   -2.56e-05
-  FEDFUNDS      0.0059    -0.0092    -0.0162     -0.0113     -0.0080
+  INDPRO       -0.0041   -0.0009   -0.0010   -0.0005   -0.0004
+  IPFINAL      -0.0038   -0.0009   -0.0010   -0.0005   -0.0003
+  CUMFNS       -0.2850   -0.0707   -0.0770   -0.0410   -0.0282
+  PAYEMS       -0.0007   -0.0002   -0.0002   -0.0001   -0.0001
+  MANEMP       -0.0018   -0.0005   -0.0005   -0.0003   -0.0002
+  UNRATE        0.0612    0.0160    0.0177    0.0096    0.0066
+  RPI          -0.0017   -0.0003   -0.0003   -0.0001   -0.0001
+  HOUST        -0.0512   -0.0149   -0.0173   -0.0097   -0.0067
+  CPIAUCSL      0.0010    0.0001    0.0000    0.0000    0.0000
+  PCEPI         0.0006    0.0000    0.0000    0.0000    0.0000
+  WPSFD49207    0.0021    0.0001    0.0000   -0.0001    0.0000
+  FEDFUNDS      0.0052   -0.0095   -0.0160   -0.0109   -0.0077
 
-                              Shock: F2
+                           Shock: F2
 
-                   h=0       h=1         h=4        h=8        h=11
+                   h=0       h=1       h=4       h=8      h=11
 
-  INDPRO       -0.0001   -0.0008     -0.0006    -0.0004     -0.0003
-  IPFINAL      -0.0006   -0.0007     -0.0006    -0.0004     -0.0002
-  CUMFNS       -0.0470   -0.0547     -0.0471    -0.0293     -0.0203
-  PAYEMS       -0.0003   -0.0001     -0.0002    -0.0001     -0.0001
-  MANEMP       -0.0005   -0.0004     -0.0003    -0.0002     -0.0001
-  UNRATE        0.0204    0.0103      0.0112     0.0068      0.0047
-  RPI           0.0011   -0.0005     -0.0002    -0.0001     -0.0001
-  HOUST        -0.0112   -0.0130     -0.0107    -0.0068     -0.0047
-  CPIAUCSL     -0.0026    0.0007   -4.58e-05   1.61e-05    5.37e-07
-  PCEPI        -0.0018    0.0005   -3.34e-05   9.84e-06   -4.33e-07
-  WPSFD49207   -0.0062    0.0016     -0.0001   1.72e-05   -1.38e-05
-  FEDFUNDS     -0.0246   -0.0143     -0.0120    -0.0080     -0.0056
+  INDPRO       -0.0001   -0.0009   -0.0006   -0.0004   -0.0003
+  IPFINAL      -0.0006   -0.0007   -0.0006   -0.0004   -0.0002
+  CUMFNS       -0.0455   -0.0581   -0.0472   -0.0289   -0.0199
+  PAYEMS       -0.0004   -0.0001   -0.0002   -0.0001   -0.0001
+  MANEMP       -0.0005   -0.0004   -0.0003   -0.0002   -0.0001
+  UNRATE        0.0207    0.0108    0.0112    0.0067    0.0046
+  RPI           0.0011   -0.0006   -0.0002   -0.0001   -0.0001
+  HOUST        -0.0145   -0.0130   -0.0110   -0.0068   -0.0047
+  CPIAUCSL     -0.0026    0.0007    0.0000    0.0000    0.0000
+  PCEPI        -0.0017    0.0005    0.0000    0.0000    0.0000
+  WPSFD49207   -0.0061    0.0016   -0.0001    0.0000    0.0000
+  FEDFUNDS     -0.0236   -0.0140   -0.0117   -0.0079   -0.0055
 
-                           Shock: FEDFUNDS
+                        Shock: FEDFUNDS
 
-                     h=0       h=1        h=4        h=8       h=11
+                   h=0       h=1       h=4       h=8      h=11
 
-  INDPRO         -0.0004    0.0001     0.0007     0.0005     0.0004
-  IPFINAL        -0.0006    0.0001     0.0006     0.0005     0.0004
-  CUMFNS         -0.0078    0.0266     0.0564     0.0415     0.0296
-  PAYEMS          0.0001    0.0002     0.0002     0.0001     0.0001
-  MANEMP          0.0003    0.0004     0.0005     0.0003     0.0002
-  UNRATE         -0.0002   -0.0085    -0.0136    -0.0098    -0.0069
-  RPI            -0.0003   -0.0002     0.0002     0.0001     0.0001
-  HOUST           0.0209    0.0181     0.0151     0.0098     0.0069
-  CPIAUCSL     -2.84e-05    0.0003     0.0001   3.32e-06   2.37e-06
-  PCEPI        -4.38e-05    0.0002   4.31e-05   3.74e-06   2.75e-06
-  WPSFD49207   -4.04e-05    0.0008     0.0002   3.91e-05   2.78e-05
-  FEDFUNDS        0.1133    0.0693     0.0263     0.0123     0.0083</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Let <span>$X_t \in \mathbb{R}^{N}$</span> denote a large macroeconomic information panel and <span>$Y_{\text{key},t} \in \mathbb{R}^{n_{\text{key}}}$</span> collect observed policy instruments or target variables. Following <a href="../../bibliography/#bernanke_boivin_eliasz2005" id="bernanke_boivin_eliasz2005-cite-2">Bernanke, Boivin, and Eliasz (2005)</a>, the FAVAR relates <span>$X_t$</span> to <span>$r$</span> purged latent factors <span>$\tilde{F}_t$</span> and observed key variables via an observation equation, while the augmented vector <span>$z_t = [\tilde{F}_t&#39;, Y_{\text{key},t}&#39;]&#39;$</span> evolves as a VAR(<span>$p$</span>):</p><p class="math-container">\[X_t = \Lambda \tilde{F}_t + \Lambda_y Y_{\text{key},t} + e_t, \qquad
+  INDPRO       -0.0004    0.0001    0.0007    0.0005    0.0004
+  IPFINAL      -0.0006    0.0000    0.0006    0.0005    0.0004
+  CUMFNS       -0.0072    0.0239    0.0558    0.0409    0.0290
+  PAYEMS        0.0001    0.0002    0.0002    0.0001    0.0001
+  MANEMP        0.0003    0.0004    0.0004    0.0003    0.0002
+  UNRATE       -0.0002   -0.0078   -0.0135   -0.0096   -0.0068
+  RPI          -0.0003   -0.0002    0.0001    0.0001    0.0001
+  HOUST         0.0201    0.0177    0.0153    0.0099    0.0069
+  CPIAUCSL      0.0000    0.0003    0.0001    0.0000    0.0000
+  PCEPI         0.0000    0.0002    0.0000    0.0000    0.0000
+  WPSFD49207    0.0000    0.0008    0.0002    0.0000    0.0000
+  FEDFUNDS      0.1128    0.0687    0.0258    0.0120    0.0081</code></pre><h2 id="Model-Specification"><a class="docs-heading-anchor" href="#Model-Specification">Model Specification</a><a id="Model-Specification-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Specification" title="Permalink"></a></h2><p>Let <span>$X_t \in \mathbb{R}^{N}$</span> denote a large macroeconomic information panel and <span>$Y_{\text{key},t} \in \mathbb{R}^{n_{\text{key}}}$</span> collect observed policy instruments or target variables. Following <a href="../../bibliography/#bernanke_boivin_eliasz2005" id="bernanke_boivin_eliasz2005-cite-2">Bernanke, Boivin, and Eliasz (2005)</a>, the FAVAR relates <span>$X_t$</span> to <span>$r$</span> purged latent factors <span>$\tilde{F}_t$</span> and observed key variables via an observation equation, while the augmented vector <span>$z_t = [\tilde{F}_t&#39;, Y_{\text{key},t}&#39;]&#39;$</span> evolves as a VAR(<span>$p$</span>):</p><p class="math-container">\[X_t = \Lambda \tilde{F}_t + \Lambda_y Y_{\text{key},t} + e_t, \qquad
 \begin{bmatrix} \tilde{F}_t \\ Y_{\text{key},t} \end{bmatrix}
 = c + \sum_{\ell=1}^{p} \Phi_\ell \begin{bmatrix} \tilde{F}_{t-\ell} \\ Y_{\text{key},t-\ell} \end{bmatrix} + u_t\]</p><p>where:</p><ul><li><span>$\tilde{F}_t \in \mathbb{R}^{r}$</span> are latent factors purged of contemporaneous variation in <span>$Y_{\text{key},t}$</span> so double-counting is eliminated,</li><li><span>$\Lambda \in \mathbb{R}^{N \times r}$</span> and <span>$\Lambda_y \in \mathbb{R}^{N \times n_{\text{key}}}$</span> propagate both indirect factor responses and direct policy channels into every panel series <span>$X_{it}$</span>,</li><li><span>$\Phi_1, \dots, \Phi_p \in \mathbb{R}^{(r + n_{\text{key}}) \times (r + n_{\text{key}})}$</span> govern joint factor-policy transition dynamics with innovation covariance <span>$\Sigma = \mathbb{E}[u_t u_t&#39;]$</span>.</li></ul><p>The Quantile FAVAR of <a href="../../bibliography/#korobilis_schroder2025" id="korobilis_schroder2025-cite-5">Korobilis and Schröder (2025)</a> generalizes both equations across quantile levels <span>$\tau \in (0, 1)$</span> using quantile factors <span>$\tilde{F}_t(\tau)$</span> and a recursive structural Quantile VAR ((<a href="../../bibliography/#chavleishvili_manganelli2024" id="chavleishvili_manganelli2024-cite-4">Chavleishvili and Manganelli 2024</a>)):</p><p class="math-container">\[X_t = c(\tau) + \Lambda(\tau)\, \tilde{F}_t(\tau) + \Lambda_y(\tau)\, Y_{\text{key},t} + e_t(\tau), \qquad
-A_0(\tau)\, z_t = \alpha(\tau) + \sum_{\ell=1}^{p} A_\ell(\tau)\, z_{t-\ell} + u_t(\tau)\]</p><p>where:</p><ul><li><span>$A_0(\tau)$</span> is unit lower-triangular so recursive structural quantile shocks map cleanly across the panel at any target quantile profile <code>tau_profile</code>,</li><li>multi-step panel forecasts apply monotone quantile rearrangement (<a href="../../bibliography/#chernozhukov_fernandez_val_galichon2010" id="chernozhukov_fernandez_val_galichon2010-cite-2">Chernozhukov, Fernández-Val, and Galichon 2010</a>) when <code>rearrange=true</code>.</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Two-Step-Panel-Impulse-Responses"><a class="docs-heading-anchor" href="#Two-Step-Panel-Impulse-Responses">Two-Step Panel Impulse Responses</a><a id="Two-Step-Panel-Impulse-Responses-1"></a><a class="docs-heading-anchor-permalink" href="#Two-Step-Panel-Impulse-Responses" title="Permalink"></a></h3><p>In the two-step estimator (<code>method=:two_step</code>), initial principal components <span>$\hat{C}_t$</span> are extracted from <code>X_fav</code> (<a href="../../bibliography/#bai_ng2002" id="bai_ng2002-cite-8">Bai and Ng 2002</a>), slow-moving factors <span>$\hat{F}_{\text{slow},t}$</span> are extracted from <code>slow_indices</code> (defaulting to all non-key panel columns), <span>$\hat{C}_t$</span> is regressed on <span>$[1, \hat{F}_{\text{slow},t}, Y_{\text{key},t}]$</span> to isolate purged factors <span>$\tilde{F}_t = \hat{C}_t - \hat{B}_y (Y_{\text{key},t} - \bar{Y}_{\text{key}})$</span>, and <span>$\tilde{F}_t$</span> is stacked ahead of <code>Y_key</code> in the VAR so slow-moving factors respond to policy rate innovations with a one-period lag.</p><p><img src="../../assets/plots/favar_factors.svg" alt="Extracted latent factors in a Factor-Augmented VAR"/> <img src="../../assets/plots/favar_factors_dark.svg" alt="Extracted latent factors in a Factor-Augmented VAR (dark)"/></p><p><img src="../../assets/plots/favar_panel_irf.svg" alt="Panel-wide FAVAR structural impulse responses to a key-variable shock"/> <img src="../../assets/plots/favar_panel_irf_dark.svg" alt="Panel-wide FAVAR structural impulse responses to a key-variable shock (dark)"/></p><p>Calling <code>to_var(favar)</code> converts the core factor-policy block into a standard <a href="../../api/multivariate/#MacroEconometricModels.VARModel"><code>VARModel</code></a> compatible with every SVAR identification routine, while <code>irf(favar, 12; space=:panel)</code> projects factor-block impulse responses through <span>$[\Lambda, \Lambda_y]$</span> across all <span>$N$</span> series in <code>FRED-MD</code> (<a href="../../bibliography/#mccracken_ng2016" id="mccracken_ng2016-cite-9">McCracken and Ng 2016</a>).</p><h3 id="Bayesian-Single-Step-Gibbs-FAVAR"><a class="docs-heading-anchor" href="#Bayesian-Single-Step-Gibbs-FAVAR">Bayesian Single-Step Gibbs FAVAR</a><a id="Bayesian-Single-Step-Gibbs-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Bayesian-Single-Step-Gibbs-FAVAR" title="Permalink"></a></h3><p>Passing <code>method=:bayesian</code> estimates factors, loadings, and VAR coefficients jointly in one step via a Carter–Kohn forward-filtering backward-sampling (FFBS) Gibbs sampler with BBE anchor normalization <span>$\Lambda_{1:r,:} = I_r$</span> and <span>$\Lambda_{y,1:r,:} = 0$</span>, propagating factor-extraction uncertainty into posterior impulse responses:</p><pre><code class="language-julia hljs">bfavar = estimate_favar(X_fav, key_idx, 2, 2;
+A_0(\tau)\, z_t = \alpha(\tau) + \sum_{\ell=1}^{p} A_\ell(\tau)\, z_{t-\ell} + u_t(\tau)\]</p><p>where:</p><ul><li><span>$A_0(\tau)$</span> is unit lower-triangular so recursive structural quantile shocks map cleanly across the panel at any target quantile profile <code>tau_profile</code>,</li><li>multi-step panel forecasts apply monotone quantile rearrangement (<a href="../../bibliography/#chernozhukov_fernandez_val_galichon2010" id="chernozhukov_fernandez_val_galichon2010-cite-2">Chernozhukov, Fernández-Val, and Galichon 2010</a>) when <code>rearrange=true</code>.</li></ul><h2 id="Empirical-Usage"><a class="docs-heading-anchor" href="#Empirical-Usage">Empirical Usage</a><a id="Empirical-Usage-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Usage" title="Permalink"></a></h2><h3 id="Two-Step-Panel-Impulse-Responses"><a class="docs-heading-anchor" href="#Two-Step-Panel-Impulse-Responses">Two-Step Panel Impulse Responses</a><a id="Two-Step-Panel-Impulse-Responses-1"></a><a class="docs-heading-anchor-permalink" href="#Two-Step-Panel-Impulse-Responses" title="Permalink"></a></h3><p>In the two-step estimator (<code>method=:two_step</code>), initial principal components <span>$\hat{C}_t$</span> are extracted from <code>X_fav</code> (<a href="../../bibliography/#bai_ng2002" id="bai_ng2002-cite-8">Bai and Ng 2002</a>), slow-moving factors <span>$\hat{F}_{\text{slow},t}$</span> are extracted from <code>slow_indices</code> (defaulting to all non-key panel columns), <span>$\hat{C}_t$</span> is regressed on <span>$[1, \hat{F}_{\text{slow},t}, Y_{\text{key},t}]$</span> to isolate purged factors <span>$\tilde{F}_t = \hat{C}_t - \hat{B}_y (Y_{\text{key},t} - \bar{Y}_{\text{key}})$</span>, and <span>$\tilde{F}_t$</span> is stacked ahead of <code>Y_key</code> in the VAR so slow-moving factors respond to policy rate innovations with a one-period lag.</p><p><img src="../../assets/plots/favar_factors.svg" alt="Extracted latent factors in a Factor-Augmented VAR"/> <img src="../../assets/plots/favar_factors_dark.svg" alt="Extracted latent factors in a Factor-Augmented VAR (dark)"/></p><p><img src="../../assets/plots/favar_panel_irf.svg" alt="Panel-wide FAVAR structural impulse responses to a key-variable shock"/> <img src="../../assets/plots/favar_panel_irf_dark.svg" alt="Panel-wide FAVAR structural impulse responses to a key-variable shock (dark)"/></p><p>Calling <code>to_var(favar)</code> converts the core factor-policy block into a standard <a href="../../api/multivariate/#MacroEconometricModels.VARModel"><code>VARModel</code></a> compatible with every SVAR identification routine, while <code>irf(favar, 12; space=:panel)</code> projects factor-block impulse responses through <span>$[\Lambda, \Lambda_y]$</span> across all <span>$N$</span> series in <code>FRED-MD</code> (<a href="../../bibliography/#mccracken_ng2016" id="mccracken_ng2016-cite-14">McCracken and Ng 2016</a>).</p><h3 id="Bayesian-Single-Step-Gibbs-FAVAR"><a class="docs-heading-anchor" href="#Bayesian-Single-Step-Gibbs-FAVAR">Bayesian Single-Step Gibbs FAVAR</a><a id="Bayesian-Single-Step-Gibbs-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Bayesian-Single-Step-Gibbs-FAVAR" title="Permalink"></a></h3><p>Passing <code>method=:bayesian</code> estimates factors, loadings, and VAR coefficients jointly in one step via a Carter–Kohn forward-filtering backward-sampling (FFBS) Gibbs sampler with BBE anchor normalization <span>$\Lambda_{1:r,:} = I_r$</span> and <span>$\Lambda_{y,1:r,:} = 0$</span>, propagating factor-extraction uncertainty into posterior impulse responses:</p><pre><code class="language-julia hljs">bfavar = estimate_favar(X_fav, key_idx, 2, 2;
                         method=:bayesian, panel_varnames=panel_cols,
                         n_draws=60, burnin=30, seed=33)
 report(bfavar)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Bayesian FAVAR(2) — 2 factors, 1 key vars
@@ -123,38 +140,39 @@ report(bfavar)</code></pre><pre class="documenter-example-output"><code class="n
 
   Parameter        Mean   Std.Dev.       16%       50%       84%
 
-  (Intercept)    0.0101     0.0603   -0.0399    0.0038    0.0853
-  F1.L1         -1.0127     0.5528   -1.5387   -1.0361   -0.5807
-  F2.L1          1.1852     0.5652    0.7522    1.2356    1.7298
-  FEDFUNDS.L1    0.3578     0.4834   -0.0606    0.3740    0.7973
-  F1.L2         -0.9183     0.7152   -1.6293   -1.0013   -0.1093
-  F2.L2          1.2416     0.7404    0.3942    1.3204    1.9892
-  FEDFUNDS.L2    0.6741     0.4144    0.2350    0.6934    1.0529
+  (Intercept)    0.0088     0.0608   -0.0499    0.0072    0.0825
+  F1.L1         -1.0117     0.7431   -1.8035   -0.9899   -0.3940
+  F2.L1          1.1947     0.7627    0.5738    1.1442    2.0120
+  FEDFUNDS.L1    0.3396     0.5023    0.0025    0.4120    0.7968
+  F1.L2         -1.0335     0.7977   -1.9336   -0.9710   -0.2663
+  F2.L2          1.3668     0.8435    0.5541    1.2969    2.3101
+  FEDFUNDS.L2    0.7916     0.4118    0.3942    0.8287    1.1499
 
                            Equation: F2
 
   Parameter        Mean   Std.Dev.       16%       50%       84%
 
-  (Intercept)    0.0123     0.0582   -0.0351    0.0073    0.0879
-  F1.L1         -0.8158     0.5402   -1.2618   -0.8250   -0.3631
-  F2.L1          0.9769     0.5549    0.5625    0.9890    1.4485
-  FEDFUNDS.L1    0.4929     0.4715    0.0756    0.5163    0.8951
-  F1.L2         -0.6184     0.6831   -1.2939   -0.6620    0.1932
-  F2.L2          0.9458     0.7058    0.1382    1.0387    1.6482
-  FEDFUNDS.L2    0.5720     0.4000    0.1792    0.5635    0.9032
+  (Intercept)    0.0091     0.0584   -0.0519    0.0042    0.0821
+  F1.L1         -0.8035     0.7119   -1.5189   -0.7391   -0.1901
+  F2.L1          0.9698     0.7319    0.3521    0.9407    1.6964
+  FEDFUNDS.L1    0.4104     0.4711    0.1154    0.4660    0.7874
+  F1.L2         -0.7016     0.7688   -1.5498   -0.6531    0.0670
+  F2.L2          1.0285     0.8123    0.2683    1.0249    1.9107
+  FEDFUNDS.L2    0.6805     0.3899    0.2777    0.7466    0.9793
 
                         Equation: FEDFUNDS
 
   Parameter        Mean   Std.Dev.       16%       50%       84%
 
-  (Intercept)   -0.0039     0.0078   -0.0114   -0.0038    0.0049
-  F1.L1          0.0088     0.0786   -0.0387    0.0112    0.0778
-  F2.L1          0.0123     0.0824   -0.0641    0.0113    0.0682
-  FEDFUNDS.L1    0.6050     0.0736    0.5328    0.6009    0.6823
-  F1.L2         -0.1602     0.0874   -0.2442   -0.1556   -0.0613
-  F2.L2          0.1800     0.0938    0.0834    0.1772    0.2725
-  FEDFUNDS.L2    0.0359     0.0705   -0.0277    0.0365    0.0983</code></pre><h3 id="Two-Step-Quantile-FAVAR"><a class="docs-heading-anchor" href="#Two-Step-Quantile-FAVAR">Two-Step Quantile FAVAR</a><a id="Two-Step-Quantile-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Two-Step-Quantile-FAVAR" title="Permalink"></a></h3><p>To capture asymmetric tail transmission across the panel, <a href="../../api/multivariate/#MacroEconometricModels.estimate_qfavar-Union{Tuple{T}, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, Int64, Int64}, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, Int64, Int64, AbstractVector{&lt;:Real}}} where T&lt;:AbstractFloat"><code>estimate_qfavar</code></a> with <code>method=:two_step</code> combines quantile factor extraction, BBE purging, and a recursive structural Quantile VAR (<a href="../../bibliography/#korobilis_schroder2025" id="korobilis_schroder2025-cite-6">Korobilis and Schröder 2025</a>):</p><pre><code class="language-julia hljs">qf_2s = estimate_qfavar(sim_qf.X_panel, [1], 1, 1, [0.10, 0.50, 0.90];
-                        method=:two_step, seed=44)
+  (Intercept)   -0.0023     0.0076   -0.0087   -0.0035    0.0051
+  F1.L1          0.0067     0.1043   -0.1073    0.0177    0.0989
+  F2.L1          0.0128     0.1083   -0.0696    0.0003    0.1278
+  FEDFUNDS.L1    0.5927     0.0673    0.5156    0.5920    0.6543
+  F1.L2         -0.1791     0.1011   -0.2631   -0.1845   -0.0694
+  F2.L2          0.1992     0.1079    0.0801    0.2161    0.2832
+  FEDFUNDS.L2    0.0613     0.0601   -0.0001    0.0597    0.1158</code></pre><h3 id="Two-Step-Quantile-FAVAR"><a class="docs-heading-anchor" href="#Two-Step-Quantile-FAVAR">Two-Step Quantile FAVAR</a><a id="Two-Step-Quantile-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Two-Step-Quantile-FAVAR" title="Permalink"></a></h3><p>To capture asymmetric tail transmission across the 12-series <code>FRED-MD</code> panel, <a href="../../api/multivariate/#MacroEconometricModels.estimate_qfavar-Union{Tuple{T}, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, Int64, Int64}, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, Int64, Int64, AbstractVector{&lt;:Real}}} where T&lt;:AbstractFloat"><code>estimate_qfavar</code></a> with <code>method=:two_step</code> combines quantile factor extraction, BBE purging of <code>FEDFUNDS</code>, and a recursive structural Quantile VAR (<a href="../../bibliography/#korobilis_schroder2025" id="korobilis_schroder2025-cite-6">Korobilis and Schröder 2025</a>):</p><pre><code class="language-julia hljs">qf_2s = estimate_qfavar(X_fav, key_idx, 1, 1, [0.10, 0.50, 0.90];
+                        method=:two_step, panel_varnames=panel_cols,
+                        key_names=[&quot;FEDFUNDS&quot;], seed=44)
 report(qf_2s)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"> Quantile FAVAR(1) — 1 factors, 1 key vars
 
   Specification
@@ -163,9 +181,9 @@ report(qf_2s)</code></pre><pre class="documenter-example-output"><code class="no
   Factors (r)                           1
   Key variables                         1
   VAR variables                         2
-  Panel variables                       8
+  Panel variables                      12
   Lags (p)                              1
-  Observations                         75
+  Observations                        240
   Standardized                        Yes
   Quantiles (τ)          0.10, 0.50, 0.90
 
@@ -173,9 +191,9 @@ report(qf_2s)</code></pre><pre class="documenter-example-output"><code class="no
 
      τ   Check Loss   Mean R¹   Converged
 
-  0.10       0.0942    0.4754      Yes
-  0.50       0.0995    0.7397      Yes
-  0.90       0.0933    0.3864      Yes
+  0.10       0.1345    0.2873      Yes
+  0.50       0.2798    0.1856      Yes
+  0.90       0.1197    0.1912      Yes
 
 
              Quantile VAR(1) Model
@@ -184,83 +202,89 @@ report(qf_2s)</code></pre><pre class="documenter-example-output"><code class="no
 
   Variables                                 2
   Lags (p)                                  1
-  Observations (effective)                 74
+  Observations (effective)                239
   Parameters / eq                           3
   Quantiles (τ)              0.10, 0.50, 0.90
-  Recursive ordering                  F1 → X1
+  Recursive ordering            F1 → FEDFUNDS
 
 Contemporaneous Impact A₀ (τ = 0.10)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.4547   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.0421     1.0000
 
                               Eq. F1 (τ = 0.10)
 
                   Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -1.1358     0.0000   —       —            —             —
-  F1.L1          0.2499     0.0000   —       —            —             —
-  X1.L1         -0.1168     0.0000   —       —            —             —
+  (Intercept)   -0.7530     0.0000   —       —            —             —
+  F1.L1          0.6769     0.0000   —       —            —             —
+  FEDFUNDS.L1   -0.3510     0.0000   —       —            —             —
 
-                              Eq. X1 (τ = 0.10)
+                           Eq. FEDFUNDS (τ = 0.10)
 
                   Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -1.6790     0.0000   —       —            —             —
-  F1.L1         -0.1386     0.0000   —       —            —             —
-  X1.L1          0.4978     0.0000   —       —            —             —
+  (Intercept)   -0.0928     0.0000   —       —            —             —
+  F1.L1         -0.0251     0.0000   —       —            —             —
+  FEDFUNDS.L1    0.8214     0.0000   —       —            —             —
 
 Contemporaneous Impact A₀ (τ = 0.50)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.3571   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.0001     1.0000
 
                               Eq. F1 (τ = 0.50)
 
                  Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   0.2207     0.0000   —       —            —             —
-  F1.L1         0.2768     0.0000   —       —            —             —
-  X1.L1         0.0906     0.0000   —       —            —             —
+  (Intercept)   0.0586     0.0000   —       —            —             —
+  F1.L1         0.1655     0.0000   —       —            —             —
+  FEDFUNDS.L1   1.7695     0.0000   —       —            —             —
 
-                              Eq. X1 (τ = 0.50)
+                           Eq. FEDFUNDS (τ = 0.50)
 
-                  Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
+                 Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -0.3636     0.0000   —       —            —             —
-  F1.L1          0.2448     0.0000   —       —            —             —
-  X1.L1          0.3744     0.0000   —       —            —             —
+  (Intercept)   0.0024     0.0000   —       —            —             —
+  F1.L1         0.0056     0.0000   —       —            —             —
+  FEDFUNDS.L1   0.6657     0.0000   —       —            —             —
 
 Contemporaneous Impact A₀ (τ = 0.90)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.3652   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.1270     1.0000
 
                               Eq. F1 (τ = 0.90)
 
                   Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)    0.9295     0.0000   —       —            —             —
-  F1.L1          0.2788     0.0000   —       —            —             —
-  X1.L1         -0.0692     0.0000   —       —            —             —
+  (Intercept)    1.1355     0.0000   —       —            —             —
+  F1.L1          0.3856     0.0000   —       —            —             —
+  FEDFUNDS.L1   -1.1151     0.0000   —       —            —             —
 
-                              Eq. X1 (τ = 0.90)
+                           Eq. FEDFUNDS (τ = 0.90)
 
                   Coef.   Std.Err.   t   P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)    0.4853     0.0000   —       —            —             —
-  F1.L1         -0.0643     0.0000   —       —            —             —
-  X1.L1          0.5027     0.0000   —       —            —             —
+  (Intercept)    0.0102     0.0000   —       —            —             —
+  F1.L1         -0.0050     0.0000   —       —            —             —
+  FEDFUNDS.L1    0.4776     0.0000   —       —            —             —
 
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><h3 id="Variational-Bayes-Quantile-FAVAR"><a class="docs-heading-anchor" href="#Variational-Bayes-Quantile-FAVAR">Variational Bayes Quantile FAVAR</a><a id="Variational-Bayes-Quantile-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Variational-Bayes-Quantile-FAVAR" title="Permalink"></a></h3><p>Passing <code>method=:vb</code> estimates the joint Quantile FAVAR by Asymmetric Laplace normal-exponential Coordinate Ascent Variational Inference with Minnesota–Horseshoe shrinkage, supporting variational credible bands on panel-wide quantile impulse responses:</p><pre><code class="language-julia hljs">qf_vb = estimate_qfavar(sim_qf.X_panel, [1], 1, 1, [0.10, 0.50, 0.90];
-                        method=:vb, vb_maxiter=80, vb_tol=1e-4, n_draws=40, seed=45)
-report(qf_vb)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    VB Quantile FAVAR(1) — 1 factors, 1 key vars
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><h3 id="Variational-Bayes-Quantile-FAVAR"><a class="docs-heading-anchor" href="#Variational-Bayes-Quantile-FAVAR">Variational Bayes Quantile FAVAR</a><a id="Variational-Bayes-Quantile-FAVAR-1"></a><a class="docs-heading-anchor-permalink" href="#Variational-Bayes-Quantile-FAVAR" title="Permalink"></a></h3><p>Passing <code>method=:vb</code> estimates the joint Quantile FAVAR on <code>FRED-MD</code> by Asymmetric Laplace normal-exponential Coordinate Ascent Variational Inference with Minnesota–Horseshoe shrinkage, supporting variational credible bands on panel-wide quantile impulse responses:</p><pre><code class="language-julia hljs">qf_vb = estimate_qfavar(X_fav, key_idx, 1, 1, [0.10, 0.50, 0.90];
+                        method=:vb, panel_varnames=panel_cols,
+                        key_names=[&quot;FEDFUNDS&quot;], vb_maxiter=300, vb_tol=5e-3,
+                        n_draws=40, seed=45)
+report(qf_vb)
+
+qir_lo = irf(qf_vb, 6; space=:panel, shock=2, tau_profile=0.10,
+             ci_method=:credible, seed=46)
+report(qir_lo)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    VB Quantile FAVAR(1) — 1 factors, 1 key vars
 
   Specification
 
@@ -268,9 +292,9 @@ report(qf_vb)</code></pre><pre class="documenter-example-output"><code class="no
   Factors (r)                                    1
   Key variables                                  1
   VAR variables                                  2
-  Panel variables                                8
+  Panel variables                               12
   Lags (p)                                       1
-  Observations                                  75
+  Observations                                 240
   Standardized                                 Yes
   Credible draws                                40
   Quantiles (τ)                   0.10, 0.50, 0.90
@@ -279,9 +303,9 @@ report(qf_vb)</code></pre><pre class="documenter-example-output"><code class="no
 
      τ   Converged   Iterations
 
-  0.10      No               80
-  0.50      No               80
-  0.90      No               80
+  0.10      Yes             259
+  0.50      Yes              43
+  0.90      Yes             225
 
 
              Quantile VAR(1) Model
@@ -290,87 +314,86 @@ report(qf_vb)</code></pre><pre class="documenter-example-output"><code class="no
 
   Variables                                 2
   Lags (p)                                  1
-  Observations (effective)                 74
+  Observations (effective)                239
   Parameters / eq                           3
   Quantiles (τ)              0.10, 0.50, 0.90
-  Recursive ordering                  F1 → X1
+  Recursive ordering            F1 → FEDFUNDS
 
 Contemporaneous Impact A₀ (τ = 0.10)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.5081   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.1519     1.0000
 
                                     Eq. F1 (τ = 0.10)
 
                   Coef.   Std.Err.          t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -1.0572     0.0788   -13.4193   &lt;0.0001      -1.1361       -0.9783   ***
-  F1.L1          0.1232     0.0590     2.0876    0.0405       0.0641        0.1823   **
-  X1.L1          0.0243     0.0533     0.4554    0.6503      -0.0291        0.0776
+  (Intercept)   -0.4169     0.0106   -39.2752   &lt;0.0001      -0.4274       -0.4063   ***
+  F1.L1          1.0320     0.0159    64.8336   &lt;0.0001       1.0162        1.0479   ***
+  FEDFUNDS.L1   -0.2758     0.0828    -3.3286    0.0010      -0.3583       -0.1932   ***
 
-                                    Eq. X1 (τ = 0.10)
+                                 Eq. FEDFUNDS (τ = 0.10)
 
                   Coef.   Std.Err.          t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -1.7349     0.0747   -23.2265   &lt;0.0001      -1.8097       -1.6601   ***
-  F1.L1         -0.1572     0.0546    -2.8766    0.0053      -0.2119       -0.1024   ***
-  X1.L1          0.5007     0.0510     9.8130   &lt;0.0001       0.4496        0.5518   ***
+  (Intercept)   -0.1019     0.0030   -33.5111   &lt;0.0001      -0.1050       -0.0989   ***
+  F1.L1          0.0013     0.0087     0.1459    0.8841      -0.0074        0.0099
+  FEDFUNDS.L1    0.5030     0.0249    20.2194   &lt;0.0001       0.4782        0.5278   ***
 
 Contemporaneous Impact A₀ (τ = 0.50)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.3733   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.0031     1.0000
 
-                                  Eq. F1 (τ = 0.50)
+                                   Eq. F1 (τ = 0.50)
 
-                 Coef.   Std.Err.        t    P&gt;|t|   68% CI Low   68% CI High
+                 Coef.   Std.Err.        t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   0.1909     0.0646   2.9562   0.0042       0.1262        0.2555   ***
-  F1.L1         0.2332     0.0622   3.7526   0.0004       0.1710        0.2955   ***
-  X1.L1         0.0438     0.0478   0.9165   0.3625      -0.0041        0.0916
+  (Intercept)   0.0343     0.0288   1.1918    0.2345       0.0056        0.0630
+  F1.L1         0.0854     0.0351   2.4315    0.0158       0.0504        0.1204   **
+  FEDFUNDS.L1   1.4756     0.1836   8.0364   &lt;0.0001       1.2926        1.6586   ***
 
-                                    Eq. X1 (τ = 0.50)
+                                Eq. FEDFUNDS (τ = 0.50)
 
-                  Coef.   Std.Err.         t     P&gt;|t|   68% CI Low   68% CI High
+                 Coef.   Std.Err.         t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)   -0.3719     0.0861   -4.3172   &lt;0.0001      -0.4581       -0.2856   ***
-  F1.L1          0.1956     0.0748    2.6153    0.0109       0.1207        0.2705   **
-  X1.L1          0.3836     0.0562    6.8244   &lt;0.0001       0.3273        0.4399   ***
+  (Intercept)   0.0021     0.0020    1.0637    0.2886       0.0001        0.0041
+  F1.L1         0.0034     0.0028    1.2087    0.2280       0.0006        0.0063
+  FEDFUNDS.L1   0.6515     0.0249   26.2184   &lt;0.0001       0.6268        0.6763   ***
 
 Contemporaneous Impact A₀ (τ = 0.90)
 
-            F1       X1
+                  F1   FEDFUNDS
 
-  F1    1.0000   0.0000
-  X1   -0.3300   1.0000
+  F1          1.0000     0.0000
+  FEDFUNDS   -0.0015     1.0000
 
                                     Eq. F1 (τ = 0.90)
 
                   Coef.   Std.Err.         t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)    0.8575     0.0501   17.1284   &lt;0.0001       0.8073        0.9076   ***
-  F1.L1          0.2678     0.0460    5.8193   &lt;0.0001       0.2217        0.3139   ***
-  X1.L1         -0.0572     0.0357   -1.6033    0.1134      -0.0929       -0.0215
+  (Intercept)    0.7626     0.0244   31.2979   &lt;0.0001       0.7383        0.7869   ***
+  F1.L1         -0.0827     0.0258   -3.1983    0.0016      -0.1084       -0.0569   ***
+  FEDFUNDS.L1    1.9439     0.1376   14.1286   &lt;0.0001       1.8068        2.0810   ***
 
-                                    Eq. X1 (τ = 0.90)
+                                Eq. FEDFUNDS (τ = 0.90)
 
-                  Coef.   Std.Err.         t     P&gt;|t|   68% CI Low   68% CI High
+                 Coef.   Std.Err.         t     P&gt;|t|   68% CI Low   68% CI High
 
-  (Intercept)    0.4662     0.0446   10.4654   &lt;0.0001       0.4216        0.5109   ***
-  F1.L1         -0.0495     0.0371   -1.3340    0.1865      -0.0866       -0.0123
-  X1.L1          0.4704     0.0288   16.3364   &lt;0.0001       0.4416        0.4993   ***
+  (Intercept)   0.1256     0.0028   44.5371   &lt;0.0001       0.1228        0.1284   ***
+  F1.L1         0.0037     0.0034    1.1041    0.2707       0.0004        0.0071
+  FEDFUNDS.L1   0.5324     0.0168   31.6490   &lt;0.0001       0.5156        0.5491   ***
 
-Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs">qir_lo = irf(qf_vb, 6; space=:panel, shock=2, tau_profile=0.10,
-             ci_method=:credible, seed=46)
-report(qir_lo)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Quantile Impulse Response Functions
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
+Quantile Impulse Response Functions
 
   Specification
 
-  Variables                    8
+  Variables                   12
   Shocks                       1
   Horizon           6 (h = 0..5)
   τ profile                 0.10
@@ -379,17 +402,17 @@ report(qir_lo)</code></pre><pre class="documenter-example-output"><code class="n
   Method                      vb
   CI              credible (68%)
 
-                             Shock: X1
+                    Shock: FEDFUNDS (first 8 of 12 vars)
 
-            h=0        h=1       h=2       h=3       h=4       h=5
+                 h=0        h=1        h=2        h=3        h=4        h=5
 
-  X1     1.0000    0.5131*   0.2609*   0.1324*   0.0672*   0.0341*
-  X2     0.0000     0.0231    0.0147    0.0078    0.0040    0.0020
-  X3    -0.0065     0.0401    0.0259    0.0139    0.0071    0.0036
-  X4   -0.1682*    -0.0424   -0.0160   -0.0074   -0.0036   -0.0018
-  X5    0.0132*    -0.0413   -0.0271   -0.0146   -0.0075   -0.0038
-  X6   -0.0956*   -0.0338*   -0.0152   -0.0075   -0.0038   -0.0019
-  X7   -0.0718*    -0.0691   -0.0392   -0.0204   -0.0104   -0.0053
-  X8   -0.0647*    -0.0044    0.0015    0.0012    0.0007    0.0004
+  INDPRO      0.0000   -0.0018*   -0.0027*   -0.0031*   -0.0032*   -0.0032*
+  IPFINAL   -0.0074*   -0.0051*   -0.0038*   -0.0030*   -0.0025*   -0.0022*
+  CUMFNS    -0.3650*   -0.3135*   -0.2785*   -0.2530*   -0.2331*   -0.2166*
+  PAYEMS    -0.0012*   -0.0011*   -0.0010*   -0.0009*   -0.0009*   -0.0008*
+  MANEMP    -0.0021*   -0.0023*   -0.0023*   -0.0023*   -0.0022*   -0.0021*
+  UNRATE     0.1224*    0.0862*    0.0651*    0.0524*    0.0444*    0.0391*
+  RPI       -0.0046*   -0.0029*   -0.0019*   -0.0013*   -0.0010*   -0.0008*
+  HOUST      -0.0728   -0.0537*   -0.0424*   -0.0354*   -0.0309*   -0.0277*
 
-* interval excludes zero</code></pre><p>Setting <code>tau_profile=0.10</code> traces shock propagation through the left tail of the distribution with variational credible bands (<code>ci_method=:credible</code>), preserving exact unit-impact identity on observed key columns.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:two_step</code></td><td style="text-align: right">Estimator variant: <code>:two_step</code> or <code>:bayesian</code> in <code>estimate_favar</code>; <code>:two_step</code> or <code>:vb</code> in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>panel_varnames</code></td><td style="text-align: right"><code>Union{Nothing,Vector{String}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Labels for the <span>$N$</span> columns of the information panel <code>X</code>.</td></tr><tr><td style="text-align: right"><code>slow_indices</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector{Int}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional column indices of slow-moving variables for BBE purging in two-step <code>estimate_favar</code> (<code>nothing</code> uses all non-key columns).</td></tr><tr><td style="text-align: right"><code>key_names</code></td><td style="text-align: right"><code>Union{Nothing,Vector{String}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Labels for observed key series in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>n_draws</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>5000</code></td><td style="text-align: right">Retained Gibbs draws in Bayesian FAVAR (<code>200</code> variational draws in QFAVAR <code>:vb</code>).</td></tr><tr><td style="text-align: right"><code>burnin</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1000</code></td><td style="text-align: right">Discarded Gibbs burn-in sweeps in <code>estimate_favar(..., method=:bayesian)</code>.</td></tr><tr><td style="text-align: right"><code>standardize</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Standardize <code>X_panel</code> prior to quantile factor extraction in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>cov_type</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:none</code></td><td style="text-align: right">Standard-error mode in <code>estimate_qfavar</code> (<code>:none</code>, <code>:asymptotic</code>, or <code>:bootstrap</code>).</td></tr><tr><td style="text-align: right"><code>vb_maxiter</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>100</code></td><td style="text-align: right">Maximum Coordinate Ascent Variational Inference iterations per quantile in <code>estimate_qfavar(..., method=:vb)</code>.</td></tr><tr><td style="text-align: right"><code>vb_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-4</code></td><td style="text-align: right">Convergence tolerance for CAVI updates in QFAVAR <code>:vb</code>.</td></tr><tr><td style="text-align: right"><code>space</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:factor</code></td><td style="text-align: right">Post-estimation output space (<code>:factor</code> default on <code>FAVARModel</code>, <code>:panel</code> default on <code>QuantileFAVAR</code>).</td></tr><tr><td style="text-align: right"><code>tau_profile</code></td><td style="text-align: right"><code>Union{Real,AbstractVector{&lt;:Real}}</code></td><td style="text-align: right"><code>0.10</code></td><td style="text-align: right">Target quantile or horizon-specific quantile path in <code>irf(::QuantileFAVAR, H)</code>.</td></tr><tr><td style="text-align: right"><code>baseline_tau</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>0.50</code></td><td style="text-align: right">Reference baseline quantile path subtracted in quantile impulse responses.</td></tr><tr><td style="text-align: right"><code>rearrange</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Apply monotone quantile sorting across <code>taus</code> in <code>forecast(::QuantileFAVAR, h)</code>.</td></tr><tr><td style="text-align: right"><code>seed</code></td><td style="text-align: right"><code>Union{Integer,Nothing}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Deterministic integer seed recorded in <code>ReproManifest</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Result Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Post-Estimation Verbs</th></tr><tr><td style="text-align: right"><code>FAVARModel{T}</code></td><td style="text-align: right"><code>Y</code>, <code>p</code>, <code>B</code>, <code>U</code>, <code>Sigma</code>, <code>varnames</code>, <code>X_panel</code>, <code>panel_varnames</code>, <code>Y_key_indices</code>, <code>n_factors</code>, <code>n_key</code>, <code>factors</code>, <code>loadings</code>, <code>Lambda_y</code>, <code>factor_model</code>, <code>aic</code>, <code>bic</code>, <code>loglik</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>fevd</code>, <code>historical_decomposition</code>, <code>forecast</code>, <code>to_var</code>, <code>plot_result</code>, <code>confint</code>, <code>nvars</code>, <code>nlags</code>, <code>nobs</code>, <code>effective_nobs</code></td></tr><tr><td style="text-align: right"><code>BayesianFAVARPosterior{T}</code></td><td style="text-align: right"><code>B_draws</code>, <code>Sigma_draws</code>, <code>factor_draws</code>, <code>loadings_draws</code>, <code>lambda_y_draws</code>, <code>X_panel</code>, <code>panel_varnames</code>, <code>Y_key_indices</code>, <code>n_factors</code>, <code>n_key</code>, <code>n</code>, <code>p</code>, <code>data</code>, <code>varnames</code>, <code>manifest</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>fevd</code>, <code>historical_decomposition</code>, <code>plot_result</code>, <code>nvars</code>, <code>nlags</code></td></tr><tr><td style="text-align: right"><code>QuantileFAVAR{T}</code> / <code>VBQuantileFAVARPosterior{T}</code></td><td style="text-align: right"><code>qvar</code>, <code>factors_list</code> / <code>factors_mean</code>, <code>loadings_list</code> / <code>loadings_mean</code>, <code>lambda_y_list</code> / <code>lambda_y_mean</code>, <code>taus</code>, <code>Y_key_indices</code>, <code>A0_draws</code>, <code>B_draws</code>, <code>loadings_draws</code>, <code>vb_converged</code>, <code>vb_iterations</code>, <code>manifest</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>forecast</code>, <code>nvars</code>, <code>nlags</code>, <code>nobs</code>, <code>effective_nobs</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><p>In both two-step and Bayesian FAVARs, purging <span>$Y_{\text{key},t}$</span> from the extracted factors ensures that panel mappings compute <span>$\mathrm{IRF}_{X,h} = \Lambda \cdot \mathrm{IRF}_{\tilde{F},h} + \Lambda_y \cdot \mathrm{IRF}_{Y_{\text{key}},h}$</span>, preserving exact identity on columns listed in <code>Y_key_indices</code> while decomposing every non-key series into indirect factor transmission and direct policy exposure (<a href="../../bibliography/#bernanke_boivin_eliasz2005" id="bernanke_boivin_eliasz2005-cite-3">Bernanke, Boivin, and Eliasz 2005</a>).</p><p>Under <code>estimate_favar(..., method=:bayesian)</code>, rotational indeterminacy is resolved by imposing the BBE upper-block identification <span>$\Lambda_{1:r,:} = I_r$</span> and <span>$\Lambda_{y,1:r,:} = 0$</span> on the first <span>$r$</span> non-key columns; placing <span>$r$</span> informative slow-moving real-activity series at the front of <code>X</code> guarantees a well-conditioned anchor block. Under <code>estimate_qfavar(..., method=:vb)</code>, the Asymmetric Laplace scale-mixture representation admits closed-form Gaussian variational factor, loading, and QVAR updates with adaptive Horseshoe shrinkage across lags (<a href="../../bibliography/#korobilis_schroder2025" id="korobilis_schroder2025-cite-7">Korobilis and Schröder 2025</a>).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown when <code>r &lt; 1</code>, <code>p &lt; 1</code>, <code>key_indices</code> fall outside <code>1:size(X, 2)</code>, <code>r &gt;= size(X, 2) - n_key</code>, <code>taus</code> fall outside <code>(0, 1)</code>, <code>X</code> contains <code>NaN</code> or <code>Inf</code>, or <code>method</code>/<code>space</code> is unrecognized.</li><li><code>DimensionMismatch</code>: thrown when <code>size(Y_key, 1) != size(X, 1)</code> or <code>panel_varnames</code> mismatches <code>size(X, 2)</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#bai_ng2002">Bai, Jushan and Serena Ng. 2002.</a> &quot;Determining the Number of Factors in Approximate Factor Models.&quot; <a href="https://doi.org/10.1111/1468-0262.00273"><em>Econometrica</em> 70 (1): 191–221</a>.</div></li><li><div><a href="../../bibliography/#bernanke_boivin_eliasz2005">Bernanke, Ben S., Jean Boivin, and Piotr Eliasz. 2005.</a> &quot;Measuring the Effects of Monetary Policy: A Factor-Augmented Vector Autoregressive (FAVAR) Approach.&quot; <a href="https://doi.org/10.1162/0033553053970344"><em>Quarterly Journal of Economics</em> 120 (1): 387–422</a>.</div></li><li><div><a href="../../bibliography/#chavleishvili_manganelli2024">Chavleishvili, Sulkhan and Simone Manganelli. 2024.</a> &quot;Forecasting and Stress Testing with Quantile Vector Autoregression.&quot; <a href="https://doi.org/10.1002/jae.3009"><em>Journal of Applied Econometrics</em> 39 (1): 66–85</a>.</div></li><li><div><a href="../../bibliography/#chernozhukov_fernandez_val_galichon2010">Chernozhukov, Victor, Iván Fernández-Val, and Alfred Galichon. 2010.</a> &quot;Quantile and Probability Curves Without Crossing.&quot; <a href="https://doi.org/10.3982/ECTA7880"><em>Econometrica</em> 78 (3): 1093–1125</a>.</div></li><li><div><a href="../../bibliography/#korobilis_schroder2025">Korobilis, Dimitris and Maximilian Schröder. 2025.</a> &quot;Monitoring Multi-Country Macroeconomic Risk: A Quantile Factor-Augmented Vector Autoregressive (QFAVAR) Approach.&quot; <a href="https://doi.org/10.1016/j.jeconom.2024.105730"><em>Journal of Econometrics</em> 249: 105730</a>.</div></li><li><div><a href="../../bibliography/#mccracken_ng2016">McCracken, Michael W. and Serena Ng. 2016.</a> &quot;FRED-MD: A Monthly Database for Macroeconomic Research.&quot; <a href="https://doi.org/10.1080/07350015.2015.1086655"><em>Journal of Business &amp; Economic Statistics</em> 34 (4): 574–589</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../static_factors/#static_factors">Static Factor Models</a>, <a href="../dynamic_factors/#dynamic_factors">Dynamic Factor Models</a>, <a href="../quantile_factors/#quantile_factors">Quantile Factor Models</a>, <a href="../quantile_var/#quantile_var">Quantile VAR</a>, <a href="../impulse_responses/#impulse_responses">Impulse Response Analysis</a>, <a href="../../api/multivariate/#api_multivariate">Multivariate Time Series API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../quantile_factors/">« Quantile Factor Models</a><a class="docs-footer-nextpage" href="../nowcast_dfm/">Dynamic Factor Nowcasting »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+* interval excludes zero</code></pre><p>Setting <code>tau_profile=0.10</code> traces shock propagation through the left tail of the distribution with variational credible bands (<code>ci_method=:credible</code>), preserving exact unit-impact identity on observed key columns.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:two_step</code></td><td style="text-align: right">Estimator variant: <code>:two_step</code> or <code>:bayesian</code> in <code>estimate_favar</code>; <code>:two_step</code> or <code>:vb</code> in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>panel_varnames</code></td><td style="text-align: right"><code>Union{Nothing,Vector{String}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Labels for the <span>$N$</span> columns of the information panel <code>X</code>.</td></tr><tr><td style="text-align: right"><code>slow_indices</code></td><td style="text-align: right"><code>Union{Nothing,AbstractVector{Int}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Optional column indices of slow-moving variables for BBE purging in two-step <code>estimate_favar</code> (<code>nothing</code> uses all non-key columns).</td></tr><tr><td style="text-align: right"><code>key_names</code></td><td style="text-align: right"><code>Union{Nothing,Vector{String}}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Labels for observed key series in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>n_draws</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>5000</code></td><td style="text-align: right">Retained Gibbs draws in Bayesian FAVAR (<code>200</code> variational draws in QFAVAR <code>:vb</code>).</td></tr><tr><td style="text-align: right"><code>burnin</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1000</code></td><td style="text-align: right">Discarded Gibbs burn-in sweeps in <code>estimate_favar(..., method=:bayesian)</code>.</td></tr><tr><td style="text-align: right"><code>standardize</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Standardize <code>X_panel</code> prior to quantile factor extraction in <code>estimate_qfavar</code>.</td></tr><tr><td style="text-align: right"><code>cov_type</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:none</code></td><td style="text-align: right">Standard-error mode in <code>estimate_qfavar</code> (<code>:none</code>, <code>:asymptotic</code>, or <code>:bootstrap</code>).</td></tr><tr><td style="text-align: right"><code>vb_maxiter</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>100</code></td><td style="text-align: right">Maximum Coordinate Ascent Variational Inference iterations per quantile in <code>estimate_qfavar(..., method=:vb)</code>.</td></tr><tr><td style="text-align: right"><code>vb_tol</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>1e-4</code></td><td style="text-align: right">Convergence tolerance for CAVI updates in QFAVAR <code>:vb</code>.</td></tr><tr><td style="text-align: right"><code>space</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:factor</code></td><td style="text-align: right">Post-estimation output space (<code>:factor</code> default on <code>FAVARModel</code>, <code>:panel</code> default on <code>QuantileFAVAR</code>).</td></tr><tr><td style="text-align: right"><code>tau_profile</code></td><td style="text-align: right"><code>Union{Real,AbstractVector{&lt;:Real}}</code></td><td style="text-align: right"><code>0.10</code></td><td style="text-align: right">Target quantile or horizon-specific quantile path in <code>irf(::QuantileFAVAR, H)</code>.</td></tr><tr><td style="text-align: right"><code>baseline_tau</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>0.50</code></td><td style="text-align: right">Reference baseline quantile path subtracted in quantile impulse responses.</td></tr><tr><td style="text-align: right"><code>rearrange</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Apply monotone quantile sorting across <code>taus</code> in <code>forecast(::QuantileFAVAR, h)</code>.</td></tr><tr><td style="text-align: right"><code>seed</code></td><td style="text-align: right"><code>Union{Integer,Nothing}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Deterministic integer seed recorded in <code>ReproManifest</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Result Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors and Post-Estimation Verbs</th></tr><tr><td style="text-align: right"><code>FAVARModel{T}</code></td><td style="text-align: right"><code>Y</code>, <code>p</code>, <code>B</code>, <code>U</code>, <code>Sigma</code>, <code>varnames</code>, <code>X_panel</code>, <code>panel_varnames</code>, <code>Y_key_indices</code>, <code>n_factors</code>, <code>n_key</code>, <code>factors</code>, <code>loadings</code>, <code>Lambda_y</code>, <code>factor_model</code>, <code>aic</code>, <code>bic</code>, <code>loglik</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>fevd</code>, <code>historical_decomposition</code>, <code>forecast</code>, <code>to_var</code>, <code>plot_result</code>, <code>confint</code>, <code>nvars</code>, <code>nlags</code>, <code>nobs</code>, <code>effective_nobs</code></td></tr><tr><td style="text-align: right"><code>BayesianFAVARPosterior{T}</code></td><td style="text-align: right"><code>B_draws</code>, <code>Sigma_draws</code>, <code>factor_draws</code>, <code>loadings_draws</code>, <code>lambda_y_draws</code>, <code>X_panel</code>, <code>panel_varnames</code>, <code>Y_key_indices</code>, <code>n_factors</code>, <code>n_key</code>, <code>n</code>, <code>p</code>, <code>data</code>, <code>varnames</code>, <code>manifest</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>fevd</code>, <code>historical_decomposition</code>, <code>plot_result</code>, <code>nvars</code>, <code>nlags</code></td></tr><tr><td style="text-align: right"><code>QuantileFAVAR{T}</code> / <code>VBQuantileFAVARPosterior{T}</code></td><td style="text-align: right"><code>qvar</code>, <code>factors_list</code> / <code>factors_mean</code>, <code>loadings_list</code> / <code>loadings_mean</code>, <code>lambda_y_list</code> / <code>lambda_y_mean</code>, <code>taus</code>, <code>Y_key_indices</code>, <code>A0_draws</code>, <code>B_draws</code>, <code>loadings_draws</code>, <code>vb_converged</code>, <code>vb_iterations</code>, <code>manifest</code></td><td style="text-align: right"><code>report</code>, <code>irf</code>, <code>forecast</code>, <code>nvars</code>, <code>nlags</code>, <code>nobs</code>, <code>effective_nobs</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><p>In both two-step and Bayesian FAVARs, purging <span>$Y_{\text{key},t}$</span> from the extracted factors ensures that panel mappings compute <span>$\mathrm{IRF}_{X,h} = \Lambda \cdot \mathrm{IRF}_{\tilde{F},h} + \Lambda_y \cdot \mathrm{IRF}_{Y_{\text{key}},h}$</span>, preserving exact identity on columns listed in <code>Y_key_indices</code> while decomposing every non-key series into indirect factor transmission and direct policy exposure (<a href="../../bibliography/#bernanke_boivin_eliasz2005" id="bernanke_boivin_eliasz2005-cite-3">Bernanke, Boivin, and Eliasz 2005</a>).</p><p>Under <code>estimate_favar(..., method=:bayesian)</code>, rotational indeterminacy is resolved by imposing the BBE upper-block identification <span>$\Lambda_{1:r,:} = I_r$</span> and <span>$\Lambda_{y,1:r,:} = 0$</span> on the first <span>$r$</span> non-key columns; placing <span>$r$</span> informative slow-moving real-activity series at the front of <code>X</code> guarantees a well-conditioned anchor block. Under <code>estimate_qfavar(..., method=:vb)</code>, the Asymmetric Laplace scale-mixture representation admits closed-form Gaussian variational factor, loading, and QVAR updates with adaptive Horseshoe shrinkage across lags (<a href="../../bibliography/#korobilis_schroder2025" id="korobilis_schroder2025-cite-7">Korobilis and Schröder 2025</a>).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown when <code>r &lt; 1</code>, <code>p &lt; 1</code>, <code>key_indices</code> fall outside <code>1:size(X, 2)</code>, <code>r &gt;= size(X, 2) - n_key</code>, <code>taus</code> fall outside <code>(0, 1)</code>, <code>X</code> contains <code>NaN</code> or <code>Inf</code>, or <code>method</code>/<code>space</code> is unrecognized.</li><li><code>DimensionMismatch</code>: thrown when <code>size(Y_key, 1) != size(X, 1)</code> or <code>panel_varnames</code> mismatches <code>size(X, 2)</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#bai_ng2002">Bai, Jushan and Serena Ng. 2002.</a> &quot;Determining the Number of Factors in Approximate Factor Models.&quot; <a href="https://doi.org/10.1111/1468-0262.00273"><em>Econometrica</em> 70 (1): 191–221</a>.</div></li><li><div><a href="../../bibliography/#bernanke_boivin_eliasz2005">Bernanke, Ben S., Jean Boivin, and Piotr Eliasz. 2005.</a> &quot;Measuring the Effects of Monetary Policy: A Factor-Augmented Vector Autoregressive (FAVAR) Approach.&quot; <a href="https://doi.org/10.1162/0033553053970344"><em>Quarterly Journal of Economics</em> 120 (1): 387–422</a>.</div></li><li><div><a href="../../bibliography/#chavleishvili_manganelli2024">Chavleishvili, Sulkhan and Simone Manganelli. 2024.</a> &quot;Forecasting and Stress Testing with Quantile Vector Autoregression.&quot; <a href="https://doi.org/10.1002/jae.3009"><em>Journal of Applied Econometrics</em> 39 (1): 66–85</a>.</div></li><li><div><a href="../../bibliography/#chernozhukov_fernandez_val_galichon2010">Chernozhukov, Victor, Iván Fernández-Val, and Alfred Galichon. 2010.</a> &quot;Quantile and Probability Curves Without Crossing.&quot; <a href="https://doi.org/10.3982/ECTA7880"><em>Econometrica</em> 78 (3): 1093–1125</a>.</div></li><li><div><a href="../../bibliography/#korobilis_schroder2025">Korobilis, Dimitris and Maximilian Schröder. 2025.</a> &quot;Monitoring Multi-Country Macroeconomic Risk: A Quantile Factor-Augmented Vector Autoregressive (QFAVAR) Approach.&quot; <a href="https://doi.org/10.1016/j.jeconom.2024.105730"><em>Journal of Econometrics</em> 249: 105730</a>.</div></li><li><div><a href="../../bibliography/#mccracken_ng2016">McCracken, Michael W. and Serena Ng. 2016.</a> &quot;FRED-MD: A Monthly Database for Macroeconomic Research.&quot; <a href="https://doi.org/10.1080/07350015.2015.1086655"><em>Journal of Business &amp; Economic Statistics</em> 34 (4): 574–589</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../static_factors/#static_factors">Static Factor Models</a>, <a href="../dynamic_factors/#dynamic_factors">Dynamic Factor Models</a>, <a href="../quantile_factors/#quantile_factors">Quantile Factor Models</a>, <a href="../quantile_var/#quantile_var">Quantile VAR</a>, <a href="../impulse_responses/#impulse_responses">Impulse Response Analysis</a>, <a href="../../api/multivariate/#api_multivariate">Multivariate Time Series API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../quantile_factors/">« Quantile Factor Models</a><a class="docs-footer-nextpage" href="../nowcast_dfm/">Dynamic Factor Nowcasting »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 12:30">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

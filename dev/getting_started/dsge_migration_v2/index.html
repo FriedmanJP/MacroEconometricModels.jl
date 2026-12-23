@@ -11,7 +11,8 @@
     end
 end
 spec = compute_steady_state(spec)
-sol  = solve(spec; method=:gensys)</code></pre><p><strong>After (<code>v2.0.0</code>)</strong>:</p><pre><code class="language-julia hljs">rbc = @model CanonicalRBC begin
+sol  = solve(spec; method=:gensys)</code></pre><p><strong>After (<code>v2.0.0</code>)</strong>:</p><pre><code class="language-julia hljs">using MacroEconometricModels, Dates, Statistics
+rbc = @model CanonicalRBC begin
     @parameters begin
         α = 0.36 ∈ (0, 1)
         β = 0.99 ∈ (0, 1)
@@ -41,9 +42,32 @@ sol  = solve(spec; method=:gensys)</code></pre><p><strong>After (<code>v2.0.0</c
         C = Y - δ * K
     end
 end
-ss  = steady_state(rbc)
-sol = solve(rbc, Perturbation(; order=1); ss=ss)</code></pre><h2 id="Expectation-Operator-Syntax"><a class="docs-heading-anchor" href="#Expectation-Operator-Syntax">Expectation Operator Syntax</a><a id="Expectation-Operator-Syntax-1"></a><a class="docs-heading-anchor-permalink" href="#Expectation-Operator-Syntax" title="Permalink"></a></h2><p>Replacing ASCII <code>E[...]</code> with Unicode <code>𝔼[...]</code> (<code>\bbE&lt;Tab&gt;</code>) removes the symbol collision so <code>E</code> is an ordinary endogenous variable name (exchange rate, effort, or endowment) and enables typed expectation lifting (<code>ExpectationLiftPass</code>):</p><table><tr><th style="text-align: right">Expectation Form</th><th style="text-align: right"><code>v1</code> Workaround</th><th style="text-align: right"><code>v2.0.0</code> Syntax</th></tr><tr><td style="text-align: right">Standard rational expectation</td><td style="text-align: right"><code>E[x[t+1]]</code> (reserved ASCII <code>E</code>)</td><td style="text-align: right"><code>𝔼[x[t+1]]</code> (ASCII <code>E[t]</code> is a regular variable)</td></tr><tr><td style="text-align: right">Lagged information set</td><td style="text-align: right">Manual auxiliary state chain</td><td style="text-align: right"><code>𝔼[p[t] | t - k]</code></td></tr><tr><td style="text-align: right">Channel-tagged belief</td><td style="text-align: right">Not expressible in equations</td><td style="text-align: right"><code>𝔼[π[t+1] | :info]</code> and <code>𝔼[π[t+1] | :info, t - 1]</code></td></tr><tr><td style="text-align: right">Epstein–Zin certainty equivalent</td><td style="text-align: right">Hand-lifted auxiliary certainty-equivalent variable</td><td style="text-align: right"><code>𝔼[V[t+1]^(1 - γ)]^(1 / (1 - γ))</code> (auto-lifted for order 2–3)</td></tr></table><pre><code class="language-julia hljs">fx_and_ez = @model OpenEconExpectations begin
-    @parameters β = 0.99, γ = 10.0, ψ = 0.5, ρ = 0.8, σ = 0.01
+ss_rbc  = steady_state(rbc)
+sol_rbc = solve(rbc, Perturbation(; order=1); ss=ss_rbc)
+report(sol_rbc)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
+
+  Variables                   4
+  Shocks                      1
+  Method                 gensys
+  Existence                 Yes
+  Uniqueness                Yes
+  Stable eigenvalues          4
+  Unstable eigenvalues        0
+  Max |eigenvalue(G1)|   0.9653
+
+  Steady State
+
+  Y   1.309429
+  C   1.013173
+  K   3.637303
+  A   0.000000</code></pre><h2 id="Expectation-Operator-Syntax"><a class="docs-heading-anchor" href="#Expectation-Operator-Syntax">Expectation Operator Syntax</a><a id="Expectation-Operator-Syntax-1"></a><a class="docs-heading-anchor-permalink" href="#Expectation-Operator-Syntax" title="Permalink"></a></h2><p>Replacing ASCII <code>E[...]</code> with Unicode <code>𝔼[...]</code> (<code>\bbE&lt;Tab&gt;</code>) removes the symbol collision so <code>E</code> is an ordinary endogenous variable name (exchange rate, effort, or endowment) and enables typed expectation lifting (<code>ExpectationLiftPass</code>):</p><table><tr><th style="text-align: right">Expectation Form</th><th style="text-align: right"><code>v1</code> Workaround</th><th style="text-align: right"><code>v2.0.0</code> Syntax</th></tr><tr><td style="text-align: right">Standard rational expectation</td><td style="text-align: right"><code>E[x[t+1]]</code> (reserved ASCII <code>E</code>)</td><td style="text-align: right"><code>𝔼[x[t+1]]</code> (ASCII <code>E[t]</code> is a regular variable)</td></tr><tr><td style="text-align: right">Lagged information set</td><td style="text-align: right">Manual auxiliary state chain</td><td style="text-align: right"><code>𝔼[p[t] | t - k]</code></td></tr><tr><td style="text-align: right">Channel-tagged belief</td><td style="text-align: right">Not expressible in equations</td><td style="text-align: right"><code>𝔼[π[t+1] | :info]</code> and <code>𝔼[π[t+1] | :info, t - 1]</code></td></tr><tr><td style="text-align: right">Epstein–Zin certainty equivalent</td><td style="text-align: right">Hand-lifted auxiliary certainty-equivalent variable</td><td style="text-align: right"><code>𝔼[V[t+1]^(1 - γ)]^(1 / (1 - γ))</code> (auto-lifted for order 2–3)</td></tr></table><pre><code class="language-julia hljs">fx_and_ez = @model OpenEconExpectations begin
+    @parameters begin
+        β = 0.99
+        γ = 10.0
+        ψ = 0.5
+        ρ = 0.8
+        σ = 0.01
+    end
     @variables E, p, w, C, V
     @shocks ε ~ Normal(0, σ)
     @equations begin
@@ -54,7 +78,16 @@ sol = solve(rbc, Perturbation(; order=1); ss=ss)</code></pre><h2 id="Expectation
                           β * 𝔼[V[t+1]^(1 - γ)]^((1 - ψ) / (1 - γ)))^(1 / (1 - ψ))
     end
 end</code></pre><h2 id="Optimization-Primitives"><a class="docs-heading-anchor" href="#Optimization-Primitives">Optimization Primitives</a><a id="Optimization-Primitives-1"></a><a class="docs-heading-anchor-permalink" href="#Optimization-Primitives" title="Permalink"></a></h2><p><code>@optimize</code> differentiates intertemporal objectives symbolically (<code>sym_diff</code> + <code>OptimizeFOCPass</code>) to emit first-order conditions for perturbation, perfect foresight, and direct Bellman VFI—eliminating hand-derived Euler equations and separate VFI metadata. <code>@constraints</code> replaces string-based <code>parse_constraint</code> with typed complementarity (<code>⟂</code>, <code>\perp&lt;Tab&gt;</code>), box bounds, and nonlinear inequalities shared across <code>steady_state(; solver=:madnlp)</code>, <code>transition</code>, and <code>occbin_solve</code> (<a href="../../bibliography/#guerrieri_iacoviello2015" id="guerrieri_iacoviello2015-cite-1">Guerrieri and Iacoviello 2015</a>):</p><table><tr><th style="text-align: right">Capability</th><th style="text-align: right"><code>v1</code> Pattern</th><th style="text-align: right"><code>v2.0.0</code> Replacement</th></tr><tr><td style="text-align: right">Auto-FOCs and VFI</td><td style="text-align: right">Hand-written FOCs + separate <code>vfi_solver</code> utility hooks</td><td style="text-align: right"><code>@optimize</code> (<code>@objective discount=... flow=...</code>, <code>@choose</code>, <code>@subject_to</code>)</td></tr><tr><td style="text-align: right">Occasionally binding rules</td><td style="text-align: right"><code>parse_constraint(&quot;i &gt;= i_min&quot;, ...)</code></td><td style="text-align: right"><code>@constraints</code> with <code>:zlb =&gt; (i_nom[t] &gt;= i_min) ⟂ :taylor</code></td></tr><tr><td style="text-align: right">Constrained steady states</td><td style="text-align: right">Separate bound tuples / manual NLP setup</td><td style="text-align: right">Same <code>@constraints</code> block dispatched to <code>steady_state(; solver=:madnlp)</code>, <code>transition</code>, <code>occbin_solve</code></td></tr></table><pre><code class="language-julia hljs">opt_rbc = @model OptRBC begin
-    @parameters α = 0.36, β = 0.99, δ = 0.025, σ = 2.0, χ = 1.5, φ = 1.0, ρ = 0.9, σ_a = 0.01
+    @parameters begin
+        α = 0.36
+        β = 0.99
+        δ = 0.025
+        σ = 2.0
+        χ = 1.5
+        φ = 1.0
+        ρ = 0.9
+        σ_a = 0.01
+    end
     @variables C, L, K, A
     @shocks ε ~ Normal(0, σ_a)
     @equations begin
@@ -68,14 +101,63 @@ end</code></pre><h2 id="Optimization-Primitives"><a class="docs-heading-anchor" 
             :borrowing =&gt; K[t] &gt;= 0
         end
     end
-end</code></pre><h2 id="Heterogeneous-Agent-Unification"><a class="docs-heading-anchor" href="#Heterogeneous-Agent-Unification">Heterogeneous-Agent Unification</a><a id="Heterogeneous-Agent-Unification-1"></a><a class="docs-heading-anchor-permalink" href="#Heterogeneous-Agent-Unification" title="Permalink"></a></h2><p>Discrete-time HA (<a href="../../bibliography/#auclert_etal2021" id="auclert_etal2021-cite-1">Auclert et al. 2021</a>), two-asset HANK, continuous-time HJB–KFE (<a href="../../bibliography/#achdou_etal2022" id="achdou_etal2022-cite-1">Achdou et al. 2022</a>), life-cycle OLG, lumpy firms, intermediaries, and DCEGM retirement blocks compile through one <a href="../../api/structural/#MacroEconometricModels.@agent-Tuple{Any, Any}"><code>@agent</code></a> macro and compose with aggregate <code>@block</code> components inside <a href="../../api/structural/#MacroEconometricModels.Economy"><code>Economy</code></a>. Canonical benchmark models live in <a href="../../api/structural/#MacroEconometricModels.Presets"><code>Presets</code></a>, retiring <code>ModelSpec</code>, <code>to_spec</code>, and family-specific steady-state/transition verb names:</p><table><tr><th style="text-align: right"><code>v1</code> Constructor or Verb</th><th style="text-align: right"><code>v2.0.0</code> Replacement</th></tr><tr><td style="text-align: right"><code>HouseholdSystem</code> + <code>ModelSpec</code> / <code>to_spec</code></td><td style="text-align: right"><code>@agent ... (@time discrete infinite)</code> + <code>Economy(...)</code> or <code>Presets.krusell_smith</code>, <code>Presets.huggett</code>, <code>Presets.one_asset_hank</code>, <code>Presets.two_asset_hank</code></td></tr><tr><td style="text-align: right"><code>CTAiyagari</code>, <code>CTTwoAsset</code></td><td style="text-align: right"><code>@agent ... (@time continuous infinite)</code> + <code>@drift</code> or <code>Presets.continuous_aiyagari</code>, <code>Presets.kmv_two_asset</code></td></tr><tr><td style="text-align: right"><code>LifeCycleOLG</code>, <code>BlanchardOLG</code></td><td style="text-align: right"><code>@agent ... (@time discrete ages=1:J)</code> + <code>@demographics</code> or <code>Presets.lifecycle_olg</code>, <code>Presets.blanchard_olg</code></td></tr><tr><td style="text-align: right"><code>khan_thomas_example</code>, <code>IntermediarySystem</code>, <code>dcegm_retirement_model</code></td><td style="text-align: right"><code>Presets.khan_thomas</code>, <code>Presets.bewley_banks</code>, <code>Presets.dcegm_retirement</code></td></tr><tr><td style="text-align: right"><code>compute_steady_state</code> / <code>ct_steady_state</code> / <code>lifecycle_steady_state</code></td><td style="text-align: right"><code>steady_state(econ)</code></td></tr><tr><td style="text-align: right"><code>perfect_foresight</code> / <code>ct_mit_shock</code> / <code>lifecycle_transition</code></td><td style="text-align: right"><code>transition(econ, shock_path; ss=ss)</code></td></tr><tr><td style="text-align: right"><code>solve(spec; method=:ssj, T_horizon=40, n_reduced=10)</code></td><td style="text-align: right"><code>solve(econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss)</code></td></tr></table><pre><code class="language-julia hljs">ct_econ = Presets.continuous_aiyagari(; I=80)
-ss_ct   = steady_state(ct_econ; tol=1e-4)
-tr_ct   = transition(ct_econ, z_path; ss=ss_ct)
+end
+ss_opt  = steady_state(opt_rbc)
+sol_opt = solve(opt_rbc, Perturbation(; order=1); ss=ss_opt)
+report(sol_opt)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
 
-ks_econ = Presets.krusell_smith(; n_a=40, n_e=3, a_max=200.0)
-ss_ks   = steady_state(ks_econ; tol=1e-3)
-sol_ks  = solve(ks_econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss_ks)</code></pre><h2 id="Information-Friction-Primitives"><a class="docs-heading-anchor" href="#Information-Friction-Primitives">Information Friction Primitives</a><a id="Information-Friction-Primitives-1"></a><a class="docs-heading-anchor-permalink" href="#Information-Friction-Primitives" title="Permalink"></a></h2><p>Information frictions are first-class <a href="../../api/core/#MacroEconometricModels.AbstractInformationStructure"><code>AbstractInformationStructure</code></a> values (<code>FullInformation</code>, <code>Shannon</code> (<a href="../../bibliography/#sims2003" id="sims2003-cite-1">Sims 2003</a>), <code>StickyInformation</code>, <code>CognitiveDiscounting</code> (<a href="../../bibliography/#gabaix2020" id="gabaix2020-cite-1">Gabaix 2020</a>), <code>NoisyChannel</code>) declared inside <code>@information</code> blocks or attached pre-GE via <a href="../../api/core/#MacroEconometricModels.with_information"><code>with_information</code></a>. Multi-block attention allocation (<a href="../../bibliography/#mackowiak_wiederholt2009" id="mackowiak_wiederholt2009-cite-1">Maćkowiak and Wiederholt 2009</a>) generalizes to arbitrary <span>$K \ge 2$</span> multi-shock blocks in <a href="../../api/structural/#MacroEconometricModels.MultiBlockRISolution"><code>MultiBlockRISolution</code></a>, and predictability tests (<a href="../../bibliography/#coibion_gorodnichenko2015" id="coibion_gorodnichenko2015-cite-1">Coibion and Gorodnichenko 2015</a>) follow verb-first naming:</p><table><tr><th style="text-align: right"><code>v1</code> Symbol</th><th style="text-align: right"><code>v2.0.0</code> Symbol</th><th style="text-align: right">Role</th></tr><tr><td style="text-align: right">Manual <code>MWAttentionResult</code> (2-block scalar only)</td><td style="text-align: right"><code>@information</code> + <code>Shannon(capacity=κ)</code> / <code>MultiBlockRISolution</code> (<code>K &gt;= 2</code>, multi-shock)</td><td style="text-align: right">Multi-block rational inattention</td></tr><tr><td style="text-align: right"><code>to_statespace(sol)</code></td><td style="text-align: right"><code>to_state_space(sol; observables=:all)</code></td><td style="text-align: right">Convert RI or DSGE solution to <code>StateSpaceModel</code></td></tr><tr><td style="text-align: right"><code>coibion_gorodnichenko_test(y, f)</code></td><td style="text-align: right"><code>test_coibion_gorodnichenko(realized, forecast)</code></td><td style="text-align: right">Coibion–Gorodnichenko predictability test</td></tr><tr><td style="text-align: right"><code>behavioral(ce; ...)</code></td><td style="text-align: right"><code>apply_behavioral(ce, info)</code> / <code>apply_information(J, info)</code></td><td style="text-align: right">Apply information frictions to causal effects or SSJ Jacobians</td></tr></table><pre><code class="language-julia hljs">mw = @model MWMultiBlock begin
-    @parameters ρ_a = 0.9, σ_a = 0.01, ρ_i = 0.5, σ_i = 0.05, β = 0.99, κ = 1.0
+  Variables                   5
+  Shocks                      1
+  Method                 gensys
+  Existence                 Yes
+  Uniqueness                Yes
+  Stable eigenvalues          5
+  Unstable eigenvalues        0
+  Max |eigenvalue(G1)|   0.9637
+
+      Steady State
+
+  C           1.632779
+  L           0.592805
+  K          22.520217
+  A           1.000000
+  λ_budget    0.375098</code></pre><h2 id="Heterogeneous-Agent-Unification"><a class="docs-heading-anchor" href="#Heterogeneous-Agent-Unification">Heterogeneous-Agent Unification</a><a id="Heterogeneous-Agent-Unification-1"></a><a class="docs-heading-anchor-permalink" href="#Heterogeneous-Agent-Unification" title="Permalink"></a></h2><p>Discrete-time HA (<a href="../../bibliography/#auclert_etal2021" id="auclert_etal2021-cite-1">Auclert et al. 2021</a>), two-asset HANK, continuous-time HJB–KFE (<a href="../../bibliography/#achdou_etal2022" id="achdou_etal2022-cite-1">Achdou et al. 2022</a>), life-cycle OLG, lumpy firms, intermediaries, and DCEGM retirement blocks compile through one <a href="../../api/structural/#MacroEconometricModels.@agent-Tuple{Any, Any}"><code>@agent</code></a> macro and compose with aggregate <code>@block</code> components inside <a href="../../api/structural/#MacroEconometricModels.Economy"><code>Economy</code></a>. Canonical benchmark models live in <a href="../../api/structural/#MacroEconometricModels.Presets"><code>Presets</code></a>, retiring <code>ModelSpec</code>, <code>to_spec</code>, and family-specific steady-state/transition verb names:</p><table><tr><th style="text-align: right"><code>v1</code> Constructor or Verb</th><th style="text-align: right"><code>v2.0.0</code> Replacement</th></tr><tr><td style="text-align: right"><code>HouseholdSystem</code> + <code>ModelSpec</code> / <code>to_spec</code></td><td style="text-align: right"><code>@agent ... (@time discrete infinite)</code> + <code>Economy(...)</code> or <code>Presets.krusell_smith</code>, <code>Presets.huggett</code>, <code>Presets.one_asset_hank</code>, <code>Presets.two_asset_hank</code></td></tr><tr><td style="text-align: right"><code>CTAiyagari</code>, <code>CTTwoAsset</code></td><td style="text-align: right"><code>@agent ... (@time continuous infinite)</code> + <code>@drift</code> or <code>Presets.continuous_aiyagari</code>, <code>Presets.kmv_two_asset</code></td></tr><tr><td style="text-align: right"><code>LifeCycleOLG</code>, <code>BlanchardOLG</code></td><td style="text-align: right"><code>@agent ... (@time discrete ages=1:J)</code> + <code>@demographics</code> or <code>Presets.lifecycle_olg</code>, <code>Presets.blanchard_olg</code></td></tr><tr><td style="text-align: right"><code>khan_thomas_example</code>, <code>IntermediarySystem</code>, <code>dcegm_retirement_model</code></td><td style="text-align: right"><code>Presets.khan_thomas</code>, <code>Presets.bewley_banks</code>, <code>Presets.dcegm_retirement</code></td></tr><tr><td style="text-align: right"><code>compute_steady_state</code> / <code>ct_steady_state</code> / <code>lifecycle_steady_state</code></td><td style="text-align: right"><code>steady_state(econ)</code></td></tr><tr><td style="text-align: right"><code>perfect_foresight</code> / <code>ct_mit_shock</code> / <code>lifecycle_transition</code></td><td style="text-align: right"><code>transition(econ, shock_path; ss=ss)</code></td></tr><tr><td style="text-align: right"><code>solve(spec; method=:ssj, T_horizon=40, n_reduced=10)</code></td><td style="text-align: right"><code>solve(econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss)</code></td></tr></table><pre><code class="language-julia hljs">ct_econ = Presets.continuous_aiyagari(; I=80)
+ss_ct   = steady_state(ct_econ; tol=1e-4, max_iter=100)
+report(ss_ct)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Multi-Block Stationary General Equilibrium
+
+  Economy         continuous_aiyagari
+  Blocks                            3
+  Converged                       Yes
+  Residual norm              0.00e+00
+
+ Equilibrium Prices
+
+  Price      Value
+
+  r       0.042513
+  w       1.374397
+
+ Equilibrium Aggregates
+
+  Aggregate      Value
+
+  A           1.253503
+  C           0.259449
+  K           1.253503
+  L           0.150000
+  Y           0.322124
+  Z           1.000000
+  asset_mkt   0.000000
+  r           0.042513
+  w           1.374397</code></pre><p>Pass a shock path to <code>transition(ct_econ, z_path; ss=ss_ct)</code> for continuous-time MIT dynamics, or pair <code>Presets.krusell_smith(; n_a=40, n_e=3, a_max=200.0)</code> with <code>solve(ks_econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss_ks)</code> for discrete-time sequence-space equilibrium (see <a href="../../structural/continuous_time_ha/#continuous_time_ha">Continuous-Time HJB-KFE Economies</a> and <a href="../../structural/sequence_space_jacobian/#sequence_space_jacobian">Sequence-Space General Equilibrium</a>).</p><h2 id="Information-Friction-Primitives"><a class="docs-heading-anchor" href="#Information-Friction-Primitives">Information Friction Primitives</a><a id="Information-Friction-Primitives-1"></a><a class="docs-heading-anchor-permalink" href="#Information-Friction-Primitives" title="Permalink"></a></h2><p>Information frictions are first-class <a href="../../api/core/#MacroEconometricModels.AbstractInformationStructure"><code>AbstractInformationStructure</code></a> values (<code>FullInformation</code>, <code>Shannon</code> (<a href="../../bibliography/#sims2003" id="sims2003-cite-1">Sims 2003</a>), <code>StickyInformation</code>, <code>CognitiveDiscounting</code> (<a href="../../bibliography/#gabaix2020" id="gabaix2020-cite-1">Gabaix 2020</a>), <code>NoisyChannel</code>) declared inside <code>@information</code> blocks or attached pre-GE via <a href="../../api/core/#MacroEconometricModels.with_information"><code>with_information</code></a>. Multi-block attention allocation (<a href="../../bibliography/#mackowiak_wiederholt2009" id="mackowiak_wiederholt2009-cite-1">Maćkowiak and Wiederholt 2009</a>) generalizes to arbitrary <span>$K \ge 2$</span> multi-shock blocks in <a href="../../api/structural/#MacroEconometricModels.MultiBlockRISolution"><code>MultiBlockRISolution</code></a>, and predictability tests (<a href="../../bibliography/#coibion_gorodnichenko2015" id="coibion_gorodnichenko2015-cite-1">Coibion and Gorodnichenko 2015</a>) follow verb-first naming:</p><table><tr><th style="text-align: right"><code>v1</code> Symbol</th><th style="text-align: right"><code>v2.0.0</code> Symbol</th><th style="text-align: right">Role</th></tr><tr><td style="text-align: right">Manual <code>MWAttentionResult</code> (2-block scalar only)</td><td style="text-align: right"><code>@information</code> + <code>Shannon(capacity=κ)</code> / <code>MultiBlockRISolution</code> (<code>K &gt;= 2</code>, multi-shock)</td><td style="text-align: right">Multi-block rational inattention</td></tr><tr><td style="text-align: right"><code>to_statespace(sol)</code></td><td style="text-align: right"><code>to_state_space(sol; observables=:all)</code></td><td style="text-align: right">Convert RI or DSGE solution to <code>StateSpaceModel</code></td></tr><tr><td style="text-align: right"><code>coibion_gorodnichenko_test(y, f)</code></td><td style="text-align: right"><code>test_coibion_gorodnichenko(realized, forecast)</code></td><td style="text-align: right">Coibion–Gorodnichenko predictability test</td></tr><tr><td style="text-align: right"><code>behavioral(ce; ...)</code></td><td style="text-align: right"><code>apply_behavioral(ce, info)</code> / <code>apply_information(J, info)</code></td><td style="text-align: right">Apply information frictions to causal effects or SSJ Jacobians</td></tr></table><pre><code class="language-julia hljs">mw = @model MWMultiBlock begin
+    @parameters begin
+        ρ_a = 0.9
+        σ_a = 0.01
+        ρ_i = 0.5
+        σ_i = 0.05
+        β = 0.99
+        κ = 1.0
+    end
     @variables x_a, x_i
     @shocks begin
         ε_a ~ Normal(0, σ_a)
@@ -93,10 +175,30 @@ sol_ks  = solve(ks_econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss_ks)</code></pr
         :idio =&gt; track(x_i[t], weight=1.0)
     end
 end
-mw_sol = solve(mw; strategic_complementarity=0.85, horizon=20)
+mw_sol = solve(mw; strategic_complementarity=0.85, horizon=12, tol=1e-6)
 ssm    = to_state_space(mw_sol; observables=:actions)
-cg     = test_coibion_gorodnichenko(realized, forecast)
-ce_b   = apply_behavioral(ce, CognitiveDiscounting(0.75))</code></pre><h2 id="Empirical-Estimation-Layer"><a class="docs-heading-anchor" href="#Empirical-Estimation-Layer">Empirical Estimation Layer</a><a id="Empirical-Estimation-Layer-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Estimation-Layer" title="Permalink"></a></h2><p>Measurement equations and prior beliefs are orthogonal containers (<a href="../../api/structural/#MacroEconometricModels.@observe-Tuple"><code>@observe</code></a>, <a href="../../api/structural/#MacroEconometricModels.@priors-Tuple{Any}"><code>@priors</code></a>) bound inside <a href="../../api/structural/#MacroEconometricModels.EstimationProblem"><code>EstimationProblem</code></a> and estimated with typed algorithm structs via <a href="../../api/structural/#Distributions.estimate-Tuple{EstimationProblem, MLE}"><code>estimate</code></a> (<a href="../../bibliography/#herbst_schorfheide2015" id="herbst_schorfheide2015-cite-1">Herbst and Schorfheide 2015</a>). Moment-matched prior constructors replace the legacy <code>dynare_prior</code> helper with explicit distribution-family names:</p><table><tr><th style="text-align: right"><code>v1</code> Pattern</th><th style="text-align: right"><code>v2.0.0</code> Replacement</th></tr><tr><td style="text-align: right"><code>dynare_prior(:beta, 0.7, 0.1)</code></td><td style="text-align: right"><code>BetaMS(0.7, 0.1)</code> (or <code>BetaMS(m, s; lower=a, upper=b)</code>)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:gamma, 2.0, 0.5)</code></td><td style="text-align: right"><code>GammaMS(2.0, 0.5)</code></td></tr><tr><td style="text-align: right"><code>dynare_prior(:normal, 1.5, 0.25)</code></td><td style="text-align: right"><code>NormalMS(1.5, 0.25)</code> (with optional <code>in (lo, hi)</code> exact truncation)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:inv_gamma, 0.01, 0.05)</code></td><td style="text-align: right"><code>InvGamma1MS(0.01, 0.05)</code> (on standard deviation <span>$\sigma$</span>)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:inv_gamma2, 0.04, 0.02)</code></td><td style="text-align: right"><code>InvGamma2MS(0.04, 0.02)</code> (on variance <span>$\sigma^2$</span>)</td></tr><tr><td style="text-align: right"><code>estimate_dsge_bayes(spec, Y, θ0; priors=d, observables=[:y], measurement_error=[0.02], method=:smc)</code></td><td style="text-align: right"><code>prob = EstimationProblem(econ, obs, Y; priors=pr); estimate(prob, SMC())</code></td></tr><tr><td style="text-align: right"><code>estimate_dsge(spec, Y, pnames; method=:irf_matching)</code></td><td style="text-align: right"><code>estimate(prob, IRFMatching())</code> / <code>SMM()</code> / <code>AnalyticalGMM()</code></td></tr><tr><td style="text-align: right"><code>estimate_dsge_var(spec, Y, p; priors=d, lambda=1.0)</code></td><td style="text-align: right"><code>estimate(prob, DSGEVAR(; p=p, lambda=1.0))</code></td></tr></table><pre><code class="language-julia hljs">obs = @observe MacroObs begin
+report(mw_sol)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Maćkowiak–Wiederholt (2009) Multi-Block RI Equilibrium
+
+  Total capacity κ (bits)               1.0000
+    Block :agg (0.0%)                   0.0000
+    Block :idio (100.0%)                1.0000
+  Common shadow cost ω (/nat)           0.0014
+  Strategic complementarity r       0.85, 0.00
+  Peak |real output IRF|        0.0100 (h = 0)
+  Horizon                       12 (h = 0..11)
+  Converged                      Yes (6 iters)
+  Precision                            Float64
+
+
+             Equilibrium Impulse Responses (1-s.d. Shocks)
+
+  Horizon h   Agg. Price p_h   Real Output y_h   Idio. Price p_h^idio
+
+          0           0.0000            0.0100                 0.0375
+          1           0.0000            0.0090                 0.0234
+          4           0.0000            0.0066                 0.0031
+          8           0.0000            0.0043                 0.0002
+         11           0.0000            0.0031                 0.0000</code></pre><p>For empirical forecast-rigidity testing and policy-menu information adjustments, pass consensus series to <code>test_coibion_gorodnichenko</code> and causal-effect menus to <code>apply_behavioral(ce, CognitiveDiscounting(0.75))</code> (see <a href="../../structural/equilibrium_attention/#equilibrium_attention">General-Equilibrium Attention</a> and <a href="../../structural/dynamic_attention/#dynamic_attention">Dynamic Rational Inattention</a>).</p><h2 id="Empirical-Estimation-Layer"><a class="docs-heading-anchor" href="#Empirical-Estimation-Layer">Empirical Estimation Layer</a><a id="Empirical-Estimation-Layer-1"></a><a class="docs-heading-anchor-permalink" href="#Empirical-Estimation-Layer" title="Permalink"></a></h2><p>Measurement equations and prior beliefs are orthogonal containers (<a href="../../api/structural/#MacroEconometricModels.@observe-Tuple"><code>@observe</code></a>, <a href="../../api/structural/#MacroEconometricModels.@priors-Tuple{Any}"><code>@priors</code></a>) bound inside <a href="../../api/structural/#MacroEconometricModels.EstimationProblem"><code>EstimationProblem</code></a> and estimated with typed algorithm structs via <a href="../../api/structural/#Distributions.estimate-Tuple{EstimationProblem, MLE}"><code>estimate</code></a> (<a href="../../bibliography/#herbst_schorfheide2015" id="herbst_schorfheide2015-cite-1">Herbst and Schorfheide 2015</a>). Moment-matched prior constructors replace the legacy <code>dynare_prior</code> helper with explicit distribution-family names:</p><table><tr><th style="text-align: right"><code>v1</code> Pattern</th><th style="text-align: right"><code>v2.0.0</code> Replacement</th></tr><tr><td style="text-align: right"><code>dynare_prior(:beta, 0.7, 0.1)</code></td><td style="text-align: right"><code>BetaMS(0.7, 0.1)</code> (or <code>BetaMS(m, s; lower=a, upper=b)</code>)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:gamma, 2.0, 0.5)</code></td><td style="text-align: right"><code>GammaMS(2.0, 0.5)</code></td></tr><tr><td style="text-align: right"><code>dynare_prior(:normal, 1.5, 0.25)</code></td><td style="text-align: right"><code>NormalMS(1.5, 0.25)</code> (with optional <code>in (lo, hi)</code> exact truncation)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:inv_gamma, 0.01, 0.05)</code></td><td style="text-align: right"><code>InvGamma1MS(0.01, 0.05)</code> (on standard deviation <span>$\sigma$</span>)</td></tr><tr><td style="text-align: right"><code>dynare_prior(:inv_gamma2, 0.04, 0.02)</code></td><td style="text-align: right"><code>InvGamma2MS(0.04, 0.02)</code> (on variance <span>$\sigma^2$</span>)</td></tr><tr><td style="text-align: right"><code>estimate_dsge_bayes(spec, Y, θ0; priors=d, observables=[:y], measurement_error=[0.02], method=:smc)</code></td><td style="text-align: right"><code>prob = EstimationProblem(econ, obs, Y; priors=pr); estimate(prob, SMC())</code></td></tr><tr><td style="text-align: right"><code>estimate_dsge(spec, Y, pnames; method=:irf_matching)</code></td><td style="text-align: right"><code>estimate(prob, IRFMatching())</code> / <code>SMM()</code> / <code>AnalyticalGMM()</code></td></tr><tr><td style="text-align: right"><code>estimate_dsge_var(spec, Y, p; priors=d, lambda=1.0)</code></td><td style="text-align: right"><code>estimate(prob, DSGEVAR(; p=p, lambda=1.0))</code></td></tr></table><pre><code class="language-julia hljs">obs = @observe MacroObs begin
     @parameters begin
         sigma_me = 0.02
     end
@@ -109,33 +211,48 @@ priors = @priors begin
     sigma_a ~ InvGamma1MS(0.01, 0.05)
 end
 prob = EstimationProblem(econ, obs, Y; priors=priors)
-fit  = estimate(prob, SMC())</code></pre><h2 id="End-to-End-Structural-Example"><a class="docs-heading-anchor" href="#End-to-End-Structural-Example">End-to-End Structural Example</a><a id="End-to-End-Structural-Example-1"></a><a class="docs-heading-anchor-permalink" href="#End-to-End-Structural-Example" title="Permalink"></a></h2><p>The runnable example below executes the full <code>v2.0.0</code> structural pipeline—from a three-equation New Keynesian <code>@model</code> and first-order perturbation <code>solve</code> through orthogonal <code>@observe</code>, <code>@priors</code>, <code>EstimationProblem</code>, <code>estimate_mode</code>, and <code>report</code>:</p><pre><code class="language-julia hljs">nk = @model MigNK begin
+fit  = estimate(prob, SMC())</code></pre><h2 id="End-to-End-Structural-Example"><a class="docs-heading-anchor" href="#End-to-End-Structural-Example">End-to-End Structural Example</a><a id="End-to-End-Structural-Example-1"></a><a class="docs-heading-anchor-permalink" href="#End-to-End-Structural-Example" title="Permalink"></a></h2><p>The runnable examples below execute the full <code>v2.0.0</code> structural pipeline—from a three-shock, three-equation New Keynesian <code>@model</code> and first-order perturbation <code>solve</code> through orthogonal <code>@observe</code>, <code>@priors</code>, <code>EstimationProblem</code>, <code>estimate_mode</code>, and <code>report</code> on real US quarterly macro data (<code>:mp_shocks</code> (<a href="../../bibliography/#mckay_wolf2023" id="mckay_wolf2023-cite-1">McKay and Wolf 2023</a>), 1969Q1–2015Q3):</p><pre><code class="language-julia hljs">nk = @model MigNK begin
     @parameters begin
         β = 0.99 ∈ (0, 1)
         κ = 0.15
         φ_π = 1.5
         ρ_a = 0.75 ∈ (0, 1)
+        ρ_π = 0.50 ∈ (0, 1)
         σ_a = 0.01
+        σ_π = 0.005
+        σ_i = 0.005
     end
-    @variables y, π_inf, i_nom, a
-    @shocks ε_a ~ Normal(0, σ_a)
+    @variables y, π_inf, i_nom, a, u_pi
+    @shocks begin
+        ε_a ~ Normal(0, σ_a)
+        ε_π ~ Normal(0, σ_π)
+        ε_i ~ Normal(0, σ_i)
+    end
     @equations begin
         :is     =&gt; y[t] = 𝔼[y[t + 1]] - (i_nom[t] - 𝔼[π_inf[t + 1]]) + a[t]
-        :nkpc   =&gt; π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t]
-        :taylor =&gt; i_nom[t] = φ_π * π_inf[t]
-        :tfp    =&gt; a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :nkpc   =&gt; π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t] + u_pi[t]
+        :taylor =&gt; i_nom[t] = φ_π * π_inf[t] + ε_i[t]
+        :demand =&gt; a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :cost   =&gt; u_pi[t] = ρ_π * u_pi[t - 1] + ε_π[t]
+    end
+    @steady_state begin
+        y = 0.0
+        π_inf = 0.0
+        i_nom = 0.0
+        a = 0.0
+        u_pi = 0.0
     end
 end
 
-sol = solve(nk, Perturbation(; order=1))
-report(sol)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
+sol_nk = solve(nk, Perturbation(; order=1))
+report(sol_nk)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Solution
 
-  Variables                   4
-  Shocks                      1
+  Variables                   5
+  Shocks                      3
   Method                 gensys
   Existence                 Yes
   Uniqueness                Yes
-  Stable eigenvalues          4
+  Stable eigenvalues          5
   Unstable eigenvalues        0
   Max |eigenvalue(G1)|   0.7500
 
@@ -144,36 +261,46 @@ report(sol)</code></pre><pre class="documenter-example-output"><code class="nohi
   y       0.000000
   π_inf   0.000000
   i_nom   0.000000
-  a       0.000000</code></pre><pre><code class="language-julia hljs">sim = simulate(sol, 120; rng=rng)
-tsd = TimeSeriesData(hcat(sim[:, 1] .+ 0.005 .* randn(rng, 120),
-                          sim[:, 2] .+ 0.005 .* randn(rng, 120));
-                     varnames=[&quot;y_obs&quot;, &quot;pi_obs&quot;],
-                     frequency=Quarterly)
+  a       0.000000
+  u_pi    0.000000</code></pre><pre><code class="language-julia hljs">mp_raw   = dropna(load_example(:mp_shocks)[:, [&quot;ygap&quot;, &quot;infl&quot;, &quot;ffr&quot;]])
+mp_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+Y_dm     = hcat(mp_raw[:, &quot;ygap&quot;] .- mean(mp_raw[:, &quot;ygap&quot;]),
+                mp_raw[:, &quot;infl&quot;] .- mean(mp_raw[:, &quot;infl&quot;]),
+                mp_raw[:, &quot;ffr&quot;]  .- mean(mp_raw[:, &quot;ffr&quot;]))
+tsd      = TimeSeriesData(Y_dm; varnames=[&quot;ygap_obs&quot;, &quot;infl_obs&quot;, &quot;ffr_obs&quot;],
+                          frequency=Quarterly, dates=mp_dates)
 
 obs = @observe MigObs begin
     @parameters begin
-        sigma_me = 0.005
+        sigma_me = 0.05
     end
-    y_obs[t]  ~ y[t] + Normal(0, sigma_me)
-    pi_obs[t] ~ π_inf[t] + Normal(0, sigma_me)
+    ygap_obs[t] ~ 100.0 * y[t] + Normal(0, sigma_me)
+    infl_obs[t] ~ 400.0 * π_inf[t] + Normal(0, sigma_me)
+    ffr_obs[t]  ~ 400.0 * i_nom[t] + Normal(0, sigma_me)
 end
 
 pr = @priors begin
-    ρ_a ~ BetaMS(0.70, 0.10)
+    ρ_a ~ BetaMS(0.75, 0.10)
+    ρ_π ~ BetaMS(0.50, 0.15)
     σ_a ~ InvGamma1MS(0.01, 0.01)
+    σ_π ~ InvGamma1MS(0.005, 0.01)
+    σ_i ~ InvGamma1MS(0.005, 0.01)
 end
 
 prob = EstimationProblem(nk, obs, tsd; priors=pr)
 pm   = estimate_mode(prob)
-report(pm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">         DSGE Posterior Mode (Laplace)
+report(pm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          DSGE Posterior Mode (Laplace)
 
-  Parameters     2   Log posterior    777.6273
-  Converged    Yes   Log likelihood   772.0787
-  Iterations     4   Laplace log-ML   767.7362
+  Parameters     5   Log posterior    -959.2578
+  Converged    Yes   Log likelihood   -959.7937
+  Iterations    17   Laplace log-ML   -989.1854
 
             Posterior Mode
 
   Parameter     Mode   Std (Laplace)
 
-  ρ_a         0.7354          0.0117
-  σ_a         0.0098          0.0007</code></pre><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#achdou_etal2022">Achdou, Yves, Jiequn Han, Jean-Michel Lasry, Pierre-Louis Lions, and Benjamin Moll. 2022.</a> &quot;Income and Wealth Distribution in Macroeconomics: A Continuous-Time Approach.&quot; <a href="https://doi.org/10.1093/restud/rdab002"><em>Review of Economic Studies</em> 89 (1): 45–86</a>.</div></li><li><div><a href="../../bibliography/#auclert_etal2021">Auclert, Adrien, Bence Bardóczy, Matthew Rognlie, and Ludwig Straub. 2021.</a> &quot;Using the Sequence-Space Jacobian to Solve and Estimate Heterogeneous-Agent Models.&quot; <a href="https://doi.org/10.3982/ECTA17434"><em>Econometrica</em> 89 (5): 2375–2408</a>.</div></li><li><div><a href="../../bibliography/#coibion_gorodnichenko2015">Coibion, Olivier and Yuriy Gorodnichenko. 2015.</a> &quot;Information Rigidity and the Expectations Formation Process: A Simple Framework and New Facts.&quot; <a href="https://doi.org/10.1257/aer.20110306"><em>American Economic Review</em> 105 (8): 2644–2678</a>.</div></li><li><div><a href="../../bibliography/#gabaix2020">Gabaix, Xavier. 2020.</a> &quot;A Behavioral New Keynesian Model.&quot; <a href="https://doi.org/10.1257/aer.20162005"><em>American Economic Review</em> 110 (8): 2271–2327</a>.</div></li><li><div><a href="../../bibliography/#guerrieri_iacoviello2015">Guerrieri, Luca and Matteo Iacoviello. 2015.</a> &quot;OccBin: A Toolkit for Solving Dynamic Models with Occasionally Binding Constraints Easily.&quot; <a href="https://doi.org/10.1016/j.jmoneco.2014.08.005"><em>Journal of Monetary Economics</em> 70: 22–38</a>.</div></li><li><div><a href="../../bibliography/#herbst_schorfheide2015">Herbst, Edward P. and Frank Schorfheide. 2015.</a> <a href="https://doi.org/10.1515/9781400873739"><em>Bayesian Estimation of DSGE Models</em></a>. Princeton University Press.</div></li><li><div><a href="../../bibliography/#mackowiak_wiederholt2009">Maćkowiak, Bartosz and Mirko Wiederholt. 2009.</a> &quot;Optimal Sticky Prices under Rational Inattention.&quot; <a href="https://doi.org/10.1257/aer.99.3.769"><em>American Economic Review</em> 99 (3): 769–803</a>.</div></li><li><div><a href="../../bibliography/#sims2003">Sims, Christopher A. 2003.</a> &quot;Implications of Rational Inattention.&quot; <a href="https://doi.org/10.1016/S0304-3932(03)00029-1"><em>Journal of Monetary Economics</em> 50 (3): 665–690</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../migration_v2/#migration_v2">Release v2.0.0 Migration Guide</a>, <a href="../../structural/dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../../structural/first_order_perturbation/#first_order_perturbation">First-Order Linear Perturbation</a>, <a href="../../structural/spectral_projection/#spectral_projection">Spectral Projection Solvers</a>, <a href="../../structural/sequence_space_jacobian/#sequence_space_jacobian">Sequence-Space General Equilibrium</a>, <a href="../../structural/continuous_time_ha/#continuous_time_ha">Continuous-Time HJB-KFE Economies</a>, <a href="../../structural/state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../structural/lqg_rational_inattention/#lqg_rational_inattention">Linear-Quadratic-Gaussian Attention</a>, <a href="../../structural/sequence_space_counterfactuals/#sequence_space_counterfactuals">Sequence-Space Policy Counterfactuals</a>, <a href="../../structural/extending_blocks/#extending_blocks">Custom Model Extensions</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../migration_v2/">« Release v2.0.0 Migration Guide</a><a class="docs-footer-nextpage" href="../../data/time_series_data/">Time Series Containers »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+  ρ_a         0.8324          0.0231
+  ρ_π         0.9002          0.0175
+  σ_a         0.0019          0.0002
+  σ_π         0.0014          0.0001
+  σ_i         0.0073          0.0004</code></pre><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#achdou_etal2022">Achdou, Yves, Jiequn Han, Jean-Michel Lasry, Pierre-Louis Lions, and Benjamin Moll. 2022.</a> &quot;Income and Wealth Distribution in Macroeconomics: A Continuous-Time Approach.&quot; <a href="https://doi.org/10.1093/restud/rdab002"><em>Review of Economic Studies</em> 89 (1): 45–86</a>.</div></li><li><div><a href="../../bibliography/#auclert_etal2021">Auclert, Adrien, Bence Bardóczy, Matthew Rognlie, and Ludwig Straub. 2021.</a> &quot;Using the Sequence-Space Jacobian to Solve and Estimate Heterogeneous-Agent Models.&quot; <a href="https://doi.org/10.3982/ECTA17434"><em>Econometrica</em> 89 (5): 2375–2408</a>.</div></li><li><div><a href="../../bibliography/#coibion_gorodnichenko2015">Coibion, Olivier and Yuriy Gorodnichenko. 2015.</a> &quot;Information Rigidity and the Expectations Formation Process: A Simple Framework and New Facts.&quot; <a href="https://doi.org/10.1257/aer.20110306"><em>American Economic Review</em> 105 (8): 2644–2678</a>.</div></li><li><div><a href="../../bibliography/#gabaix2020">Gabaix, Xavier. 2020.</a> &quot;A Behavioral New Keynesian Model.&quot; <a href="https://doi.org/10.1257/aer.20162005"><em>American Economic Review</em> 110 (8): 2271–2327</a>.</div></li><li><div><a href="../../bibliography/#guerrieri_iacoviello2015">Guerrieri, Luca and Matteo Iacoviello. 2015.</a> &quot;OccBin: A Toolkit for Solving Dynamic Models with Occasionally Binding Constraints Easily.&quot; <a href="https://doi.org/10.1016/j.jmoneco.2014.08.005"><em>Journal of Monetary Economics</em> 70: 22–38</a>.</div></li><li><div><a href="../../bibliography/#herbst_schorfheide2015">Herbst, Edward P. and Frank Schorfheide. 2015.</a> <a href="https://doi.org/10.1515/9781400873739"><em>Bayesian Estimation of DSGE Models</em></a>. Princeton University Press.</div></li><li><div><a href="../../bibliography/#mackowiak_wiederholt2009">Maćkowiak, Bartosz and Mirko Wiederholt. 2009.</a> &quot;Optimal Sticky Prices under Rational Inattention.&quot; <a href="https://doi.org/10.1257/aer.99.3.769"><em>American Economic Review</em> 99 (3): 769–803</a>.</div></li><li><div><a href="../../bibliography/#mckay_wolf2023">McKay, Alisdair and Christian K. Wolf. 2023.</a> &quot;What Can Time-Series Regressions Tell Us About Policy Counterfactuals?&quot; <a href="https://doi.org/10.3982/ECTA21045"><em>Econometrica</em> 91 (5): 1695–1725</a>.</div></li><li><div><a href="../../bibliography/#sims2003">Sims, Christopher A. 2003.</a> &quot;Implications of Rational Inattention.&quot; <a href="https://doi.org/10.1016/S0304-3932(03)00029-1"><em>Journal of Monetary Economics</em> 50 (3): 665–690</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../migration_v2/#migration_v2">Release v2.0.0 Migration Guide</a>, <a href="../../structural/dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../../structural/first_order_perturbation/#first_order_perturbation">First-Order Linear Perturbation</a>, <a href="../../structural/spectral_projection/#spectral_projection">Spectral Projection Solvers</a>, <a href="../../structural/sequence_space_jacobian/#sequence_space_jacobian">Sequence-Space General Equilibrium</a>, <a href="../../structural/continuous_time_ha/#continuous_time_ha">Continuous-Time HJB-KFE Economies</a>, <a href="../../structural/state_space_likelihood/#state_space_likelihood">State-Space Likelihood Estimation</a>, <a href="../../structural/lqg_rational_inattention/#lqg_rational_inattention">Linear-Quadratic-Gaussian Attention</a>, <a href="../../structural/sequence_space_counterfactuals/#sequence_space_counterfactuals">Sequence-Space Policy Counterfactuals</a>, <a href="../../structural/extending_blocks/#extending_blocks">Custom Model Extensions</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../migration_v2/">« Release v2.0.0 Migration Guide</a><a class="docs-footer-nextpage" href="../../data/time_series_data/">Time Series Containers »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 12:30">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
