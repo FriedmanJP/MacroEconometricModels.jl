@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="299" viewBox="0 0 680 299">
+<defs>
+<clipPath id="p1_c"><rect x="-1" y="-1" width="556" height="170"/></clipPath>
+</defs>
+<rect width="100%" height="100%" fill="#0f1419"/>
+<text x="340" y="33" text-anchor="middle" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#f3f4f6">DSGE-GMM Parameter Estimates</text>
+<text x="367" y="61.5" text-anchor="middle" font-family="DejaVu Sans" font-size="11.5" font-weight="bold" fill="#e5e7eb">Estimated Parameters (irf_matching, 68% CI); J = 39.559 (p = 0.1682)</text>
+<g transform="translate(20,66.5)">
+<g transform="translate(70,8)">
+<line x1="53.61" y1="0" x2="53.61" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="128.82" y1="0" x2="128.82" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="204.04" y1="0" x2="204.04" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="279.25" y1="0" x2="279.25" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="354.46" y1="0" x2="354.46" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="429.67" y1="0" x2="429.67" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="504.88" y1="0" x2="504.88" y2="168" stroke="#262c34" stroke-width="1"/>
+<line x1="0" y1="17.33" x2="554" y2="17.33" stroke="#262c34" stroke-width="0.5"/>
+<line x1="0" y1="44" x2="554" y2="44" stroke="#262c34" stroke-width="0.5"/>
+<line x1="0" y1="70.67" x2="554" y2="70.67" stroke="#262c34" stroke-width="0.5"/>
+<line x1="0" y1="97.33" x2="554" y2="97.33" stroke="#262c34" stroke-width="0.5"/>
+<line x1="0" y1="124" x2="554" y2="124" stroke="#262c34" stroke-width="0.5"/>
+<line x1="0" y1="150.67" x2="554" y2="150.67" stroke="#262c34" stroke-width="0.5"/>
+<g clip-path="url(#p1_c)">
+<line x1="53.61" y1="0" x2="53.61" y2="168" stroke="#F26B6B" stroke-width="1.1" stroke-dasharray="6,3"/>
+<line x1="419.58" y1="17.33" x2="425.9" y2="17.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="419.58" y1="14.33" x2="419.58" y2="20.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="425.9" y1="14.33" x2="425.9" y2="20.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="422.74" cy="17.33" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+<line x1="358.95" y1="44" x2="500.39" y2="44" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="358.95" y1="41" x2="358.95" y2="47" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="500.39" y1="41" x2="500.39" y2="47" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="429.67" cy="44" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+<line x1="55.51" y1="70.67" x2="58.7" y2="70.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="55.51" y1="67.67" x2="55.51" y2="73.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="58.7" y1="67.67" x2="58.7" y2="73.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="57.11" cy="70.67" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+<line x1="368.35" y1="97.33" x2="391.5" y2="97.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="368.35" y1="94.33" x2="368.35" y2="100.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="391.5" y1="94.33" x2="391.5" y2="100.33" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="379.92" cy="97.33" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+<line x1="111.57" y1="124" x2="211.33" y2="124" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="111.57" y1="121" x2="111.57" y2="127" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="211.33" y1="121" x2="211.33" y2="127" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="161.45" cy="124" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+<line x1="161.22" y1="150.67" x2="177.9" y2="150.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="161.22" y1="147.67" x2="161.22" y2="153.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<line x1="177.9" y1="147.67" x2="177.9" y2="153.67" stroke="#6BA8E5" stroke-width="1.4"/>
+<circle cx="169.56" cy="150.67" r="3.8" fill="#6BA8E5" stroke="#171d24" stroke-width="0.9"/>
+</g>
+<line x1="53.61" y1="168" x2="53.61" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="53.61" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">0.0</text>
+<line x1="128.82" y1="168" x2="128.82" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="128.82" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">0.2</text>
+<line x1="204.04" y1="168" x2="204.04" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="204.04" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">0.4</text>
+<line x1="279.25" y1="168" x2="279.25" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="279.25" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">0.6</text>
+<line x1="354.46" y1="168" x2="354.46" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="354.46" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">0.8</text>
+<line x1="429.67" y1="168" x2="429.67" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="429.67" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">1.0</text>
+<line x1="504.88" y1="168" x2="504.88" y2="172" stroke="#6b7280" stroke-width="1"/>
+<text x="504.88" y="183" text-anchor="middle" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">1.2</text>
+<line x1="0" y1="17.33" x2="-4" y2="17.33" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="17.33" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">h</text>
+<line x1="0" y1="44" x2="-4" y2="44" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="44" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">γ_p</text>
+<line x1="0" y1="70.67" x2="-4" y2="70.67" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="70.67" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">κ</text>
+<line x1="0" y1="97.33" x2="-4" y2="97.33" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="97.33" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">ρ_i</text>
+<line x1="0" y1="124" x2="-4" y2="124" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="124" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">ρ_m</text>
+<line x1="0" y1="150.67" x2="-4" y2="150.67" stroke="#6b7280" stroke-width="1"/>
+<text x="-8" y="150.67" dy="0.32em" text-anchor="end" font-family="DejaVu Sans" font-size="10" fill="#9aa0a8">σ_m</text>
+<line x1="0" y1="168" x2="554" y2="168" stroke="#6b7280" stroke-width="1"/>
+<line x1="0" y1="0" x2="0" y2="168" stroke="#6b7280" stroke-width="1"/>
+<text x="277" y="201" text-anchor="middle" font-family="DejaVu Sans" font-size="11" fill="#9aa0a8">Estimate</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,242 @@
+/* MacroEconometricModels.jl — Academic Econometric Manual Theme (C1)
+ * Licensed under GPL-3.0-only. See LICENSE for details.
+ */
+
+:root {
+    --c1-bg: #FFFFFF;
+    --c1-sidebar: #F7F7F5;
+    --c1-surface: #F5F6F8;
+    --c1-border: #E2E2DE;
+    --c1-border-strong: #C5C7C2;
+    --c1-ink: #1A1A1A;
+    --c1-muted: #525860;
+    --c1-accent: #1B4965;
+    --c1-accent-hover: #123246;
+    --c1-accent-soft: #EEF4F8;
+    --c1-syn-kw: #1B4965;
+    --c1-syn-str: #1E5631;
+    --c1-syn-num: #7A3B00;
+    --c1-syn-type: #5B2C6F;
+    --c1-syn-comment: #525860;
+    --c1-syn-del: #8B1E1E;
+    --c1-warn: #7A4B00;
+    --c1-font-sans: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --c1-font-mono: "JuliaMono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"], html.theme--documenter-dark {
+    --c1-bg: #0F1419;
+    --c1-sidebar: #171D24;
+    --c1-surface: #171D24;
+    --c1-border: #27313D;
+    --c1-border-strong: #3B4758;
+    --c1-ink: #E6EDF3;
+    --c1-muted: #9BA6B2;
+    --c1-accent: #7AB8F5;
+    --c1-accent-hover: #A3CEF9;
+    --c1-accent-soft: #1D2836;
+    --c1-syn-kw: #7AB8F5;
+    --c1-syn-str: #7EE787;
+    --c1-syn-num: #F2B872;
+    --c1-syn-type: #D2A8FF;
+    --c1-syn-comment: #9BA6B2;
+    --c1-syn-del: #FF8E8E;
+    --c1-warn: #F2C46D;
+}
+
+/* Base canvas, typography & reading measure */
+html, body, #documenter, #documenter .docs-main {
+    background-color: var(--c1-bg);
+    color: var(--c1-ink);
+    font-family: var(--c1-font-sans);
+    line-height: 1.62;
+}
+#documenter #documenter-page { max-width: 78ch; color: var(--c1-ink); }
+#documenter #documenter-page p, #documenter #documenter-page li { max-width: 68ch; }
+#documenter #documenter-page h1, #documenter #documenter-page h2,
+#documenter #documenter-page h3, #documenter #documenter-page h4 {
+    color: var(--c1-ink);
+    letter-spacing: -0.01em;
+}
+#documenter #documenter-page h2 { border-bottom: 1px solid var(--c1-border); padding-bottom: 0.3rem; }
+#documenter a { color: var(--c1-accent); }
+#documenter a:hover { color: var(--c1-accent-hover); }
+#documenter hr { background-color: var(--c1-border); height: 1px; }
+#documenter blockquote {
+    background-color: var(--c1-surface);
+    border-left: 3px solid var(--c1-accent);
+    color: var(--c1-ink);
+}
+
+/* Sidebar, search trigger & version selector */
+#documenter nav.docs-sidebar {
+    background-color: var(--c1-sidebar);
+    border-right: 1px solid var(--c1-border);
+    color: var(--c1-ink);
+}
+#documenter nav.docs-sidebar .docs-package-name a { color: var(--c1-ink); font-weight: 700; }
+#documenter nav.docs-sidebar ul.docs-menu a { color: var(--c1-ink); border-radius: 3px; }
+#documenter nav.docs-sidebar ul.docs-menu a:hover {
+    background-color: var(--c1-accent-soft);
+    color: var(--c1-accent);
+}
+#documenter nav.docs-sidebar ul.docs-menu li.is-active > a {
+    background-color: var(--c1-accent-soft);
+    color: var(--c1-accent);
+    font-weight: 600;
+}
+#documenter #documenter-search-query {
+    background-color: var(--c1-bg);
+    color: var(--c1-muted);
+    border: 1px solid var(--c1-border);
+}
+#documenter .select select, #documenter #documenter-version-selector {
+    background-color: var(--c1-bg);
+    color: var(--c1-ink);
+    border-color: var(--c1-border);
+}
+
+/* Navbar, theme toggle & restored docstring collapse/expand button */
+#documenter header.docs-navbar {
+    background-color: var(--c1-bg);
+    border-bottom: 1px solid var(--c1-border);
+}
+#documenter header.docs-navbar .breadcrumb a, #documenter .docs-navbar-link { color: var(--c1-muted); }
+#documenter .docs-navbar .docs-right button.docs-navbar-link {
+    background: transparent;
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    color: var(--c1-ink);
+    cursor: pointer;
+    padding: 0.2rem 0.5rem;
+    line-height: 1.2;
+}
+#documenter #documenter-article-toggle-button { display: inline-flex; color: var(--c1-accent); }
+
+/* Documenter 1.17 docstrings (<details class="docstring"> > summary) */
+#documenter details.docstring {
+    background-color: var(--c1-bg);
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    margin: 1rem 0;
+    padding: 0;
+}
+#documenter details.docstring > summary {
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border-bottom: 1px solid var(--c1-border);
+    font-family: var(--c1-font-mono);
+    font-size: 0.88rem;
+    padding: 0.55rem 0.85rem;
+    cursor: pointer;
+}
+#documenter .docstring-binding { color: var(--c1-accent); font-weight: 600; }
+#documenter .docstring-category, #documenter a.docs-sourcelink { color: var(--c1-muted); }
+#documenter details.docstring > section { padding: 0.75rem 1rem; }
+
+/* Code blocks, syntax highlighting & visible @example report() outputs */
+#documenter code {
+    font-family: var(--c1-font-mono);
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border-radius: 3px;
+    font-size: 0.86em;
+}
+#documenter pre {
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    overflow-x: auto;
+}
+#documenter pre code, #documenter pre code.hljs {
+    background-color: transparent;
+    color: var(--c1-ink);
+    font-size: 0.85rem;
+    line-height: 1.48;
+}
+#documenter .hljs-keyword, #documenter .hljs-built_in { color: var(--c1-syn-kw); font-weight: 600; }
+#documenter .hljs-string, #documenter .hljs-addition { color: var(--c1-syn-str); }
+#documenter .hljs-number, #documenter .hljs-literal, #documenter .hljs-symbol { color: var(--c1-syn-num); }
+#documenter .hljs-type, #documenter .hljs-title, #documenter .hljs-meta { color: var(--c1-syn-type); }
+#documenter .hljs-comment, #documenter .hljs-quote { color: var(--c1-syn-comment); font-style: italic; }
+#documenter .hljs-deletion { color: var(--c1-syn-del); }
+
+#documenter pre.documenter-example-output {
+    display: block;
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border: 1px solid var(--c1-border);
+    border-left: 3px solid var(--c1-accent);
+    border-radius: 4px;
+    margin: -0.35rem 0 1.1rem;
+    padding: 0.6rem 0;
+    font-family: var(--c1-font-mono);
+    font-size: 0.84rem;
+    line-height: 1.44;
+    font-variant-numeric: tabular-nums;
+    overflow-x: auto;
+    white-space: pre;
+}
+
+/* Booktabs tables with horizontal scroll protection */
+#documenter #documenter-page table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 1.1rem 0;
+    border-top: 2px solid var(--c1-border-strong);
+    border-bottom: 2px solid var(--c1-border-strong);
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
+}
+#documenter #documenter-page thead tr { border-bottom: 1px solid var(--c1-border-strong); }
+#documenter #documenter-page th, #documenter #documenter-page td {
+    border: none;
+    background: transparent;
+    color: var(--c1-ink);
+    padding: 0.42rem 0.75rem;
+    text-align: left;
+}
+
+/* Admonitions, modals, footer & KaTeX display spacing */
+#documenter .admonition {
+    background-color: var(--c1-surface);
+    border: 1px solid var(--c1-border);
+    border-left: 3px solid var(--c1-accent);
+    border-radius: 4px;
+}
+#documenter .admonition > .admonition-header { background-color: transparent; color: var(--c1-accent); font-weight: 600; }
+#documenter .admonition > .admonition-body { color: var(--c1-ink); }
+#documenter .admonition.is-warning { border-left-color: var(--c1-warn); }
+#documenter .admonition.is-warning > .admonition-header { color: var(--c1-warn); }
+#documenter .admonition.is-danger { border-left-color: var(--c1-syn-del); }
+#documenter .admonition.is-danger > .admonition-header { color: var(--c1-syn-del); }
+#documenter .modal-card, #documenter .modal-card-head,
+#documenter .modal-card-body, #documenter .modal-card-foot {
+    background-color: var(--c1-bg); color: var(--c1-ink); border-color: var(--c1-border);
+}
+#documenter nav.docs-footer { border-top: 1px solid var(--c1-border); }
+#documenter .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+
+/* Native PX light/dark SVG figure pairs */
+#documenter img[src*="assets/plots/"] {
+    display: block; max-width: 100%; height: auto; margin: 1.1rem auto;
+    border: 1px solid var(--c1-border); border-radius: 4px; background-color: var(--c1-bg);
+}
+html:not(.theme--documenter-dark):not([data-theme="dark"]) #documenter img[src*="assets/plots/"][src$="_dark.svg"] { display: none; }
+html.theme--documenter-dark #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]),
+html[data-theme="dark"] #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]) { display: none; }
+
+/* Academic monograph print layout */
+@media print {
+    html, body, #documenter, #documenter .docs-main { background: #FFFFFF; color: #000000; }
+    #documenter nav.docs-sidebar, #documenter header.docs-navbar,
+    #documenter nav.docs-footer, #documenter #documenter-article-toggle-button,
+    #documenter img[src*="assets/plots/"][src$="_dark.svg"] { display: none; }
+    #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]) { display: block; border: none; }
+    #documenter #documenter-page { max-width: 100%; }
+    #documenter pre, #documenter table, #documenter details.docstring, #documenter img { break-inside: avoid; }
+}
