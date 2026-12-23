@@ -481,4 +481,178 @@ end
         @test isapprox(var(res_n.obs[50, 1, :]), true_obs_var; rtol=0.15)
         @test all(res_n.obs[t, 1, s] === nile[t] for s in 1:600, t in eachindex(nile) if !isnan(nile[t]))
     end
+
+    # ------------------------------------------------------------------
+    # Pillar 7: Rank-deficient gains, correlated-G residual oracle & edges
+    # ------------------------------------------------------------------
+    @testset "Rank-deficient _sim_cond_gain, _sim_residual_vector & edge paths" begin
+        # Direct _sim_psd_sqrt edges: empty, negative semidefinite, non-square guard
+        @test size(MacroEconometricModels._sim_psd_sqrt(zeros(0, 0))) == (0, 0)
+        @test size(MacroEconometricModels._sim_psd_sqrt([-1e-16 0.0; 0.0 -1e-16])) == (2, 0)
+        @test_throws DimensionMismatch MacroEconometricModels._sim_psd_sqrt(zeros(1, 2))
+
+        # Direct _sim_cond_gain edges: empty dims, zero S, singular PSD, near-singular, NSD
+        @test size(MacroEconometricModels._sim_cond_gain(zeros(0, 2), Matrix{Float64}(I, 2, 2))) == (0, 2)
+        @test size(MacroEconometricModels._sim_cond_gain(zeros(2, 0), zeros(0, 0))) == (2, 0)
+        @test MacroEconometricModels._sim_cond_gain([1.0 0.0], zeros(2, 2)) == zeros(1, 2)
+        S_sing = [1.0 1.0; 1.0 1.0]
+        C_sing = [1.0 1.0]
+        W_sing = MacroEconometricModels._sim_cond_gain(C_sing, S_sing)
+        @test W_sing ≈ C_sing * pinv(S_sing) atol=1e-12
+        @test W_sing * S_sing ≈ C_sing atol=1e-12
+        S_ill = [1.0 0.0; 0.0 1e-11]
+        W_ill = MacroEconometricModels._sim_cond_gain([0.5 1e-11], S_ill)
+        @test W_ill ≈ [0.5 1.0] atol=1e-4
+        @test MacroEconometricModels._sim_cond_gain([1.0 0.0], [-1.0 0.0; 0.0 -1.0]) == zeros(1, 2)
+
+        # End-to-end trivariate singular H oracle hitting _sim_cond_gain eigen fallback
+        # H = [2 1 1; 1 1 1; 1 1 1]: y2 - d2 == y3 - d3 == 2.0 -> E[y1|y2,y3]=2.5, Var=1.0
+        H_sing = [2.0 1.0 1.0; 1.0 1.0 1.0; 1.0 1.0 1.0]
+        d_sing = [0.5, -0.5, 1.0]
+        Y_sing = reshape([NaN, 1.5, 3.0], 3, 1)
+        res_hs = MacroEconometricModels._suppress_warnings() do
+            kalman_simulation_smoother(
+                Y_sing, zeros(3, 1), zeros(1, 1), zeros(1, 1), H_sing, zeros(1, 1),
+                [0.0], zeros(1, 1);
+                d=d_sing, n_draws=2000, draw_obs=true, antithetic=true, seed=1201, threaded=false,
+            )
+        end
+        @test isapprox(mean(res_hs.obs[1, 1, :]), 2.5; atol=1e-12)
+        @test isapprox(var(res_hs.obs[1, 1, :]), 1.0; atol=0.16)
+        @test all(res_hs.obs[2, 1, s] === 1.5 && res_hs.obs[3, 1, s] === 3.0 for s in 1:2000)
+
+        # Direct _sim_residual_vector exact identities across all branches
+        Zm_r = [1.0 0.5; -0.5 1.0]
+        Tm_r = [0.7 0.2; -0.1 0.6]
+        a_r = [1.0 2.0; -0.5 0.5]
+        y_r = [2.0 1.5; 0.5 -1.0]
+        c_r = [0.2, -0.3]
+        d_r = [0.4, -0.1]
+        @test isempty(MacroEconometricModels._sim_residual_vector(1, 2, a_r, y_r, Zm_r, Tm_r, c_r, d_r, Int[], false))
+        @test MacroEconometricModels._sim_residual_vector(1, 2, a_r, y_r, Zm_r, Tm_r, c_r, d_r, [2], false) ≈
+              [y_r[2, 1] - d_r[2] - dot(Zm_r[2, :], a_r[:, 1])] atol=1e-14
+        @test MacroEconometricModels._sim_residual_vector(1, 2, a_r, y_r, Zm_r, Tm_r, c_r, d_r, [2], true) ≈
+              vcat(a_r[:, 2] - c_r - Tm_r * a_r[:, 1], y_r[2, 1] - d_r[2] - dot(Zm_r[2, :], a_r[:, 1])) atol=1e-14
+        @test isempty(MacroEconometricModels._sim_residual_vector(2, 2, a_r, y_r, Zm_r, Tm_r, c_r, d_r, Int[], true))
+        @test MacroEconometricModels._sim_residual_vector(2, 2, a_r, y_r, Zm_r, Tm_r, c_r, d_r, [1], true) ≈
+              [y_r[1, 2] - d_r[1] - dot(Zm_r[1, :], a_r[:, 2])] atol=1e-14
+
+        # Independent 6x6 joint Gaussian oracle for multivariate correlated (G, H) with missing at t=1 & t=T
+        Zj = reshape([1.0, 0.5], 2, 1)
+        Tj = reshape([0.7], 1, 1)
+        Rj = reshape([1.0], 1, 1)
+        Qj = reshape([1.0], 1, 1)
+        Hj = [1.0 0.4; 0.4 1.2]
+        Gj = reshape([0.5, -0.3], 1, 2)
+        cj = [0.2]
+        dj = [0.3, -0.4]
+        a1j = [0.5]
+        P1j = reshape([0.8], 1, 1)
+        Yj = [NaN 1.5; 2.0 NaN]
+
+        Ω = zeros(6, 6)
+        Ω[1, 1] = P1j[1, 1]
+        Ω[2:4, 2:4] = [Qj Gj; Gj' Hj]
+        Ω[5:6, 5:6] = Hj
+        A_map = [
+            1.0 0.0 0.0 0.0 0.0 0.0;
+            0.7 1.0 0.0 0.0 0.0 0.0;
+            1.0 0.0 1.0 0.0 0.0 0.0;
+            0.5 0.0 0.0 1.0 0.0 0.0;
+            0.7 1.0 0.0 0.0 1.0 0.0;
+            0.35 0.5 0.0 0.0 0.0 1.0;
+        ]
+        a2_m = cj[1] + Tj[1, 1] * a1j[1]
+        μ_joint = [a1j[1], a2_m, dj[1] + Zj[1, 1] * a1j[1], dj[2] + Zj[2, 1] * a1j[1],
+                   dj[1] + Zj[1, 1] * a2_m, dj[2] + Zj[2, 1] * a2_m]
+        Σ_joint = A_map * Ω * A_map'
+        obs_i = [4, 5]       # y_{2,1} = 2.0, y_{1,2} = 1.5
+        tar_i = [1, 2, 3, 6] # α_1, α_2, y_{1,1}, y_{2,2}
+        y_obs_j = [2.0, 1.5]
+        K_j = Σ_joint[tar_i, obs_i] / Σ_joint[obs_i, obs_i]
+        μ_post = μ_joint[tar_i] + K_j * (y_obs_j - μ_joint[obs_i])
+        Σ_post = Σ_joint[tar_i, tar_i] - K_j * Σ_joint[obs_i, tar_i]
+
+        M_j = 2000
+        res_j = kalman_simulation_smoother(
+            Yj, Zj, Tj, Rj, Hj, Qj, a1j, P1j;
+            c=cj, d=dj, G=Gj, n_draws=M_j, draw_obs=true, antithetic=true, seed=1202, threaded=false,
+        )
+        W_j = vcat(res_j.states[1, 1, :]', res_j.states[1, 2, :]',
+                   res_j.obs[1, 1, :]', res_j.obs[2, 2, :]')
+        @test maximum(abs, vec(mean(W_j; dims=2)) .- μ_post) < 1e-12
+        C_j = cov(W_j; dims=2)
+        for j in 1:4, i in 1:4
+            se_ij = sqrt((Σ_post[i, i] * Σ_post[j, j] + Σ_post[i, j]^2) / M_j)
+            @test abs(C_j[i, j] - Σ_post[i, j]) < max(0.03, 4.5 * se_ij)
+        end
+        @test all(res_j.obs[2, 1, s] === 2.0 && res_j.obs[1, 2, s] === 1.5 for s in 1:M_j)
+
+        # Correlated G with all-missing final period t=T (isempty(ot) branch)
+        Y_g_end = [1.5 NaN; 2.0 NaN]
+        res_gend = kalman_simulation_smoother(
+            Y_g_end, Zj, Tj, Rj, Hj, Qj, a1j, P1j;
+            c=cj, d=dj, G=Gj, n_draws=40, draw_obs=true, antithetic=true, seed=1203, threaded=false,
+        )
+        @test all(res_gend.obs[1, 1, s] === 1.5 && res_gend.obs[2, 1, s] === 2.0 for s in 1:40)
+        a_ge, _, _ = _dk_exact_moments(Y_g_end, Zj, Tj, Rj, Hj, Qj, a1j, P1j; c=cj, d=dj, G=Gj)
+        @test maximum(abs, dropdims(mean(res_gend.states; dims=3); dims=3) .- a_ge) < 1e-12
+        @test vec(mean(res_gend.obs[:, 2, :]; dims=2)) ≈ dj + Zj * a_ge[:, 2] atol=1e-12
+
+        # Deterministic transition Q=0 (k_q==0) under predict_first=true/false, zero R*G, odd antithetic
+        Yq0 = reshape([1.0, 2.0, 3.0], 1, 3)
+        sq0_pf = kalman_simulation_smoother(
+            Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1), reshape([1.0], 1, 1),
+            reshape([0.2], 1, 1), zeros(1, 1), [2.0], reshape([0.5], 1, 1);
+            predict_first=true, n_draws=100, antithetic=true, seed=1204, threaded=false,
+        )
+        a_q0_pf, _, _ = _dk_exact_moments(Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1),
+                                          reshape([1.0], 1, 1), reshape([0.2], 1, 1), zeros(1, 1),
+                                          [2.0], reshape([0.5], 1, 1); predict_first=true)
+        @test maximum(abs, dropdims(mean(sq0_pf; dims=3); dims=3) .- a_q0_pf) < 1e-12
+        # Exact deterministic transition relation alpha_{t+1} == 0.5 * alpha_t across every draw
+        @test maximum(abs, sq0_pf[1, 2:3, :] .- 0.5 .* sq0_pf[1, 1:2, :]) < 1e-12
+
+        sq0 = kalman_simulation_smoother(
+            Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1), reshape([1.0], 1, 1),
+            reshape([0.2], 1, 1), zeros(1, 1), [2.0], reshape([0.5], 1, 1);
+            c=[0.0], d=[0.0], G=zeros(1, 1), n_draws=7, draw_obs=true, antithetic=true, seed=1205, threaded=false,
+        )
+        @test maximum(abs, sq0.states[1, 2:3, :] .- 0.5 .* sq0.states[1, 1:2, :]) < 1e-12
+        a_q0, _, _ = _dk_exact_moments(Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1),
+                                       reshape([1.0], 1, 1), reshape([0.2], 1, 1), zeros(1, 1),
+                                       [2.0], reshape([0.5], 1, 1))
+        for j in 1:3
+            @test maximum(abs, 0.5 .* (sq0.states[:, :, 2j - 1] .+ sq0.states[:, :, 2j]) .- a_q0) < 1e-12
+        end
+
+        # Explicit rng Xoshiro matches seed identically; zero R*G equals G=nothing
+        rng = Xoshiro(1206)
+        sr_rng = kalman_simulation_smoother(
+            Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1), zeros(1, 1),
+            reshape([0.2], 1, 1), reshape([0.3], 1, 1), [0.0], reshape([0.5], 1, 1);
+            G=reshape([0.1], 1, 1), n_draws=4, rng=rng, threaded=false,
+        )
+        sr_nil = kalman_simulation_smoother(
+            Yq0, reshape([1.0], 1, 1), reshape([0.5], 1, 1), zeros(1, 1),
+            reshape([0.2], 1, 1), reshape([0.3], 1, 1), [0.0], reshape([0.5], 1, 1);
+            n_draws=4, seed=1206, threaded=false,
+        )
+        @test sr_rng == sr_nil
+
+        # Full dimension & domain validation guards
+        Z1, T1, R1, H1, Q1, a1_1, P1_1 = reshape([1.0], 1, 1), reshape([0.5], 1, 1),
+            reshape([1.0], 1, 1), reshape([0.2], 1, 1), reshape([0.3], 1, 1), [0.0], reshape([0.5], 1, 1)
+        @test_throws ArgumentError kalman_simulation_smoother(zeros(0, 3), zeros(0, 1), T1, R1, zeros(0, 0), Q1, a1_1, P1_1)
+        @test_throws ArgumentError kalman_simulation_smoother(zeros(1, 0), Z1, T1, R1, H1, Q1, a1_1, P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, zeros(2, 2), R1, H1, Q1, a1_1, P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, zeros(2, 1), H1, Q1, a1_1, P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, zeros(2, 2), Q1, a1_1, P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, zeros(2, 2), a1_1, P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, Q1, [0.0, 0.0], P1_1)
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, Q1, a1_1, zeros(2, 2))
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, Q1, a1_1, P1_1; c=[0.0, 0.0])
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, Q1, a1_1, P1_1; d=[0.0, 0.0])
+        @test_throws DimensionMismatch kalman_simulation_smoother(Yq0, Z1, T1, R1, H1, Q1, a1_1, P1_1; G=zeros(2, 1))
+    end
 end

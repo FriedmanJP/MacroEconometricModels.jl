@@ -30,8 +30,11 @@ pqfm   = estimate_panel_qfm(pd, y, x, r=1, tau=0.5)
 
 ## Quick Start
 
-```@setup fac_qfm
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a multi-quantile factor grid across five quantiles spanning the lower tail, interquartile range, median, and upper tail (`taus = [0.10, 0.25, 0.50, 0.75, 0.90]`) on `FRED-QD` [mccracken_ng2020](@cite) using convolution-smoothed iterative quantile regression, inspect the lower-tail fit via keyword indexing (`qgrid[tau=0.10]`), and test whether the extracted factors are spanned by conditional-mean PCA factors:
+
+```@example fac_qfm
+using MacroEconometricModels
+
 qd = load_example(:fred_qd)
 # Balanced 20-series US macro-financial panel (1970Q1 to 2019Q4, T = 200)
 qfm_vars = [
@@ -42,21 +45,14 @@ qfm_vars = [
 qd_qfm = extract_balanced(apply_tcode(qd[:, qfm_vars])["1970Q1" => "2019Q4", :])
 X_qfm = copy(to_matrix(qd_qfm))
 X_qfm[:, 1] .*= 400.0  # Annualized quarterly real GDP growth (%)
-```
 
-Estimate a multi-quantile factor grid across five quantiles spanning the lower tail, interquartile range, median, and upper tail (`taus = [0.10, 0.25, 0.50, 0.75, 0.90]`) on `FRED-QD` [mccracken_ng2020](@cite) using convolution-smoothed iterative quantile regression:
-
-```@example fac_qfm
 qgrid = estimate_qfm(X_qfm, 2, [0.10, 0.25, 0.50, 0.75, 0.90];
                      standardize=true, robust_scale=true, method=:smoothed_iqr,
                      n_starts=1, max_iter=300, tol=1e-5,
                      varnames=qfm_vars, seed=11)
 report(qgrid)
-```
+report(qgrid[tau=0.10])
 
-Test whether the extracted tail and median quantile factors are spanned by conditional-mean PCA factors:
-
-```@example fac_qfm
 span = test_qfm_spanning(qgrid; r_pca=1)
 report(span)
 ```
@@ -84,17 +80,13 @@ where:
 
 ### Quantile Factor Rank Selection
 
-Passing `r = :auto` or calling [`select_qfm_factors`](@ref) evaluates both the rank-minimization threshold ``P_{NT}`` and check-loss information criteria `IC1`–`IC3` of [chen_dolado_gonzalo2021](@cite). Individual quantile fits inside a [`QuantileFactorGrid`](@ref) are retrieved by keyword indexing (`qgrid[tau=0.10]`) and inspected directly with `report`.
+Passing `r = :auto` or calling [`select_qfm_factors`](@ref) evaluates both the rank-minimization threshold ``P_{NT}`` and check-loss information criteria `IC1`–`IC3` of [chen_dolado_gonzalo2021](@cite).
 
 ```@example fac_qfm
 qic = select_qfm_factors(X_qfm, 5, 0.10;
                          standardize=true, robust_scale=true,
                          method=:smoothed_iqr, n_starts=1, max_iter=80, seed=12)
 report(qic)
-```
-
-```@example fac_qfm
-report(qgrid[tau=0.10])
 ```
 
 ### Loading Subspace Constancy Testing

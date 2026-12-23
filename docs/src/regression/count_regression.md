@@ -25,16 +25,12 @@ me   = marginal_effects(m_nb; conf_level=DEFAULT_CI_MICRO)
 
 ## Quick Start
 
-```@setup count_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-cnty = load_example(:us_counties)
-pop_cnty = cnty[:, "population"]
-mroz = load_example(:mroz)
-```
-
 Fit a Poisson quasi-maximum likelihood model to manufacturing plant counts (`mfg_plants`) across 238 US counties [census_cbp_bea_bls](@cite) with resident population as the rate `exposure`, and test equidispersion with [`test_dispersion`](@ref):
 
 ```@example count_ex
+using MacroEconometricModels
+cnty = load_example(:us_counties)
+pop_cnty = cnty[:, "population"]
 m_ps = estimate_poisson(cnty, :mfg_plants, [:log_pc_income, :unemp_rate];
                         exposure=pop_cnty, cov_type=:hc0)
 report(m_ps)
@@ -74,11 +70,8 @@ Across the 238 US counties (where 18 rural counties report zero manufacturing pl
 
 ```@example count_ex
 irr_nb = incidence_rate_ratio(m_nb; conf_level=0.90)
-report(irr_nb)
-```
-
-```@example count_ex
 me_nb = marginal_effects(m_nb; conf_level=0.90)
+report(irr_nb)
 report(me_nb)
 ```
 
@@ -103,6 +96,7 @@ Because `exposure = pop_cnty` enters with unit coefficient on the log scale, the
 Apply Poisson QMLE and the Cameron–Trivedi dispersion test to total children at home (`kidslt6 + kidsge6`) in the Mroz [mroz1987](@cite) cross-section of 753 households:
 
 ```@example count_ex
+mroz = load_example(:mroz)
 n_m = mroz.N_obs
 kids_tot = mroz[:, "kidslt6"] .+ mroz[:, "kidsge6"]
 X_kids = hcat(ones(n_m), mroz[:, "age"], mroz[:, "educ"],

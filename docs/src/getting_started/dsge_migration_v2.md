@@ -46,7 +46,8 @@ sol  = solve(spec; method=:gensys)
 
 **After (`v2.0.0`)**:
 
-```julia
+```@example mig
+using MacroEconometricModels, Dates, Statistics
 rbc = @model CanonicalRBC begin
     @parameters begin
         α = 0.36 ∈ (0, 1)
@@ -77,8 +78,9 @@ rbc = @model CanonicalRBC begin
         C = Y - δ * K
     end
 end
-ss  = steady_state(rbc)
-sol = solve(rbc, Perturbation(; order=1); ss=ss)
+ss_rbc  = steady_state(rbc)
+sol_rbc = solve(rbc, Perturbation(; order=1); ss=ss_rbc)
+report(sol_rbc)
 ```
 
 ## Expectation Operator Syntax
@@ -94,7 +96,13 @@ Replacing ASCII `E[...]` with Unicode `𝔼[...]` (`\bbE<Tab>`) removes the symb
 
 ```julia
 fx_and_ez = @model OpenEconExpectations begin
-    @parameters β = 0.99, γ = 10.0, ψ = 0.5, ρ = 0.8, σ = 0.01
+    @parameters begin
+        β = 0.99
+        γ = 10.0
+        ψ = 0.5
+        ρ = 0.8
+        σ = 0.01
+    end
     @variables E, p, w, C, V
     @shocks ε ~ Normal(0, σ)
     @equations begin
@@ -117,9 +125,18 @@ end
 | Occasionally binding rules | `parse_constraint("i >= i_min", ...)` | `@constraints` with `:zlb => (i_nom[t] >= i_min) ⟂ :taylor` |
 | Constrained steady states | Separate bound tuples / manual NLP setup | Same `@constraints` block dispatched to `steady_state(; solver=:madnlp)`, `transition`, `occbin_solve` |
 
-```julia
+```@example mig
 opt_rbc = @model OptRBC begin
-    @parameters α = 0.36, β = 0.99, δ = 0.025, σ = 2.0, χ = 1.5, φ = 1.0, ρ = 0.9, σ_a = 0.01
+    @parameters begin
+        α = 0.36
+        β = 0.99
+        δ = 0.025
+        σ = 2.0
+        χ = 1.5
+        φ = 1.0
+        ρ = 0.9
+        σ_a = 0.01
+    end
     @variables C, L, K, A
     @shocks ε ~ Normal(0, σ_a)
     @equations begin
@@ -134,6 +151,9 @@ opt_rbc = @model OptRBC begin
         end
     end
 end
+ss_opt  = steady_state(opt_rbc)
+sol_opt = solve(opt_rbc, Perturbation(; order=1); ss=ss_opt)
+report(sol_opt)
 ```
 
 ## Heterogeneous-Agent Unification
@@ -150,15 +170,13 @@ Discrete-time HA [auclert_etal2021](@cite), two-asset HANK, continuous-time HJB�
 | `perfect_foresight` / `ct_mit_shock` / `lifecycle_transition` | `transition(econ, shock_path; ss=ss)` |
 | `solve(spec; method=:ssj, T_horizon=40, n_reduced=10)` | `solve(econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss)` |
 
-```julia
+```@example mig
 ct_econ = Presets.continuous_aiyagari(; I=80)
-ss_ct   = steady_state(ct_econ; tol=1e-4)
-tr_ct   = transition(ct_econ, z_path; ss=ss_ct)
-
-ks_econ = Presets.krusell_smith(; n_a=40, n_e=3, a_max=200.0)
-ss_ks   = steady_state(ks_econ; tol=1e-3)
-sol_ks  = solve(ks_econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss_ks)
+ss_ct   = steady_state(ct_econ; tol=1e-4, max_iter=100)
+report(ss_ct)
 ```
+
+Pass a shock path to `transition(ct_econ, z_path; ss=ss_ct)` for continuous-time MIT dynamics, or pair `Presets.krusell_smith(; n_a=40, n_e=3, a_max=200.0)` with `solve(ks_econ, SSJ(; T_horizon=40, n_reduced=10); ss=ss_ks)` for discrete-time sequence-space equilibrium (see [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha) and [Sequence-Space General Equilibrium](@ref sequence_space_jacobian)).
 
 ## Information Friction Primitives
 
@@ -171,9 +189,16 @@ Information frictions are first-class [`AbstractInformationStructure`](@ref) val
 | `coibion_gorodnichenko_test(y, f)` | `test_coibion_gorodnichenko(realized, forecast)` | Coibion–Gorodnichenko predictability test |
 | `behavioral(ce; ...)` | `apply_behavioral(ce, info)` / `apply_information(J, info)` | Apply information frictions to causal effects or SSJ Jacobians |
 
-```julia
+```@example mig
 mw = @model MWMultiBlock begin
-    @parameters ρ_a = 0.9, σ_a = 0.01, ρ_i = 0.5, σ_i = 0.05, β = 0.99, κ = 1.0
+    @parameters begin
+        ρ_a = 0.9
+        σ_a = 0.01
+        ρ_i = 0.5
+        σ_i = 0.05
+        β = 0.99
+        κ = 1.0
+    end
     @variables x_a, x_i
     @shocks begin
         ε_a ~ Normal(0, σ_a)
@@ -191,11 +216,12 @@ mw = @model MWMultiBlock begin
         :idio => track(x_i[t], weight=1.0)
     end
 end
-mw_sol = solve(mw; strategic_complementarity=0.85, horizon=20)
+mw_sol = solve(mw; strategic_complementarity=0.85, horizon=12, tol=1e-6)
 ssm    = to_state_space(mw_sol; observables=:actions)
-cg     = test_coibion_gorodnichenko(realized, forecast)
-ce_b   = apply_behavioral(ce, CognitiveDiscounting(0.75))
+report(mw_sol)
 ```
+
+For empirical forecast-rigidity testing and policy-menu information adjustments, pass consensus series to `test_coibion_gorodnichenko` and causal-effect menus to `apply_behavioral(ce, CognitiveDiscounting(0.75))` (see [General-Equilibrium Attention](@ref equilibrium_attention) and [Dynamic Rational Inattention](@ref dynamic_attention)).
 
 ## Empirical Estimation Layer
 
@@ -231,19 +257,7 @@ fit  = estimate(prob, SMC())
 
 ## End-to-End Structural Example
 
-The runnable example below executes the full `v2.0.0` structural pipeline—from a three-shock, three-equation New Keynesian `@model` and first-order perturbation `solve` through orthogonal `@observe`, `@priors`, `EstimationProblem`, `estimate_mode`, and `report` on real US quarterly macro data (`:mp_shocks` [mckay_wolf2023](@cite), 1969Q1–2015Q3):
-
-```@setup mig
-using MacroEconometricModels, Dates, Statistics
-
-mp_raw = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-mp_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
-Y_dm = hcat(mp_raw[:, "ygap"] .- mean(mp_raw[:, "ygap"]),
-            mp_raw[:, "infl"] .- mean(mp_raw[:, "infl"]),
-            mp_raw[:, "ffr"]  .- mean(mp_raw[:, "ffr"]))
-tsd = TimeSeriesData(Y_dm; varnames=["ygap_obs", "infl_obs", "ffr_obs"],
-                     frequency=Quarterly, dates=mp_dates)
-```
+The runnable examples below execute the full `v2.0.0` structural pipeline—from a three-shock, three-equation New Keynesian `@model` and first-order perturbation `solve` through orthogonal `@observe`, `@priors`, `EstimationProblem`, `estimate_mode`, and `report` on real US quarterly macro data (`:mp_shocks` [mckay_wolf2023](@cite), 1969Q1–2015Q3):
 
 ```@example mig
 nk = @model MigNK begin
@@ -279,11 +293,19 @@ nk = @model MigNK begin
     end
 end
 
-sol = solve(nk, Perturbation(; order=1))
-report(sol)
+sol_nk = solve(nk, Perturbation(; order=1))
+report(sol_nk)
 ```
 
 ```@example mig
+mp_raw   = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+mp_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+Y_dm     = hcat(mp_raw[:, "ygap"] .- mean(mp_raw[:, "ygap"]),
+                mp_raw[:, "infl"] .- mean(mp_raw[:, "infl"]),
+                mp_raw[:, "ffr"]  .- mean(mp_raw[:, "ffr"]))
+tsd      = TimeSeriesData(Y_dm; varnames=["ygap_obs", "infl_obs", "ffr_obs"],
+                          frequency=Quarterly, dates=mp_dates)
+
 obs = @observe MigObs begin
     @parameters begin
         sigma_me = 0.05

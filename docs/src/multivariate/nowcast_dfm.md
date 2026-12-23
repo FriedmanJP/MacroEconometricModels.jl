@@ -21,8 +21,10 @@ pd_bal = balance_panel(pd; method=:dfm, r=3, p=2)
 
 ## Quick Start
 
-```@setup nc_dfm
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a mixed-frequency Dynamic Factor Model on 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned in one call via [`align_data`](@ref), and extract the current-quarter nowcast and next-quarter projection via [`nowcast`](@ref):
+
+```@example nc_dfm
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 qd = load_example(:fred_qd)
@@ -37,21 +39,16 @@ Y_mf[:, [1, 2, 3, 5, 6]] .*= 1200.0
 Y_mf[:, 7] .*= 400.0
 Y_mf[end, 7] = NaN      # 2019Q4 real GDP not yet published
 Y_mf[end, 5:6] .= NaN   # Dec 2019 RPI and RETAILx publication lag
-```
 
-Estimate a mixed-frequency Dynamic Factor Model on 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned in one call via [`align_data`](@ref):
-
-```@example nc_dfm
 m_dfm = estimate_nowcast_dfm(Y_mf, 6, 1; r=2, p=1, idio=:ar1, max_iter=200,
                              varnames=panel_ts.varnames, dates=panel_ts.dates)
 @assert m_dfm.converged
 report(m_dfm)
-```
 
-Extract the current-quarter nowcast and next-quarter projection via [`nowcast`](@ref):
-
-```@example nc_dfm
 nc_dfm = nowcast(m_dfm)
+fig_nc = plot_result(nc_dfm)
+fig_contrib = plot_result(nc_dfm; view=:contributions)
+fig_heatmap = plot_result(nc_dfm; view=:heatmap, var_labels=panel_ts.varnames)
 report(nc_dfm)
 ```
 
@@ -100,6 +97,7 @@ m_blk = estimate_nowcast_dfm(Y_mf, 6, 1;
                              varnames=panel_ts.varnames, dates=panel_ts.dates)
 @assert m_blk.converged
 report(m_blk)
+report(nowcast(m_blk))
 ```
 
 ### Multi-Step State-Space Forecasting
@@ -120,7 +118,7 @@ ts_m = TimeSeriesData(copy(Y_mf[:, 1:6]); varnames=m_cols,
                       frequency=Monthly, dates=panel_ts.dates)
 ts_bal = balance_series(ts_m; method=:dfm, r=2, p=1)
 @assert count(isnan, ts_bal.data) == 0
-report(nowcast(m_blk))
+report(ts_bal)
 ```
 
 ## Options

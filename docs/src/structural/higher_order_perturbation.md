@@ -2,9 +2,35 @@
 
 Second- and third-order perturbation solves nonlinear dynamic stochastic general equilibrium models beyond certainty equivalence, capturing precautionary savings, time-varying risk premia, and asymmetric state-dependent shock transmission. **MacroEconometricModels.jl** evaluates exact higher-order derivative tensors via nested `ForwardDiff` automatic differentiation over compiled `TapeKernel` residuals, solves the resulting Kronecker-Sylvester systems via complex generalized Schur back-substitution, and enforces global dynamic stability through canonical pruned state-space recursions (`pruned_state_space`).
 
-```@setup pert_hi
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
+## Syntax
+
+```julia
+# Second- and third-order perturbation on Economy
+psol = solve(econ::Economy, Perturbation(; order=2, method=:gensys); ss=nothing, kwargs...)
+psol = solve(econ::Economy; method=:perturbation, order=2, ss=nothing, kwargs...)
+psol = perturbation_solver(econ::Economy; order=2, method=:gensys,
+                           sylvester_method=:auto, sylvester_tol=1e-8,
+                           gmres_tol=1e-8, gmres_max_outer=20)
+
+# Pruned state-space extraction and post-solution analysis
+pss  = pruned_state_space(psol::PerturbationSolution)
+gir  = irf(psol::PerturbationSolution, horizon; irf_type=:analytical,
+           from=:deterministic_ss, n_draws=500, shock_size=1.0)
+fv   = fevd(psol::PerturbationSolution, horizon; unconditional=false)
+mom  = analytical_moments(psol::PerturbationSolution; lags=1, format=:covariance)
+sim  = simulate(psol::PerturbationSolution, T_periods; shock_draws=nothing,
+                seed=nothing, rng=Random.default_rng(), antithetic=false)
+hd   = historical_decomposition(psol::PerturbationSolution, data, observables;
+                                states=:observables, measurement_error=nothing,
+                                n_particles=1000, n_back=100)
+```
+
+## Quick Start
+
+Compute a second-order perturbation approximation of the three-shock stochastic-volatility real business cycle economy of [fernandez_villaverde_etal2011](@citet) (`γ = 5.0`, TFP shock `ε_a`, TFP volatility shock `ε_s`, and government spending shock `ε_g`), then extract the canonical pruned state-space representation used for globally stable simulations, generalized impulse responses, and analytical second-order moments:
+
+```@example pert_hi
+using MacroEconometricModels
 
 fvgqru = @model StochasticVolRBC begin
     @parameters begin
@@ -52,43 +78,10 @@ fvgqru = @model StochasticVolRBC begin
         A = 0.0; s_a = 0.0; g = 0.0
     end
 end
-```
 
-## Syntax
-
-```julia
-# Second- and third-order perturbation on Economy
-psol = solve(econ::Economy, Perturbation(; order=2, method=:gensys); ss=nothing, kwargs...)
-psol = solve(econ::Economy; method=:perturbation, order=2, ss=nothing, kwargs...)
-psol = perturbation_solver(econ::Economy; order=2, method=:gensys,
-                           sylvester_method=:auto, sylvester_tol=1e-8,
-                           gmres_tol=1e-8, gmres_max_outer=20)
-
-# Pruned state-space extraction and post-solution analysis
-pss  = pruned_state_space(psol::PerturbationSolution)
-gir  = irf(psol::PerturbationSolution, horizon; irf_type=:analytical,
-           from=:deterministic_ss, n_draws=500, shock_size=1.0)
-fv   = fevd(psol::PerturbationSolution, horizon; unconditional=false)
-mom  = analytical_moments(psol::PerturbationSolution; lags=1, format=:covariance)
-sim  = simulate(psol::PerturbationSolution, T_periods; shock_draws=nothing,
-                seed=nothing, rng=Random.default_rng(), antithetic=false)
-hd   = historical_decomposition(psol::PerturbationSolution, data, observables;
-                                states=:observables, measurement_error=nothing,
-                                n_particles=1000, n_back=100)
-```
-
-## Quick Start
-
-Compute a second-order perturbation approximation of the three-shock stochastic-volatility real business cycle economy of [fernandez_villaverde_etal2011](@citet) (`γ = 5.0`, TFP shock `ε_a`, TFP volatility shock `ε_s`, and government spending shock `ε_g`) and report its policy structure:
-
-```@example pert_hi
 psol2 = solve(fvgqru, Perturbation(; order=2))
 report(psol2)
-```
 
-Extract the canonical pruned state-space representation used for globally stable simulations, generalized impulse responses, and analytical second-order moments:
-
-```@example pert_hi
 pss2 = pruned_state_space(psol2)
 report(pss2)
 ```
@@ -141,11 +134,8 @@ Under higher-order curvature and time-varying volatility, impulse responses depe
 
 ```@example pert_hi
 girf2 = irf(psol2, 16; irf_type=:girf, n_draws=60, shock_size=2.0)
+fig_girf = plot_result(girf2)
 report(girf2)
-```
-
-```julia
-plot_result(girf2)
 ```
 
 ![Higher-order generalized impulse responses](../assets/plots/dsge_girf.svg)
@@ -159,9 +149,7 @@ Order-3 perturbation activates the cubic tensor ``(h_{xxx}, g_{xxx})`` and the s
 psol3 = perturbation_solver(fvgqru; order=3, sylvester_method=:kamenik)
 pss3 = pruned_state_space(psol3)
 report(pss3)
-```
 
-```@example pert_hi
 ir_sss3 = irf(psol3, 12; from=:stochastic_ss)
 report(ir_sss3)
 ```

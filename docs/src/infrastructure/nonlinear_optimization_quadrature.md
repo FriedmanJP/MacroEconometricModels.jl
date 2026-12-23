@@ -2,45 +2,6 @@
 
 Zero-weakdep pure-Julia numerical solvers for smooth optimization, constrained parameter reparameterization, trust-region root finding, Gaussian quadrature, and fixed-point acceleration power every nonlinear estimator and structural equilibrium model in **MacroEconometricModels.jl** [nocedal_wright2006](@cite), [judd1998](@cite). This page documents `ParameterTransform` (`to_unconstrained`, `to_constrained`, `transform_jacobian`, `log_jacobian`) alongside the internal numerical engines in `src/math/`: the unified optimization facade (`optimize.jl`), Powell Dogleg Trust-Region root finder (`nonlinear_solve.jl`), Golub–Welsch and monomial quadrature (`quadrature.jl`), and Anderson fixed-point acceleration (`ri_utils.jl`).
 
-```@setup inf_nonlin
-using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
-
-# US quarterly consumption growth & real 3-month Treasury bill return (FRED-QD, 1980Q1-2007Q4)
-# Pre-ZLB window avoiding the post-2008 zero lower bound for Hansen-Singleton CRRA Euler GMM
-qd_eu = load_example(:fred_qd)[85:196, :]
-gc_raw = qd_eu[2:end, "PCECC96"] ./ qd_eu[1:(end - 1), "PCECC96"]
-pi_raw = qd_eu[2:end, "PCECTPI"] ./ qd_eu[1:(end - 1), "PCECTPI"]
-R_raw = (1.0 .+ qd_eu[1:(end - 1), "TB3MS"] ./ 400.0) ./ pi_raw
-Z_eu = hcat(ones(length(gc_raw) - 2), gc_raw[2:(end - 1)],
-            R_raw[2:(end - 1)], gc_raw[1:(end - 2)])
-euler_data = (gc_lead = gc_raw[3:end], R_lead = R_raw[3:end], Z = Z_eu)
-
-function euler_moments(theta, d)
-    beta, gamma = theta
-    u = 100.0 .* (beta .* (d.gc_lead .^ (-gamma)) .* d.R_lead .- 1.0)
-    return u .* d.Z
-end
-
-# Compact nonlinear RBC model exercising Powell Dogleg Trust-Region steady_state + perturbation
-rbc_model = @model MathRBC begin
-    @parameters begin
-        α = 0.36
-        β = 0.99
-        δ = 0.025
-        ρ = 0.90
-        σ = 0.01
-    end
-    @variables y, c, k, a
-    @shocks ε ~ Normal(0, σ)
-    @equations begin
-        :prod  => y[t] = exp(a[t]) * k[t - 1]^α
-        :res   => k[t] = (1 - δ) * k[t - 1] + y[t] - c[t]
-        :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(a[t + 1]) * k[t]^(α - 1) + 1 - δ)]
-        :tfp   => a[t] = ρ * a[t - 1] + ε[t]
-    end
-end
-```
-
 ## Syntax
 
 ```julia
@@ -60,10 +21,27 @@ sol   = solve(rbc_model)
 
 ## Quick Start
 
-Estimate a bounded Hansen–Singleton CRRA consumption Euler equation [hansen_singleton1982](@cite) with ``\beta \in (0.80, 1.0)`` and ``\gamma \in (0.0, 10.0)`` on quarterly US consumption (`PCECC96`, `PCECTPI`) and 3-month Treasury bills (`TB3MS`) from `:fred_qd` [mccracken_ng2020](@cite), exercising `ParameterTransform` and the unified `ForwardDiff` + `DiffResults` L-BFGS optimization facade (`src/math/optimize.jl`):
+Estimate a bounded Hansen–Singleton CRRA consumption Euler equation [hansen_singleton1982](@cite) with ``\beta \in (0.85, 1.08)`` and ``\gamma \in (0.1, 10.0)`` on quarterly US consumption (`PCECC96`, `PCECTPI`) and 3-month Treasury bills (`TB3MS`) from `:fred_qd` [mccracken_ng2020](@cite), exercising `ParameterTransform` and the unified `ForwardDiff` + `DiffResults` L-BFGS optimization facade (`src/math/optimize.jl`):
 
 ```@example inf_nonlin
-pt_eu = ParameterTransform([0.80, 0.0], [1.0, 10.0])
+using MacroEconometricModels, DataFrames, LinearAlgebra
+
+# US quarterly consumption growth & real 3-month Treasury bill return (FRED-QD, 1980Q1-2007Q4)
+qd_eu = load_example(:fred_qd)[85:196, :]
+gc_raw = qd_eu[2:end, "PCECC96"] ./ qd_eu[1:(end - 1), "PCECC96"]
+pi_raw = qd_eu[2:end, "PCECTPI"] ./ qd_eu[1:(end - 1), "PCECTPI"]
+R_raw = (1.0 .+ qd_eu[1:(end - 1), "TB3MS"] ./ 400.0) ./ pi_raw
+Z_eu = hcat(ones(length(gc_raw) - 2), gc_raw[2:(end - 1)],
+            R_raw[2:(end - 1)], gc_raw[1:(end - 2)])
+euler_data = (gc_lead = gc_raw[3:end], R_lead = R_raw[3:end], Z = Z_eu)
+
+function euler_moments(theta, d)
+    beta, gamma = theta
+    u = 100.0 .* (beta .* (d.gc_lead .^ (-gamma)) .* d.R_lead .- 1.0)
+    return u .* d.Z
+end
+
+pt_eu = ParameterTransform([0.85, 0.1], [1.08, 10.0])
 gmm_fit = estimate_gmm(euler_moments, [0.99, 0.5], euler_data;
                        weighting=:two_step, hac=true, bounds=pt_eu, max_iter=200)
 report(gmm_fit)
@@ -72,6 +50,23 @@ report(gmm_fit)
 Solve the nonlinear neoclassical RBC steady state and first-order equilibrium via the pure-Julia Powell Dogleg Trust-Region root finder (`src/math/nonlinear_solve.jl`):
 
 ```@example inf_nonlin
+rbc_model = @model MathRBC begin
+    @parameters begin
+        α = 0.36
+        β = 0.99
+        δ = 0.025
+        ρ = 0.90
+        σ = 0.01
+    end
+    @variables y, c, k, a
+    @shocks ε ~ Normal(0, σ)
+    @equations begin
+        :prod  => y[t] = exp(a[t]) * k[t - 1]^α
+        :res   => k[t] = (1 - δ) * k[t - 1] + y[t] - c[t]
+        :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(a[t + 1]) * k[t]^(α - 1) + 1 - δ)]
+        :tfp   => a[t] = ρ * a[t - 1] + ε[t]
+    end
+end
 sol_rbc = solve(rbc_model)
 report(sol_rbc)
 ```
@@ -84,11 +79,11 @@ theta_in = [1.25, 0.80, 0.96]
 phi = to_unconstrained(pt_mix, theta_in)
 theta_rt = to_constrained(pt_mix, phi)
 J_pt = transform_jacobian(pt_mix, phi)
-DataFrame(Parameter = ["Unbounded (-Inf, Inf)", "Positive (0, Inf)", "Bounded (0.5, 1.0)"],
-          Original = theta_in,
-          Unconstrained_phi = round.(phi; digits=4),
-          RoundTrip_Error = round.(abs.(theta_rt .- theta_in); sigdigits=3),
-          Jacobian_Diag = round.(diag(J_pt); digits=4))
+report(DataFrame(Parameter = ["Unbounded (-Inf, Inf)", "Positive (0, Inf)", "Bounded (0.5, 1.0)"],
+                 Original = theta_in,
+                 Unconstrained_phi = phi,
+                 RoundTrip_Error = string.(round.(abs.(theta_rt .- theta_in); sigdigits=3)),
+                 Jacobian_Diag = diag(J_pt)))
 ```
 
 ## Model Specification
@@ -156,14 +151,14 @@ gh_m4   = sum(gh_w .* (vec(gh_nodes) .^ 4))
 gl_int  = sum(gl_w .* (gl_nodes .^ 6))
 mono_m2 = sum(mono_w .* (mono_nodes[:, 1] .^ 2))
 
-DataFrame(Rule = ["5-pt Gauss-Hermite E[Z^4], Z~N(0,4)",
-                  "5-pt Gauss-Legendre ∫_0^1 x^6 dx",
-                  "Degree-3 Monomial E[Z_1^2] (d=3)"],
-          Quadrature = [round(gh_m4; digits=10), round(gl_int; digits=10), round(mono_m2; digits=10)],
-          Exact = [48.0, round(1 / 7; digits=10), 1.0],
-          Abs_Error = [round(abs(gh_m4 - 48.0); sigdigits=2),
-                       round(abs(gl_int - 1 / 7); sigdigits=2),
-                       round(abs(mono_m2 - 1.0); sigdigits=2)])
+report(DataFrame(Rule = ["5-pt Gauss-Hermite E[Z^4], Z~N(0,4)",
+                         "5-pt Gauss-Legendre ∫_0^1 x^6 dx",
+                         "Degree-3 Monomial E[Z_1^2] (d=3)"],
+                 Quadrature = [gh_m4, gl_int, mono_m2],
+                 Exact = [48.0, 1 / 7, 1.0],
+                 Abs_Error = [string(round(abs(gh_m4 - 48.0); sigdigits=2)),
+                              string(round(abs(gl_int - 1 / 7); sigdigits=2)),
+                              string(round(abs(mono_m2 - 1.0); sigdigits=2))]))
 ```
 
 ## Options

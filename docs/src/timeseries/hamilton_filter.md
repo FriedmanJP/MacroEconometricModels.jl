@@ -2,19 +2,6 @@
 
 The Hamilton regression filter extracts a stationary cyclical component directly as the multi-step-ahead linear projection error of an observed series onto its own lagged values, avoiding the two-sided endpoint distortion and spurious dynamics of penalized smoothers. This page documents [`filter_hamilton`](@ref), its analytical frequency-domain response ([`transfer_function`](@ref)), and multi-series container filtering ([`apply_filter`](@ref)).
 
-```@setup ham_flt
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-raw_gdp = log.(filter(isfinite, qd[:, "GDPC1"]))
-y_gdp   = 100.0 .* (raw_gdp .- mean(raw_gdp))
-
-md = load_example(:fred_md)
-raw_ip_m = log.(filter(isfinite, md[:, "INDPRO"]))[end-299:end]
-y_ip_m   = 100.0 .* (raw_ip_m .- mean(raw_ip_m))
-```
-
 ## Syntax
 
 ```julia
@@ -39,6 +26,12 @@ cyc = cycle(r_ham)    # forecast residual v̂_{t+h} on valid_range
 Decompose quarterly U.S. real GDP (`GDPC1` from `:fred_qd`, measured as centered percentage log-levels ``100 \times (\ln \text{GDPC1}_t - \overline{\ln \text{GDPC1}})``, which preserves the Hamilton cycle identically while keeping the lag design matrix well conditioned) using Hamilton's canonical two-year horizon (`h=8`) and four quarterly lags (`p=4`):
 
 ```@example ham_flt
+using MacroEconometricModels, Statistics
+
+qd = load_example(:fred_qd)
+raw_gdp = log.(filter(isfinite, qd[:, "GDPC1"]))
+y_gdp = 100.0 .* (raw_gdp .- mean(raw_gdp))
+
 ham_gdp = filter_hamilton(y_gdp; h=8, p=4)
 report(ham_gdp)
 ```
@@ -46,6 +39,10 @@ report(ham_gdp)
 Apply the corresponding two-year monthly specification (`h=24`, `p=12`) to U.S. industrial production (`INDPRO` from `:fred_md`):
 
 ```@example ham_flt
+md = load_example(:fred_md)
+raw_ip_m = log.(filter(isfinite, md[:, "INDPRO"]))[end-299:end]
+y_ip_m = 100.0 .* (raw_ip_m .- mean(raw_ip_m))
+
 ham_ip = filter_hamilton(y_ip_m; h=24, p=12)
 report(ham_ip)
 ```
@@ -84,6 +81,7 @@ While `h=8, p=4` targets standard two-year business-cycle fluctuations, lengthen
 
 ```@example ham_flt
 ham_gdp12 = filter_hamilton(y_gdp; h=12, p=4)
+fig = plot_result(ham_gdp; original=y_gdp)
 report(ham_gdp12)
 ```
 
@@ -106,10 +104,10 @@ report(tf_ham)
 Because [`filter_hamilton`](@ref) consumes ``h + p - 1`` initial observations, [`apply_filter`](@ref) trims every column of a [`TimeSeriesData`](@ref) container to the shared `valid_range = (h + p):T_obs` automatically, keeping dates synchronized for downstream VAR or local-projection estimation:
 
 ```@example ham_flt
-qd_sub   = dropna(qd[:, ["GDPC1", "INDPRO"]])
+qd_sub = dropna(qd[:, ["GDPC1", "INDPRO"]])
 raw_pair = log.(to_matrix(qd_sub))
-qd_log   = TimeSeriesData(100.0 .* (raw_pair .- mean(raw_pair; dims=1));
-                          varnames=["log_GDP", "log_IP"], dates=qd_sub.dates)
+qd_log = TimeSeriesData(100.0 .* (raw_pair .- mean(raw_pair; dims=1));
+                        varnames=["log_GDP", "log_IP"], dates=qd_sub.dates)
 qd_ham = apply_filter(qd_log, :hamilton; component=:cycle, h=8, p=4)
 report(filter_hamilton(qd_log[:, "log_IP"]; h=8, p=4))
 ```

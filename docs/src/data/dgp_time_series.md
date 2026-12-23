@@ -2,11 +2,6 @@
 
 The univariate time-series simulation suite generates reproducible ground-truth samples across ARIMA and seasonal SARIMA ([`dgp_arima`](@ref)), trend-cycle decompositions ([`dgp_trend_cycle`](@ref)), spectral peaks and lagged transfer pairs ([`dgp_ar2_peak`](@ref), [`dgp_lagged_pair`](@ref), [`true_arma_spectrum`](@ref)), linear state-space models ([`dgp_state_space`](@ref)), unit-root hypothesis-test pairs ([`dgp_unit_root_pair`](@ref)), conditional and stochastic volatility ([`dgp_garch_family`](@ref), [`dgp_sv`](@ref)), MIDAS regressions ([`dgp_midas`](@ref)), and regime-switching processes ([`dgp_regime_switching`](@ref)). Every generator takes an explicit `rng::AbstractRNG` (or integer `seed`), discards stationary burn-in draws, and returns exact population parameters and latent paths.
 
-```@setup dgp_ts
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -40,6 +35,8 @@ dgp_regime_switching(rng; kind=:ms, T=600, burn=100, mu=(-1.0, 3.0), phi=0.4,
 Simulate a stationary ARMA(1, 1) process (`phi = [0.65]`, `theta = [0.30]`, `sigma = 1.0`) with reproducible `Xoshiro` seeding and verify parameter recovery via `estimate_arma`:
 
 ```@example dgp_ts
+using MacroEconometricModels, Random
+rng = Xoshiro(2026)
 sim_arma = dgp_arima(rng; phi=[0.65], theta=[0.30], sigma=1.0, T=400, burn=200)
 fit_arma = estimate_arma(sim_arma.y, 1, 1)
 report(fit_arma)

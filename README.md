@@ -23,21 +23,9 @@
 
 ---
 
-## Star History
-
-<a href="https://www.star-history.com/?repos=friedmanjp%2Fmacroeconometricmodels.jl&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=friedmanjp/macroeconometricmodels.jl&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=friedmanjp/macroeconometricmodels.jl&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=friedmanjp/macroeconometricmodels.jl&type=date&legend=top-left" />
- </picture>
-</a>
-
----
-
 ## Installation
 
-**MacroEconometricModels.jl** `v2.1.4` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.2.0` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -209,7 +197,7 @@ OccBin Piecewise-Linear Solution
   Variables                      4
   Horizon           16 (h = 0..15)
   Binding periods                5
-  Max deviation            4.75805
+  Max deviation             4.7580
 ```
 
 <picture>
@@ -436,6 +424,19 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
 
 ## Features
 
+### Data Architecture and Imputation
+
+- **Unified Data Containers and Tabular Interoperability**
+  - Observation-major time-series, longitudinal panel, cross-sectional survey (with observation labels and survey weights), and accounting-validated input-output containers with calendar-interval slicing and tabular interoperability
+- **Reversible Transformation Pipelines**
+  - Composable reversible data transformation pipelines (z-score, demean, min-max, interquartile, and median-absolute-deviation scaling, polynomial and broken-trend detrending, base-period index rebasing, and McCracken–Ng stationarity codes) reconstructing levels, confidence intervals, and impulse-response Jacobians
+- **Temporal Operators, Frequency Conversion, and Alignment**
+  - Gap- and entity-safe lags, leads, differences, annualized and year-over-year growth rates, rolling moments and correlations, temporal frequency aggregation, and econometric temporal disaggregation (Denton, Denton–Cholette, Chow–Lin, Fernández, and Litterman) alongside mixed-frequency calendar alignment and ragged-edge utilities
+- **Cross-Sectional and Longitudinal Panel Preprocessing**
+  - Cross-sectional dummy encoding, interactions, orthogonal polynomials, and survey-weighted quantile binning; longitudinal structural panel balancing, cross-container collapsing, unbalanced two-way high-dimensional fixed-effects demeaning, Arellano–Bover forward orthogonal deviations, Mundlak correlated-random-effects means, and staggered event-time builders
+- **Outlier Screening, Missingness Diagnostics, and Imputation**
+  - McCracken–Ng outlier screening and winsorization, structured missingness taxonomy, Little (1988) multivariate MCAR testing, unified domain- and edge-safe single imputation across curve and state-space Kalman smoothers, dynamic factor and EM-PCA models, predictive mean matching and chained equations (MICE), and nuclear-norm panel matrix completion (Athey et al. 2021), plus stochastic multiple imputation, Rubin (1987) and Barnard–Rubin (1999) small-sample pooling, and Li, Raghunathan, and Rubin (1991) joint Wald F-tests
+
 ### Univariate Time Series
 
 - **Trend-Cycle Decomposition Filters**
@@ -449,7 +450,7 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
   - Fractionally integrated ARFIMA alongside semiparametric Geweke and Porter-Hudak (1983) log-periodogram and Robinson (1995) local Whittle long-memory estimators
 - **Linear-Gaussian State-Space and Unobserved Components**
   - Prediction-error-decomposition Kalman MLE and Rauch–Tung–Striebel smoothing for arbitrary parameterized linear-Gaussian state-space systems (Harvey 1989; Durbin and Koopman 2012)
-  - Structural unobserved-components models (local level, local linear trend) and random-walk time-varying-parameter (TVP) regression
+  - Structural unobserved-components models (local level, local linear trend, and Harvey 1989 Basic Structural Model with seasonal states), random-walk time-varying-parameter (TVP) regression, and Durbin and Koopman (2002) exact mean-correction state-space simulation smoothing
 - **Conditional Heteroskedasticity (ARCH and GARCH Family)**
   - GARCH (Bollerslev 1986), EGARCH (Nelson 1991), and GJR-GARCH (Glosten, Jagannathan, and Runkle 1993) with normal, Student-t, and GED innovations; Gaussian QMLE for ARCH (Engle 1982), APARCH (Ding, Granger, and Engle 1993), IGARCH (Engle and Bollerslev 1986), and Component-GARCH (Engle and Lee 1999), all with Bollerslev–Wooldridge robust standard errors
   - Gaussian QMLE long-memory FIGARCH (Baillie, Bollerslev, and Mikkelsen 1996), FIEGARCH (Bollerslev and Mikkelsen 1996), and mixed-frequency GARCH-MIDAS (Engle, Ghysels, and Sohn 2013), paired with news impact curves, Engle and Ng (1993) sign-bias tests, and Nyblom (1989) stability tests
@@ -549,11 +550,12 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
 - **Policy Counterfactuals**
   - McKay and Wolf (2023) sufficient-statistics rule counterfactuals and optimal-policy projections (pegs, Taylor rules, NGDP/AIT targeting)
   - Barnichon and Mesters (2023) Optimal Policy Perturbations (OPP) with ZLB constraints and confidence sets, plus Caravello, McKay, and Wolf (2025) structural model banks, behavioral menus, and posterior model averaging
+  - Leeper and Zha (2003) modesty diagnostics, Sims and Zha (1998) and Bernanke, Gertler, and Watson (1997) versus McKay and Wolf (2023) Lucas expectations-wedge decompositions, Hebden and Winkler (2024) active-set linear-complementarity Zero Lower Bound paths, and heterogeneous-agent sequence-space and empirical SVAR/LP counterfactual adapters
 
 ### Regression Econometrics
 
 - **Linear and Instrumental-Variables Regression**
-  - OLS and WLS (`estimate_reg`) with HC0–HC3 heteroskedasticity-robust, one-way cluster-robust, and Conley spatial-temporal HAC covariance (White 1980; MacKinnon and White 1985) and VIF diagnostics (multi-way cluster-robust covariance is supported in panel regression via `estimate_panel_reg`)
+  - OLS and WLS with HC0–HC3 heteroskedasticity-robust, one-way cluster-robust, and Conley spatial-temporal HAC covariance (White 1980; MacKinnon and White 1985) and VIF diagnostics (multi-way cluster-robust covariance is supported in panel regression)
   - 2SLS, LIML, Fuller (1977) modified LIML, and k-class IV estimators with first-stage F-statistics, Anderson–Rubin weak-IV sets, and Sargan–Hansen overidentification tests
 - **Simultaneous Equation Systems**
   - Feasible and iterated GLS for Seemingly Unrelated Regressions (SUR; Zellner 1962) with McElroy (1977) system R-squared, and Three-Stage Least Squares (3SLS; Zellner and Theil 1962)
@@ -619,11 +621,11 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
 
 ### Bundled Benchmark Datasets
 
-Thirteen ready-to-use offline datasets included out of the box (see [DATA_LICENSES.md](DATA_LICENSES.md)):
+Twenty ready-to-use offline datasets included out of the box (23 loader keys; see [DATA_LICENSES.md](DATA_LICENSES.md)):
 
-- **Macroeconomic Time Series**: FRED-MD (114 US federal public-domain monthly series; McCracken and Ng 2016), FRED-QD (226 US federal public-domain quarterly series; McCracken and Ng 2020), US monetary-policy shocks, Johansen–Juselius Danish money demand, Hamilton (1989) US GNP, and Nile river flow
-- **Longitudinal Panels**: Penn World Table 10.01 (CC-BY-4.0; Feenstra, Inklaar, and Timmer 2015), Acemoglu et al. (2019) democracy-growth panel, Callaway and Sant'Anna (2021) county minimum-wage panel, and Grunfeld (1958) firm investment panel
-- **Cross-Section and Input-Output**: Mroz (1987) labor-supply cross-section, Brownlee stack-loss data, and Miller and Blair (2009) input-output table
+- **Macroeconomic Time Series**: FRED-MD (114 US federal public-domain monthly series; McCracken and Ng 2016), FRED-QD (226 US federal public-domain quarterly series; McCracken and Ng 2020), Federal Reserve Board H.10/H.15 daily foreign-exchange rates and Treasury yields, US Census and BEA not-seasonally-adjusted monthly retail sales, housing starts, and quarterly real GDP, US monetary-policy shocks (McKay and Wolf 2023), Johansen–Juselius Danish money demand, Hamilton (1989) US GNP, and Nile river flow
+- **Longitudinal Panels**: Penn World Table 10.01 (CC-BY-4.0; Feenstra, Inklaar, and Timmer 2015), Acemoglu et al. (2019) democracy-growth panel, Callaway and Sant'Anna (2021) county minimum-wage panel, BLS National Longitudinal Survey of Young Women wage panel, and Grunfeld (1958) firm investment panel
+- **Cross-Section and Input-Output**: Mroz (1987) labor-supply cross-section, Brownlee stack-loss data, Ludwig and Miller (2007) Head Start regression-discontinuity county benchmark, US Census County Business Patterns and Gazetteer spatial establishment cross-section (paired with BEA and BLS county accounts), US BEA 15-sector 2017 and 2022 input-output accounts with BLS employment and EPA carbon satellites, 5-region World Input-Output Database multi-regional accounts (CC-BY-4.0; Timmer et al. 2015), and Miller and Blair (2009) two-sector illustrative input-output table
 
 ---
 

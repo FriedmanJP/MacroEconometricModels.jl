@@ -17,8 +17,11 @@ mf_irf      = irf(mf, horizon; kwargs...)
 
 ## Quick Start
 
-```@setup mfvar_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a monthly/quarterly Mixed-Frequency BVAR combining standardized monthly US industrial production growth with end-of-quarter CPI inflation observations (`aggregation=:stock`) from FRED-MD [mccracken_ng2016](@cite), and inspect the posterior summary:
+
+```@example mfvar_page
+using MacroEconometricModels, Random, Statistics
+
 rng = Xoshiro(20260405)
 md = load_example(:fred_md)
 raw = to_matrix(dropna(apply_tcode(md[:, ["INDPRO", "CPIAUCSL"]])))
@@ -29,11 +32,7 @@ Y_mf = copy(Y_hf)
 for t in 1:size(Y_mf, 1)
     t % 3 != 0 && (Y_mf[t, 2] = NaN)
 end
-```
 
-Estimate a monthly/quarterly Mixed-Frequency BVAR combining standardized monthly US industrial production growth with end-of-quarter CPI inflation observations (`aggregation=:stock`) from FRED-MD [mccracken_ng2016](@cite), and inspect the posterior summary:
-
-```@example mfvar_page
 mf_post = estimate_mfvar(Y_mf, 1; low_freq=[2], freq_ratio=3,
                          aggregation=:stock, n_draws=1800, burnin=500,
                          varnames=["IP_Monthly", "CPI_Quarterly"], rng=rng)

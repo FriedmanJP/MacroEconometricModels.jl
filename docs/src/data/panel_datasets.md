@@ -2,24 +2,6 @@
 
 Twelve longitudinal panel, microeconometric cross-section, and official input-output benchmarks ship directly inside **MacroEconometricModels.jl** via [`load_example`](@ref): five panels (`:pwt`, `:ddcg`, `:mpdta`, `:grunfeld`, `:nls_wages`), four cross-sections (`:head_start_rd`, `:us_counties`, `:mroz`, `:stackloss`), two primary official IO/MRIO tables (`:bea_io` for `2017`/`2022` and `:wiod_mrio` for global trade), plus the legacy pedagogical two-sector fixture `:wiot`. All symbols return typed containers pre-populated with metadata, accounting extensions, and verified AEA citations.
 
-```@setup panel_data_ds
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-
-pwt = load_example(:pwt)
-ddcg = load_example(:ddcg)
-mpdta = load_example(:mpdta)
-grunfeld = load_example(:grunfeld)
-nls = load_example(:nls_wages)
-head_start = load_example(:head_start_rd)
-counties = load_example(:us_counties)
-mroz = load_example(:mroz)
-stackloss = load_example(:stackloss)
-bea22 = load_example(:bea_io)
-bea17 = load_example(:bea_io; year=2017)
-wiod = load_example(:wiod_mrio)
-```
-
 ## Syntax
 
 ```julia
@@ -52,16 +34,20 @@ panel_summary(pwt);  describe_data(counties);  refs(wiod; format=get_display_bac
 Inspect the **US BEA 15-Sector Input-Output Accounts** (`:bea_io`, 2022 default [bea_io2024](@cite)) and the **WIOD Global MRIO** (`:wiod_mrio` [timmer_etal2015](@cite)):
 
 ```@example panel_data_ds
+using MacroEconometricModels
+bea22 = load_example(:bea_io)
 report(bea22)
 ```
 
 ```@example panel_data_ds
+wiod = load_example(:wiod_mrio)
 report(wiod)
 ```
 
 Check the longitudinal panel layout of the BLS **National Longitudinal Survey of Young Women** (`:nls_wages` [bls_nls_yw](@cite)):
 
 ```@example panel_data_ds
+nls = load_example(:nls_wages)
 report(panel_summary(nls))
 ```
 
@@ -114,10 +100,12 @@ report(export_decomposition(wiod, "CHN"))
 Three US federal public-domain micro datasets anchor panel IV, RD, count, and spatial inference: `:nls_wages` covers six non-consecutive survey waves (`1980, 1982, 1983, 1985, 1987, 1988`) with strictly time-invariant `educ` and `black` for Hausman–Taylor identification [hausman_taylor1981](@cite); `:head_start_rd` tracks `639` counties around the `59.1984%` 1960 Census poverty cutoff with both sharp eligibility (`assist`) and continuous 1968 NARA outlays (`hs_spend_68`) [ludwig_miller2007](@cite); and `:us_counties` merges Census CBP establishment counts, Gazetteer centroid `(lat, lon)`, BEA population and income, BLS unemployment, and `state_fips` clusters [census_cbp_bea_bls](@cite):
 
 ```@example panel_data_ds
+head_start = load_example(:head_start_rd)
 report(describe_data(head_start[:, ["povrate60", "mort_hs", "mort_injury", "assist", "hs_spend_68"]]))
 ```
 
 ```@example panel_data_ds
+counties = load_example(:us_counties)
 report(describe_data(counties))
 ```
 
@@ -126,10 +114,12 @@ report(describe_data(counties))
 The Penn World Table (`:pwt`), democracy-and-growth panel (`:ddcg`), county minimum-wage panel (`:mpdta`), firm investment panel (`:grunfeld`), PSID labor-supply extract (`:mroz`), and plant runs (`:stackloss`) remain available for growth, staggered DiD, SUR/3SLS, Heckman selection, and robust estimation:
 
 ```@example panel_data_ds
+pwt = load_example(:pwt)
 report(panel_summary(pwt))
 ```
 
 ```@example panel_data_ds
+mroz = load_example(:mroz)
 report(describe_data(mroz[:, ["inlf", "hours", "educ", "exper", "wage", "lwage"]]))
 ```
 

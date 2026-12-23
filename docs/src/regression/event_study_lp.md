@@ -24,15 +24,11 @@ lp = estimate_did_lp(pd, outcome, treatment;
 
 ## Quick Start
 
-```@setup eslp_did
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260510)
-ddcg = load_example(:ddcg)
-```
-
 Load the Acemoglu, Naidu, Restrepo, and Robinson (2019) democracy–GDP panel (`load_example(:ddcg)`: 184 countries observed from 1960 to 2010 with log GDP per capita `y` and binary democracy status `dem`; [acemoglu_naidu_restrepo_robinson2019](@cite)), and estimate the dynamic effect of democratization with LP-DiD ([dube_girardi_jorda_taylor2023](@cite)) including pooled post-treatment aggregation:
 
 ```@example eslp_did
+using MacroEconometricModels
+ddcg = load_example(:ddcg)
 lp_dem = estimate_did_lp(ddcg, :y, :dem;
                          leads=4, horizon=6, y_lags=2,
                          post_pooled=(0, 6))
@@ -75,6 +71,7 @@ lp_rw = estimate_did_lp(ddcg, :y, :dem;
                         leads=3, horizon=5, y_lags=2,
                         reweight=true, balanced_composition=true,
                         pre_pooled=(-3, -2), post_pooled=(0, 5))
+fig = plot_result(es_dem)
 report(lp_rw)
 ```
 

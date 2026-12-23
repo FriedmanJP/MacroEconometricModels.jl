@@ -67,6 +67,18 @@ KalmanSmootherResult{T}(
     log_likelihood, nothing,
 )
 
+KalmanSmootherResult(
+    smoothed_states::Matrix{T}, smoothed_covariances::Array{T,3}, smoothed_shocks::Matrix{T},
+    filtered_states::Matrix{T}, filtered_covariances::Array{T,3},
+    predicted_states::Matrix{T}, predicted_covariances::Array{T,3},
+    log_likelihood::T,
+) where {T<:AbstractFloat} = KalmanSmootherResult{T}(
+    smoothed_states, smoothed_covariances, smoothed_shocks,
+    filtered_states, filtered_covariances,
+    predicted_states, predicted_covariances,
+    log_likelihood, nothing,
+)
+
 # =============================================================================
 # Smoother — Public API (T_obs × n_obs) & internal RTS kernel (n_obs × T_obs)
 # =============================================================================

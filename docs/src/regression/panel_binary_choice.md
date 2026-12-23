@@ -23,9 +23,10 @@ me = marginal_effects(m_logit; conf_level=0.90, n_quadrature=12)
 
 ## Quick Start
 
-```@setup panel_bin
-using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
+Fit Chamberlain conditional fixed-effects logit (`model=:fe`) and random-effects logit (`model=:re`) for union membership (`union`) on the balanced BLS National Longitudinal Survey of Young Women panel (`load_example(:nls_wages)`: `320` women across `6` waves, 1980–1988, `98` union switchers; [bls_nls_yw](@cite)), then compute average marginal effects:
 
+```@example panel_bin
+using MacroEconometricModels, DataFrames, Statistics
 nls = load_example(:nls_wages)
 pd_nls = let df_nls = DataFrame(nls.data, nls.varnames)
     df_nls.id = nls.group_id
@@ -35,16 +36,12 @@ pd_nls = let df_nls = DataFrame(nls.data, nls.varnames)
     df_nls.educ_c = df_nls.educ .- 12.0
     xtset(df_nls, :id, :year)
 end
-```
-
-Fit Chamberlain conditional fixed-effects logit (`model=:fe`) and random-effects logit (`model=:re`) for union membership (`union`) on the balanced BLS National Longitudinal Survey of Young Women panel (`load_example(:nls_wages)`: `320` women across `6` waves, 1980–1988, `98` union switchers; [bls_nls_yw](@cite)), then compute average marginal effects:
-
-```@example panel_bin
 tv_covs = [:lwage, :tenure_10, :hours_10, :married]
 m_fe = estimate_panel_logit(pd_nls, :union, tv_covs; model=:fe)
 m_re = estimate_panel_logit(pd_nls, :union, tv_covs; model=:re, n_quadrature=12)
 me_re = marginal_effects(m_re; n_quadrature=12)
 report(m_fe)
+report(m_re)
 report(me_re)
 ```
 

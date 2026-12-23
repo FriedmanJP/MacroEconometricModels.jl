@@ -17,18 +17,17 @@ cfc  = conditional_forecast(post::BVARPosterior, conditions, h; Q=nothing,
 
 ## Quick Start
 
-```@setup cfc_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Condition the quarterly US monetary VAR from [mckay_wolf2023](@citet) on a 4-quarter monetary tightening path raising the federal funds rate by 50 basis points above its terminal level, and display the conditional projection:
+
+```@example cfc_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260403)
 mp = load_example(:mp_shocks)
 us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 var_fit = estimate_var(us_mp, 2)
 ffr_last = to_matrix(us_mp)[end, 3]
-```
 
-Condition the quarterly US monetary VAR from [mckay_wolf2023](@citet) on a 4-quarter monetary tightening path raising the federal funds rate by 50 basis points above its terminal level, and display the conditional projection:
-
-```@example cfc_page
 conds_hard = [forecast_condition("ffr", h, ffr_last + 0.50) for h in 1:4]
 cfc_hard = conditional_forecast(var_fit, conds_hard, 8; n_sim=400, rng=rng)
 report(cfc_hard)

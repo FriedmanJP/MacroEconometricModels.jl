@@ -22,38 +22,20 @@ m_rid = estimate_ridge(cs, depvar, indepvars; intercept=false, select=:cv)
 
 ## Quick Start
 
-```@setup penalized_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Fit a BIC-tuned LASSO wage-prediction model and a 10-fold cross-validated elastic-net model (`alpha = 0.5`) across 12 candidate covariates in the Mroz [mroz1987](@cite) working-women sample:
+
+```@example penalized_ex
+using MacroEconometricModels, Random
 rng = Xoshiro(20260504)
 mroz = load_example(:mroz)
 mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
 pred_cols = [:educ, :exper, :expersq, :age, :kidslt6, :kidsge6,
              :city, :unem, :motheduc, :fatheduc, :huseduc, :nwifeinc]
-
-# Balanced 14-series FRED-MD panel (1959-03 to 2025-05) for 1-month-ahead forecasting
-fmd = load_example(:fred_md)
-macro_cols = ["INDPRO", "UNRATE", "PAYEMS", "HOUST", "M2SL", "FEDFUNDS", "GS10",
-              "T10YFFM", "WPSFD49207", "PPICMM", "CES0600000008", "CUMFNS",
-              "AWHMAN", "EXJPUSx"]
-fmd_tr = apply_tcode(fmd[1:798, macro_cols])
-X_macro = fmd_tr.data[1:(end - 1), :]
-y_cpi = 1200.0 .* diff(log.(fmd[3:798, "CPIAUCSL"]))
-y_ip  = 100.0 .* diff(log.(fmd[3:798, "INDPRO"]))
-```
-
-Fit a BIC-tuned LASSO wage-prediction model across 12 candidate covariates in the Mroz [mroz1987](@cite) working-women sample:
-
-```@example penalized_ex
 m_las = estimate_lasso(mroz_w, :lwage, pred_cols; select=:bic, nlambda=60)
-report(m_las)
-```
-
-Fit an elastic-net model (`alpha = 0.5`) tuned by 10-fold cross-validation on the same covariate set:
-
-```@example penalized_ex
 m_en = estimate_elastic_net(mroz_w, :lwage, pred_cols;
                             alpha=0.5, select=:cv, nfolds=10, nlambda=60,
                             rng=rng)
+report(m_las)
 report(m_en)
 ```
 
@@ -96,6 +78,14 @@ Standard LASSO shrinks large active coefficients by the same soft-threshold bias
 Apply BIC-tuned adaptive post-LASSO to one-month-ahead forecasting of annualized US CPI inflation using 14 stationary lagged indicators from FRED-MD (`1959-04` through `2025-06`, ``T = 795``; [mccracken_ng2016](@cite)):
 
 ```@example penalized_ex
+# Balanced 14-series FRED-MD panel (1959-03 to 2025-05) for 1-month-ahead forecasting
+fmd = load_example(:fred_md)
+macro_cols = ["INDPRO", "UNRATE", "PAYEMS", "HOUST", "M2SL", "FEDFUNDS", "GS10",
+              "T10YFFM", "WPSFD49207", "PPICMM", "CES0600000008", "CUMFNS",
+              "AWHMAN", "EXJPUSx"]
+fmd_tr = apply_tcode(fmd[1:798, macro_cols])
+X_macro = fmd_tr.data[1:(end - 1), :]
+y_cpi = 1200.0 .* diff(log.(fmd[3:798, "CPIAUCSL"]))
 m_adap = estimate_lasso(y_cpi, X_macro; select=:bic, nlambda=50,
                         adaptive=true, adaptive_gamma=1.0, post=true,
                         varnames=macro_cols, depvar="cpi_infl")
@@ -109,6 +99,7 @@ Adaptive post-LASSO concentrates the predictive model on the strongest price, co
 For ordered time-series forecasting where random k-fold shuffling would leak future observations into training folds, select `cv = :timeseries` for expanding-window block validation. Forecast monthly US industrial production growth one month ahead from the same 14 lagged FRED-MD indicators:
 
 ```@example penalized_ex
+y_ip = 100.0 .* diff(log.(fmd[3:798, "INDPRO"]))
 m_ts = estimate_elastic_net(y_ip, X_macro; alpha=0.75, select=:cv,
                             cv=:timeseries, nfolds=5, nlambda=40,
                             varnames=macro_cols, depvar="ip_growth")

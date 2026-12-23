@@ -36,7 +36,9 @@ audit = compare_dsge_svar_irf(sol_or_sys, 4, 16)
 
 ## Quick Start
 
-```@setup dsge_var
+Profile the closed-form Normal–Inverse-Wishart marginal data density across prior weights ``\lambda`` using `select_dsge_var_lambda` on demeaned US quarterly data (`GDPC1` growth, annualized `GDPCTPI` inflation, and `FEDFUNDS`, 1984Q1–2007Q4) with four VAR lags, then draw from the conjugate DSGE-VAR(``\hat{\lambda}``) posterior at the marginal-likelihood optimum (`lambda = :auto`):
+
+```@example dsge_var
 using MacroEconometricModels, Random
 
 nk_dv = @model DNS2004NK begin
@@ -88,18 +90,10 @@ ts_dv, _ = demean_data(TimeSeriesData(Y_raw;
                                       dates=dts_dv,
                                       frequency=Quarterly))
 Y_dv = to_matrix(ts_dv)
-```
 
-Profile the closed-form Normal–Inverse-Wishart marginal data density across prior weights ``\lambda`` using `select_dsge_var_lambda` on demeaned US quarterly data (`GDPC1` growth, annualized `GDPCTPI` inflation, and `FEDFUNDS`, 1984Q1–2007Q4) with four VAR lags:
-
-```@example dsge_var
 prof_dv = select_dsge_var_lambda(sol_dv, Y_dv, 4; observables=[:dy_q, :pi_ann, :R_ann])
 report(prof_dv)
-```
 
-Draw from the conjugate DSGE-VAR(``\hat{\lambda}``) posterior at the marginal-likelihood optimum (`lambda = :auto`) and inspect the posterior summary:
-
-```@example dsge_var
 post_dv = estimate_dsge_var(sol_dv, Y_dv, 4; lambda=:auto,
                             observables=[:dy_q, :pi_ann, :R_ann],
                             n_draws=400, dates=dts_dv, rng=Xoshiro(202609))
@@ -153,9 +147,7 @@ Evaluating `irf` on `post_dv` applies the DSGE-QR rotation ``B_0^{(s)} = L_u^{(s
 ```@example dsge_var
 ir_dv = irf(post_dv, 12; method=:dsge_qr, rng=Xoshiro(303))
 report(ir_dv)
-```
 
-```@example dsge_var
 fc_dv = forecast(post_dv, 8; rng=Xoshiro(404))
 report(fc_dv)
 ```

@@ -2,25 +2,6 @@
 
 Publication-grade statistical graphics across every econometric model, test, filter, and data container in **MacroEconometricModels.jl** enter through one generic verb, `plot_result`, backed by offline vendored D3.js v7 HTML and an immutable pure-Julia Scene IR (`PX`) [tufte2001](@cite). This page documents `plot_result`, `PlotOutput`, interactive browser display (`display_plot`), variable and shock selection, multi-view dispatch, domain-adaptive visual profiles, and CVD-validated light and dark palettes.
 
-```@setup inf_plot
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202616)
-
-# Empirical US monetary VAR(2) + IRF for dynamic plotting
-mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-var_m = estimate_var(mp, 2)
-irf_res = irf(var_m, 10; ci_method=:bootstrap, n_boot=40, seed=2026)
-
-# Empirical Grunfeld corporate investment OLS model for 4-panel diagnostics
-grun = load_example(:grunfeld)
-grun_cs = CrossSectionData(to_matrix(grun); varnames=grun.varnames)
-reg_m = estimate_reg(grun_cs, :invest, [:value, :capital]; cov_type=:hc3)
-
-# US BEA 15-sector 2022 Input-Output accounts for Leontief heatmap
-io_data = load_example(:bea_io)
-leontief_m = leontief(io_data)
-```
-
 ## Syntax
 
 ```julia
@@ -42,6 +23,11 @@ display_plot(plots::Union{AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}};
 Estimate and summarize the US monetary VAR(2) impulse response before constructing its interactive `PlotOutput`:
 
 ```@example inf_plot
+using MacroEconometricModels, DataFrames
+
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+var_m = estimate_var(mp, 2)
+irf_res = irf(var_m, 10; ci_method=:bootstrap, n_boot=40, seed=2026)
 report(irf_res)
 ```
 
@@ -49,22 +35,25 @@ Generate a single-slice `PlotOutput` selecting variable `"infl"` and shock `"ffr
 
 ```@example inf_plot
 p_irf = plot_result(irf_res; var="infl", shock="ffr")
-DataFrame(Artifact = ["Standalone HTML (html)", "Notebook fragment (fragment)", "Scene IR attached"],
-          Metric = ["$(ncodeunits(p_irf.html)) bytes",
-                    "$(ncodeunits(p_irf.fragment)) bytes",
-                    string(p_irf.spec !== nothing)],
-          Offline_Clean = [startswith(p_irf.html, "<!DOCTYPE html>"),
-                           !occursin("<!DOCTYPE html>", p_irf.fragment),
-                           !occursin("cdn.", p_irf.html)])
+report(DataFrame(Artifact = ["Standalone HTML (html)", "Notebook fragment (fragment)", "Scene IR attached"],
+                 Metric = ["$(ncodeunits(p_irf.html)) bytes",
+                           "$(ncodeunits(p_irf.fragment)) bytes",
+                           string(p_irf.spec !== nothing)],
+                 Offline_Clean = [startswith(p_irf.html, "<!DOCTYPE html>"),
+                                  !occursin("<!DOCTYPE html>", p_irf.fragment),
+                                  !occursin("cdn.", p_irf.html)]))
 ```
 
 Render a four-panel OLS diagnostic exhibit on the Grunfeld investment regression via `view = :diagnostics`:
 
 ```@example inf_plot
+grun = load_example(:grunfeld)
+grun_cs = CrossSectionData(to_matrix(grun); varnames=grun.varnames)
+reg_m = estimate_reg(grun_cs, :invest, [:value, :capital]; cov_type=:hc3)
 p_reg = plot_result(reg_m; view=:diagnostics)
-DataFrame(View = [":diagnostics (4-panel OLS suite)"],
-          HTML_Bytes = [ncodeunits(p_reg.html)],
-          Has_Scene_IR = [p_reg.spec !== nothing])
+report(DataFrame(View = [":diagnostics (4-panel OLS suite)"],
+                 HTML_Bytes = [ncodeunits(p_reg.html)],
+                 Has_Scene_IR = [p_reg.spec !== nothing]))
 ```
 
 ## Model Specification
@@ -111,7 +100,9 @@ Cross-sectional and regression diagnostic exhibits default to an open L-spine wi
 Wherever a result stores variable or shock names, `var`, `shock`, and `vars` accept both 1-based integer indices and `String` labels, bounds-checking inputs with clear `ArgumentError` messages. Passing `save_path` writes the file via `save_plot` while still returning `PlotOutput` without launching a browser:
 
 ```@example inf_plot
-mktempdir() do d
+io_data = load_example(:bea_io)
+leontief_m = leontief(io_data)
+plot_summary = mktempdir() do d
     out_html = joinpath(d, "irf_slice.html")
     p_slice = plot_result(irf_res; var=1, shock=3, title="Output Gap Response to Policy Rate",
                           save_path=out_html)
@@ -121,6 +112,7 @@ mktempdir() do d
               File_Written = [isfile(out_html), true],
               HTML_Bytes = [ncodeunits(p_slice.html), ncodeunits(p_mat.html)])
 end
+report(plot_summary)
 ```
 
 ### Color-Vision-Deficiency Validated Palettes

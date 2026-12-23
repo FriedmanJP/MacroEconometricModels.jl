@@ -27,7 +27,9 @@ m_ri = estimate_ri_logit(choices, menu_attributes, env_id; state_id=nothing,
 
 ## Quick Start
 
-```@setup mlogit_ex
+Estimate an unordered multinomial logit across four labor-supply regimes (`0`, `1–999`, `1000–1999`, `2000+` annual hours) in the Mroz [mroz1987](@cite) dataset:
+
+```@example mlogit_ex
 using MacroEconometricModels, LinearAlgebra, Statistics
 mroz = load_example(:mroz)
 n_mroz = mroz.N_obs
@@ -35,11 +37,7 @@ supply = [h == 0 ? 1 : h < 1000 ? 2 : h < 2000 ? 3 : 4 for h in mroz[:, "hours"]
 X_ml = hcat(ones(n_mroz), mroz[:, "nwifeinc"], mroz[:, "educ"],
             mroz[:, "exper"], mroz[:, "kidslt6"])
 vn_ml = ["const", "nwifeinc", "educ", "exper", "kidslt6"]
-```
 
-Estimate an unordered multinomial logit across four labor-supply regimes (`0`, `1–999`, `1000–1999`, `2000+` annual hours) in the Mroz [mroz1987](@cite) dataset:
-
-```@example mlogit_ex
 m_ml = estimate_mlogit(supply, X_ml; cov_type=:hc1, varnames=vn_ml, depvar="supply")
 report(m_ml)
 ```
@@ -90,11 +88,9 @@ Unlike ordered logit, multinomial logit permits every covariate to exert distinc
 
 ```@example mlogit_ex
 me_ml = marginal_effects(m_ml; conf_level=0.90)
-report(me_ml)
-```
-
-```@example mlogit_ex
 iia_ml = test_hausman_iia(m_ml; omit_category=2)
+fig = plot_result(m_ml)
+report(me_ml)
 report(iia_ml)
 ```
 

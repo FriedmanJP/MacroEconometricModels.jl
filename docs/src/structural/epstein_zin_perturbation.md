@@ -2,11 +2,6 @@
 
 Recursive Epstein–Zin–Weil preferences decouple relative risk aversion ``\gamma`` from the elasticity of intertemporal substitution ``\psi``, allowing higher-order perturbation solutions of macro-finance DSGE models to match equity risk premia, low risk-free rates, and upward-sloping nominal yield curves without distorting macroeconomic quantities [epstein_zin1989, weil1989, bansal_yaron2004](@cite). **MacroEconometricModels.jl** compiles declarative `EpsteinZin` preferences into overflow-free log-normalized certainty-equivalent equations using `expm1_div`, accelerates large second- and third-order tensor assembly through sparse per-equation automatic differentiation, computes exact stochastic (risky) steady states (`stochastic_steady_state`) and risky-steady-state impulse responses (`irf(...; from=:stochastic_ss)`), and evaluates macro-finance and yield-curve diagnostics (`asset_pricing_moments`).
 
-```@setup ez_pert
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -39,9 +34,12 @@ apm  = asset_pricing_moments(sol3; sdf=nothing, risk_free=nothing,
 
 ## Quick Start
 
-Author the [caldara_etal2012](@citet) recursive-preference real business cycle economy (`γ = 40.0, ψ = 1.5`) directly using `@optimize recursive=EpsteinZin(...)`, solve to third order, and report the precautionary shift between deterministic and stochastic steady states:
+Author the [caldara_etal2012](@citet) recursive-preference real business cycle economy (`γ = 40.0, ψ = 1.5`) directly using `@optimize recursive=EpsteinZin(...)`, solve to third order, report the precautionary shift between deterministic and stochastic steady states, and compute deterministic impulse responses initialized directly at the risky steady state (`from=:stochastic_ss`):
 
 ```@example ez_pert
+using MacroEconometricModels, Random
+rng = Xoshiro(2026)
+
 e_cal = @model CaldaraEZRBC begin
     @parameters begin
         beta = 0.99; gamma = 40.0; psi = 1.5
@@ -77,11 +75,7 @@ end
 sol_cal = solve(e_cal, Perturbation(; order=3))
 sss_cal = stochastic_steady_state(sol_cal)
 report(sss_cal)
-```
 
-Compute deterministic impulse responses initialized directly at the risky steady state (`from=:stochastic_ss`):
-
-```@example ez_pert
 ir_cal = irf(sol_cal, 8; from=:stochastic_ss)
 report(ir_cal)
 ```

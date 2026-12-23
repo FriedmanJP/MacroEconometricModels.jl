@@ -24,8 +24,11 @@ res_t = test_restrictions(result, zero_mask)
 
 ## Quick Start
 
-```@setup svar_het_page
-using MacroEconometricModels, Dates, LinearAlgebra, Random, Statistics
+Identify ``B_0`` on postwar US real GDP growth (`GDPC1`) and federal funds rate changes (`FEDFUNDS`) from `FRED-QD` [mccracken_ng2020](@cite) across the 1984Q1 Great Moderation volatility break following [rigobon2003](@citet) and [lanne_lutkepohl2008](@citet):
+
+```@example svar_het_page
+using MacroEconometricModels, Dates, Random
+
 rng = Xoshiro(20260416)
 qd = load_example(:fred_qd)
 gm_vars = ["GDPC1", "FEDFUNDS"]
@@ -37,15 +40,6 @@ var_gm = estimate_var(Y_gm, 2; varnames=gm_vars, dates=string.(gm_ts.dates))
 
 # External 1984Q1 Great Moderation regime indicator: 1 = 1960Q1-1983Q4, 2 = 1984Q1-2019Q4
 reg_ind = [Dates.year(d) < 1984 ? 1 : 2 for d in gm_ts.dates]
-
-# One-quarter-lagged annualized GDP-deflator inflation (1959Q4-2019Q3) for smooth transition
-infl_lag_ts = apply_tcode(qd[:, ["GDPCTPI"]], [5])["1959Q4" => "2019Q3", :]
-s_infl = 400.0 .* infl_lag_ts.data[:, 1]
-```
-
-Identify ``B_0`` on postwar US real GDP growth (`GDPC1`) and federal funds rate changes (`FEDFUNDS`) from `FRED-QD` [mccracken_ng2020](@cite) across the 1984Q1 Great Moderation volatility break following [rigobon2003](@citet) and [lanne_lutkepohl2008](@citet):
-
-```@example svar_het_page
 ext_res = identify_external_volatility(var_gm, reg_ind; regimes=2)
 report(ext_res)
 ```
@@ -83,6 +77,7 @@ When regime transition dates are unobserved, `identify_markov_switching` jointly
 ```@example svar_het_page
 ms_res = identify_markov_switching(var_gm; n_regimes=2, n_starts=3,
                                    max_iter=500, rng=rng)
+fig = plot_result(ms_res; view=:regimes)
 report(ms_res)
 ```
 
@@ -114,6 +109,9 @@ Inspect `tvv_res.weak_id` and `tvv_res.id_strength`: on this quarterly US sample
 When volatility shifts gradually along an observable transition variable ``s_t``—here one-quarter-lagged annualized GDP-deflator inflation (`GDPCTPI`)—`identify_smooth_transition` estimates the logistic speed ``\gamma``, threshold ``c``, and regime variance ratios ``\Lambda_2`` simultaneously with ``B_0`` [lutkepohl_netsunajev2017](@cite):
 
 ```@example svar_het_page
+# One-quarter-lagged annualized GDP-deflator inflation (1959Q4-2019Q3) for smooth transition
+infl_lag_ts = apply_tcode(qd[:, ["GDPCTPI"]], [5])["1959Q4" => "2019Q3", :]
+s_infl = 400.0 .* infl_lag_ts.data[:, 1]
 st_res = identify_smooth_transition(var_gm, s_infl; max_iter=500)
 report(st_res)
 ```

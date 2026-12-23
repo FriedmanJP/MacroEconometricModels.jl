@@ -2,34 +2,6 @@
 
 Structural VAR identification assumes that the econometrician can recover the structural shocks of a dynamic stochastic general equilibrium model from current and past histories of a finite set of observables. **MacroEconometricModels.jl** maps linear perturbation and heterogeneous-agent solutions into canonical ABCD state-space form (`to_abcd`), tests Poor Man's Invertibility and Rosenbrock transmission zeros (`check_invertibility`), constructs the steady-state Kalman innovations representation (`innovations_representation`), evaluates finite-horizon shock recoverability (`shock_recoverability`), decomposes finite-lag SVAR truncation distortions (`compare_dsge_svar_irf`), and searches candidate observable subsets for invertible combinations (`search_invertible_observables`).
 
-```@setup abcd_inv
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-lwy = @model LeeperWalkerYangFF linear=true begin
-    @parameters begin
-        rho_y   = 0.75
-        rho_tau = 0.60
-        phi_tau = 0.35
-        rho_c   = 0.70
-        psi_cy  = 0.55
-        psi_ct  = 0.15
-        beta_b  = 0.95
-        theta_q = 0.80
-        psi_y   = 0.30
-    end
-    @variables y, tau, c, q_b
-    @shocks eps_y, eps_news
-    @equations begin
-        :tax    => tau[t] = rho_tau * tau[t - 1] + eps_news[t - 4]
-        :output => y[t]   = rho_y * y[t - 1] - phi_tau * tau[t] + eps_y[t]
-        :consum => c[t]   = rho_c * c[t - 1] + psi_cy * y[t] - psi_ct * tau[t]
-        :bond   => q_b[t] = beta_b * 𝔼[q_b[t + 1]] - theta_q * tau[t] + psi_y * y[t]
-    end
-end
-lwy_sol = solve(lwy; method=:gensys)
-```
-
 ## Syntax
 
 ```julia
@@ -58,16 +30,37 @@ srch  = search_invertible_observables(sol, k; candidates=cand_list, must_include
 
 ## Quick Start
 
-Extract the minimal ABCD state-space representation of the 4-quarter fiscal-foresight DSGE economy of [leeper_walker_yang2013](@citet) observing output and tax rates (`[:y, :tau]`), where `CanonicalLagLeadPass` automatically augments the anticipated shock `eps_news[t - 4]` into a four-state news chain:
+Extract the minimal ABCD state-space representation of the 4-quarter fiscal-foresight DSGE economy of [leeper_walker_yang2013](@citet) observing output and tax rates (`[:y, :tau]`), where `CanonicalLagLeadPass` automatically augments the anticipated shock `eps_news[t - 4]` into a four-state news chain, and test whether structural shocks are recoverable from current and past histories of output and taxes alone:
 
 ```@example abcd_inv
+using MacroEconometricModels
+
+lwy = @model LeeperWalkerYangFF linear=true begin
+    @parameters begin
+        rho_y   = 0.75
+        rho_tau = 0.60
+        phi_tau = 0.35
+        rho_c   = 0.70
+        psi_cy  = 0.55
+        psi_ct  = 0.15
+        beta_b  = 0.95
+        theta_q = 0.80
+        psi_y   = 0.30
+    end
+    @variables y, tau, c, q_b
+    @shocks eps_y, eps_news
+    @equations begin
+        :tax    => tau[t] = rho_tau * tau[t - 1] + eps_news[t - 4]
+        :output => y[t]   = rho_y * y[t - 1] - phi_tau * tau[t] + eps_y[t]
+        :consum => c[t]   = rho_c * c[t - 1] + psi_cy * y[t] - psi_ct * tau[t]
+        :bond   => q_b[t] = beta_b * 𝔼[q_b[t + 1]] - theta_q * tau[t] + psi_y * y[t]
+    end
+end
+lwy_sol = solve(lwy; method=:gensys)
+
 lwy_abcd = to_abcd(lwy_sol, [:y, :tau]; reduction=:minimal)
 report(lwy_abcd)
-```
 
-Test whether structural shocks are recoverable from current and past histories of output and taxes alone:
-
-```@example abcd_inv
 lwy_inv = check_invertibility(lwy_abcd)
 report(lwy_inv)
 ```

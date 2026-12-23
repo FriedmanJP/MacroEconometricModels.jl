@@ -2,11 +2,6 @@
 
 Finite planning horizons break Ricardian equivalence and introduce a generational-turnover wedge between the equilibrium real interest rate and the pure rate of time preference [blanchard1985](@cite). **MacroEconometricModels.jl** compiles discrete-time Blanchard perpetual-youth overlapping-generations (OLG) and monetary–fiscal New Keynesian OLG economies directly from transparent [`@model`](@ref) declarations compatible with unified `steady_state`, `solve`, `irf`, `fevd`, and `transition` workflows (`BlanchardOLG`, `blanchard_nk_spec`, and `Presets.blanchard_olg` offer direct typed-solver convenience equivalents).
 
-```@setup blanchard_olg
-using MacroEconometricModels, Random
-rng = Xoshiro(202607)
-```
-
 ## Syntax
 
 ```julia
@@ -25,9 +20,10 @@ path = blanchard_transition(m, sol, k0; H=50)
 
 ## Quick Start
 
-Author the discrete-time Blanchard perpetual-youth economy with positive public debt (`gamma = 0.98`, `b_debt = 0.15`) directly inside `@model`, then compute and report its stationary equilibrium:
+Author the discrete-time Blanchard perpetual-youth economy with positive public debt (`gamma = 0.98`, `b_debt = 0.15`) directly inside `@model`, compute its stationary equilibrium, solve the first-order perturbation policy, and display both the steady-state and Blanchard–Kahn determinacy summaries:
 
 ```@example blanchard_olg
+using MacroEconometricModels
 econ_debt = @model BlanchardDebtOLG begin
     @parameters begin
         alpha = 0.36
@@ -52,11 +48,6 @@ econ_debt = @model BlanchardDebtOLG begin
 end
 ss_debt = steady_state(econ_debt)
 report(ss_debt)
-```
-
-Solve the first-order perturbation policy around `ss_debt` and display the Blanchard–Kahn determinacy summary:
-
-```@example blanchard_olg
 sol_debt = solve(econ_debt, Perturbation(; order=1); ss=ss_debt)
 report(sol_debt)
 ```

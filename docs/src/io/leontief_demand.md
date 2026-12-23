@@ -2,12 +2,6 @@
 
 Demand-driven Leontief input-output analysis maps exogenous final-demand programmes into direct and indirect sectoral gross output, value added, and employment on column-oriented `IOData` tables [leontief1936](@cite). This page documents `IOData` construction, technical coefficients (`technical_coefficients`), the Leontief total-requirements inverse (`leontief_inverse`, `leontief`), open and household-closed sectoral multipliers (`io_multipliers`), and final-demand scenario propagation including the mixed endogenous-exogenous model (`io_impact`) using the bundled 15-sector US Bureau of Economic Analysis (BEA) 2022 accounts [bea_io2024](@cite).
 
-```@setup io_leontief
-using MacroEconometricModels
-
-io = load_example(:bea_io)
-```
-
 ## Syntax
 
 ```julia
@@ -35,6 +29,9 @@ imp = io_impact(io, dy; kind=:output, closed=false, fix=Dict(),
 Load the bundled US BEA 15-sector 2022 table (`load_example(:bea_io)`) and construct its demand-driven Leontief model:
 
 ```@example io_leontief
+using MacroEconometricModels
+
+io = load_example(:bea_io)
 lm = leontief(io)
 report(lm)
 ```
@@ -96,6 +93,7 @@ where:
 `load_example(:bea_io)` loads the 2022 US BEA 15-sector industry-by-industry table in million USD, complete with three primary value-added categories (`"Compensation"`, `"Net Production Taxes"`, `"Gross Operating Surplus"`), six final-demand categories (`"PCE"`, `"Fixed Investment"`, `"Change in Private Inventories"`, `"Exports"`, `"Imports"`, `"Government"`), and paired BLS employment and EPA ``\text{CO}_2`` satellite accounts. The table summary confirms its structure and attached extensions:
 
 ```@example io_leontief
+fig_leontief = plot_result(lm)
 report(io)
 ```
 
@@ -115,6 +113,7 @@ report(m_out_closed)
 
 ```@example io_leontief
 m_emp_open = io_multipliers(io; kind=:employment, closed=false)
+fig_mult = plot_result(m_open)
 report(m_emp_open)
 ```
 
@@ -130,6 +129,7 @@ Closing the table with respect to households lifts Manufacturing's output multip
 ```@example io_leontief
 imp_mixed = io_impact(io, Dict("Construction" => 100_000.0);
                       kind=:output, fix=Dict("Manufacturing" => io.x[5]))
+fig_imp = plot_result(imp_con)
 report(imp_mixed)
 ```
 

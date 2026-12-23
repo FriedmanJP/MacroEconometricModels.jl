@@ -2146,7 +2146,7 @@ end
 
 """
     Economy <: AbstractStructuralModel
-    Economy(blocks::AbstractBlock...; name=:economy, params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], shock_correlations=Tuple{Symbol,Symbol,Any}[], info=FullInformation(), calibrate=CalibrationTargetIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], metadata=Pair{Symbol,Any}[], compile_now=false) -> Economy
+    Economy(blocks::AbstractBlock...; name=:economy, params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], shock_correlations=Tuple{Symbol,Symbol,Any}[], info=FullInformation(), calibrate=CalibrationTargetIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], metadata=Pair{Symbol,Any}[], unknowns=nothing, targets=nothing, ge_shocks=nothing, exogenous=nothing, bounds=nothing, initial_guess=nothing, shock_rho=nothing, shock_sigma=nothing, compile_now=false) -> Economy
 
 Top-level compositional macroeconomic model container unifying macro-defined
 blocks, loop-built [`EquationBlock`](@ref)s, [`AgentBlock`](@ref)s, and
@@ -2167,8 +2167,16 @@ arbitrary user-defined external [`AbstractBlock`](@ref) subtypes.
 - `info=FullInformation()`: economy-level information structure(s) (`AbstractInformationStructure`, `InformationDecl`, or `:name => structure` pairs).
 - `calibrate=CalibrationTargetIR[]`: steady-state calibration targets (`CalibrationTargetIR` or `:(lhs = rhs) => :param`).
 - `constraints::AbstractVector{ConstraintIR}=ConstraintIR[]`: economy-level box, inequality, equality, or complementarity constraints.
-- `steady_state=Pair{Symbol,SymExpr}[]`: analytical steady-state override `:var => expr` pairs.
-- `metadata::AbstractVector{Pair{Symbol,Any}}=Pair{Symbol,Any}[]`: auxiliary economy metadata (such as GE `:unknowns`, `:targets`, `:shocks`).
+- `steady_state=Pair{Symbol,SymExpr}[]`: analytical steady-state override specifications as `:var => expr` pairs, a `NamedTuple`, or an `AbstractDict`.
+- `metadata=Pair{Symbol,Any}[]`: auxiliary economy metadata accepted as `AbstractVector{<:Pair}`, `NamedTuple`, `AbstractDict`, or `nothing` (any `:ge_exogenous` entry given as a `NamedTuple` or `AbstractVector{<:Pair}` is normalized to `Dict{Symbol,Float64}`).
+- `unknowns=nothing`: optional collection of general-equilibrium unknown symbols stored under `:ge_unknowns` (overrides matching key in `metadata`).
+- `targets=nothing`: optional collection of equilibrium target symbols stored under `:ge_targets` (overrides matching key in `metadata`).
+- `ge_shocks=nothing`: optional collection of general-equilibrium aggregate shock symbols stored under `:ge_shocks` (overrides matching key in `metadata`).
+- `exogenous=nothing`: optional exogenous steady-state input values (`NamedTuple`, `AbstractDict`, or `AbstractVector{<:Pair}`) normalized to `Dict{Symbol,Float64}` under `:ge_exogenous` (overrides matching key in `metadata`).
+- `bounds=nothing`: optional solver bracket bounds stored under `:ge_bounds` (overrides matching key in `metadata`).
+- `initial_guess=nothing`: optional numeric initial guess vector stored as `Vector{Float64}` under `:ge_guess` (overrides matching key in `metadata`).
+- `shock_rho::Union{Nothing,Real}=nothing`: optional default AR(1) persistence for aggregate shocks stored as `Float64` under `:shock_rho` (overrides matching key in `metadata`).
+- `shock_sigma::Union{Nothing,Real}=nothing`: optional default innovation standard deviation for aggregate shocks stored as `Float64` under `:shock_sigma` (overrides matching key in `metadata`).
 - `compile_now::Bool=false`: if `true`, immediately compiles `ir` via [`compile`](@ref) and stores the result in `compiled`.
 
 # See Also
@@ -2206,7 +2214,15 @@ function Economy(
     calibrate=CalibrationTargetIR[],
     constraints::AbstractVector{ConstraintIR}=ConstraintIR[],
     steady_state=Pair{Symbol,SymExpr}[],
-    metadata::AbstractVector{Pair{Symbol,Any}}=Pair{Symbol,Any}[],
+    metadata=Pair{Symbol,Any}[],
+    unknowns=nothing,
+    targets=nothing,
+    ge_shocks=nothing,
+    exogenous=nothing,
+    bounds=nothing,
+    initial_guess=nothing,
+    shock_rho::Union{Nothing,Real}=nothing,
+    shock_sigma::Union{Nothing,Real}=nothing,
     compile_now::Bool=false,
 )
     if length(blocks) > 1
@@ -2238,7 +2254,17 @@ function Economy(
         constraints=ConstraintIR[constraints...],
         steady_state_exprs=_norm_ss_exprs(steady_state),
         calibrations=_norm_calibrations(calibrate),
-        metadata=Pair{Symbol,Any}[metadata...],
+        metadata=_norm_econ_metadata(
+            metadata;
+            unknowns=unknowns,
+            targets=targets,
+            ge_shocks=ge_shocks,
+            exogenous=exogenous,
+            bounds=bounds,
+            initial_guess=initial_guess,
+            shock_rho=shock_rho,
+            shock_sigma=shock_sigma,
+        ),
     )
 
     blks_vec = AbstractBlock[blocks...]

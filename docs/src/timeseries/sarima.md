@@ -2,20 +2,6 @@
 
 Multiplicative seasonal autoregressive integrated moving-average models capture both short-run serial correlation and recurring within-year seasonality at quarterly or monthly frequencies. This page documents [`estimate_sarima`](@ref), automatic seasonal order identification via [`auto_sarima`](@ref), and multi-step seasonal forecasting via [`forecast`](@ref).
 
-```@setup sarima_mod
-using MacroEconometricModels, Statistics
-
-# US Census monthly NSA retail sales (2011M01–2025M12) and BEA quarterly NSA Real GDP (2002Q1–2025Q4)
-nsa_m     = load_example(:us_nsa)
-nsa_q     = load_example(:us_nsa_q)
-rsx_15y   = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
-log_rsx   = 100.0 .* log.(rsx_15y[:, "RSXFSN"])
-rsx_dts   = string.(dates(rsx_15y))
-gdp_q     = nsa_q[:, ["ND000334Q"]]
-log_gdp_q = 100.0 .* log.(gdp_q[:, "ND000334Q"])
-gdp_dts   = string.(dates(gdp_q))
-```
-
 ## Syntax
 
 ```julia
@@ -38,18 +24,20 @@ Both [`estimate_sarima`](@ref) and [`auto_sarima`](@ref) accept real `AbstractVe
 
 ## Quick Start
 
-Estimate the classic Box-Jenkins multiplicative airline model ``\operatorname{SARIMA}(0, 1, 1)(0, 1, 1)_{12}`` on US Census monthly NSA Advance Retail Sales (`100 * log(RSXFSN)`, 2011M01–2025M12) [census_bea_nsa](@cite):
+Estimate the classic Box-Jenkins multiplicative airline model ``\operatorname{SARIMA}(0, 1, 1)(0, 1, 1)_{12}`` on US Census monthly NSA Advance Retail Sales (`100 * log(RSXFSN)`, 2011M01–2025M12) [census_bea_nsa](@cite) and forecast twelve monthly periods ahead to propagate both regular trend momentum and the repeating 12-month holiday retail cycle:
 
 ```@example sarima_mod
+using MacroEconometricModels
+
+nsa_m = load_example(:us_nsa)
+rsx_15y = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
+log_rsx = 100.0 .* log.(rsx_15y[:, "RSXFSN"])
+rsx_dts = string.(dates(rsx_15y))
+
 m_ret = estimate_sarima(log_rsx, 0, 1, 1, 0, 1, 1, 12;
                         include_intercept=false, dates=rsx_dts)
-report(m_ret)
-```
-
-Forecast twelve monthly periods ahead, propagating both regular trend momentum and the repeating 12-month holiday retail cycle:
-
-```@example sarima_mod
 fc_ret = forecast(m_ret, 12)
+report(m_ret)
 report(fc_ret)
 ```
 
@@ -84,6 +72,11 @@ where:
 Fitting a doubly differenced quarterly ``\operatorname{SARIMA}(1, 1, 0)(1, 1, 0)_4`` model to BEA NIPA Table 8.1.6 NSA Real GDP (`100 * log(ND000334Q)`, 2002Q1–2025Q4) [census_bea_nsa](@cite) captures both adjacent-quarter growth persistence and four-quarter seasonal autoregression without imposing a quadratic drift (`include_intercept=false`) or an over-parameterized seasonal moving-average unit root:
 
 ```@example sarima_mod
+nsa_q = load_example(:us_nsa_q)
+gdp_q = nsa_q[:, ["ND000334Q"]]
+log_gdp_q = 100.0 .* log.(gdp_q[:, "ND000334Q"])
+gdp_dts = string.(dates(gdp_q))
+
 m_qtr = estimate_sarima(log_gdp_q, 1, 1, 0, 1, 1, 0, 4;
                         include_intercept=false, dates=gdp_dts)
 report(m_qtr)

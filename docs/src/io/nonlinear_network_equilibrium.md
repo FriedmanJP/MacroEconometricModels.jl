@@ -2,32 +2,6 @@
 
 Large sectoral productivity contractions, factor-supply disruptions, or markup shifts induce substantial expenditure-share reallocation that first-order Hulten approximations miss under non-unitary CES elasticities [baqaee_farhi_2019](@cite), [baqaee_farhi_2020](@cite). This page documents the sparse exact nonlinear general-equilibrium solver (`bf_equilibrium`, `BFEquilibrium`) and single-sector shock-response sweeps (`bf_shock_curve`, `BFShockCurve`) calibrated to the 15-sector US Bureau of Economic Analysis (BEA) 2022 input-output accounts (`:bea_io`, Public Domain) [bea_io2024](@cite).
 
-```@setup io_bf_eq
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202609)
-
-io = load_example(:bea_io)
-
-# Authentic two-factor split: Labor (Compensation) vs Capital (GOS + Net Prod. Taxes)
-va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
-io_mf = IOData(io.Z, io.Y, va_mf;
-               sectors=io.sectors, regions=io.regions,
-               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
-               unit=io.unit, year=io.year, source=io.source)
-
-net_comp = production_network(io; theta=0.5, sigma=0.9)
-net_sub  = production_network(io; theta=2.0, sigma=0.9)
-net_two  = production_network(io_mf; nests=:two, theta=0.2, epsilon=0.5,
-                              eta=0.8, sigma=0.9, factors=:va_cats)
-
-# Manufacturing is sector 5 in :bea_io
-function sector_shock(idx::Int, val::Float64)
-    v = zeros(15)
-    v[idx] = val
-    return v
-end
-```
-
 ## Syntax
 
 ```julia
@@ -44,7 +18,12 @@ sc = bf_shock_curve(net, sector; range=(-0.5, 0.5), n_points=41, kwargs...)
 Solve the exact nonlinear equilibrium for a `-20%` Hicks-neutral productivity contraction in US `Manufacturing` under gross complements (`theta = 0.5, sigma = 0.9`):
 
 ```@example io_bf_eq
-eq_neg = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.20))
+using MacroEconometricModels, DataFrames
+
+io = load_example(:bea_io)
+net_comp = production_network(io; theta=0.5, sigma=0.9)
+dlogA = zeros(15); dlogA[5] = -0.20   # Manufacturing is sector 5
+eq_neg = bf_equilibrium(net_comp; dlogA=dlogA)
 report(eq_neg)
 ```
 
@@ -58,7 +37,15 @@ report(sc_mfg)
 Solve a joint `Manufacturing` productivity contraction (`-15%`) and `Labor` supply shock (`-5%`) on the two-nest, two-factor US network:
 
 ```@example io_bf_eq
-eq_mf = bf_equilibrium(net_two; dlogA=sector_shock(5, -0.15), dlogL=[-0.05, 0.0])
+va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
+io_mf = IOData(io.Z, io.Y, va_mf;
+               sectors=io.sectors, regions=io.regions,
+               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
+               unit=io.unit, year=io.year, source=io.source)
+net_two = production_network(io_mf; nests=:two, theta=0.2, epsilon=0.5,
+                             eta=0.8, sigma=0.9, factors=:va_cats)
+dlogA_mf = zeros(15); dlogA_mf[5] = -0.15
+eq_mf = bf_equilibrium(net_two; dlogA=dlogA_mf, dlogL=[-0.05, 0.0])
 report(eq_mf)
 ```
 
@@ -93,22 +80,26 @@ where:
 Comparing identical `-30%` and `+30%` US `Manufacturing` productivity shocks (base Domar weight `0.2754`) across `net_comp` (`theta = 0.5`) and `net_sub` (`theta = 2.0`) highlights the asymmetry of exact general equilibrium:
 
 ```@example io_bf_eq
-eq_comp_neg = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.30))
-eq_comp_pos = bf_equilibrium(net_comp; dlogA=sector_shock(5,  0.30))
-eq_sub_neg  = bf_equilibrium(net_sub;  dlogA=sector_shock(5, -0.30))
-eq_sub_pos  = bf_equilibrium(net_sub;  dlogA=sector_shock(5,  0.30))
-DataFrame(Case = ["Complements (-30%)", "Complements (+30%)",
-                  "Substitutes (-30%)", "Substitutes (+30%)"],
-          Exact_dlogY = round.([eq_comp_neg.dlogY, eq_comp_pos.dlogY,
-                                eq_sub_neg.dlogY, eq_sub_pos.dlogY]; digits=4),
-          Hulten_1st = round.([eq_comp_neg.hulten, eq_comp_pos.hulten,
-                               eq_sub_neg.hulten, eq_sub_pos.hulten]; digits=4),
-          Nonlinear_Gap = round.([eq_comp_neg.dlogY - eq_comp_neg.hulten,
+net_sub = production_network(io; theta=2.0, sigma=0.9)
+dlogA_neg = zeros(15); dlogA_neg[5] = -0.30
+dlogA_pos = zeros(15); dlogA_pos[5] =  0.30
+eq_comp_neg = bf_equilibrium(net_comp; dlogA=dlogA_neg)
+eq_comp_pos = bf_equilibrium(net_comp; dlogA=dlogA_pos)
+eq_sub_neg  = bf_equilibrium(net_sub;  dlogA=dlogA_neg)
+eq_sub_pos  = bf_equilibrium(net_sub;  dlogA=dlogA_pos)
+fig = plot_result(sc_mfg)
+report(DataFrame(Case = ["Complements (-30%)", "Complements (+30%)",
+                         "Substitutes (-30%)", "Substitutes (+30%)"],
+                 Exact_dlogY = [eq_comp_neg.dlogY, eq_comp_pos.dlogY,
+                                eq_sub_neg.dlogY, eq_sub_pos.dlogY],
+                 Hulten_1st = [eq_comp_neg.hulten, eq_comp_pos.hulten,
+                               eq_sub_neg.hulten, eq_sub_pos.hulten],
+                 Nonlinear_Gap = [eq_comp_neg.dlogY - eq_comp_neg.hulten,
                                   eq_comp_pos.dlogY - eq_comp_pos.hulten,
                                   eq_sub_neg.dlogY - eq_sub_neg.hulten,
-                                  eq_sub_pos.dlogY - eq_sub_pos.hulten]; digits=4),
-          Converged = [eq_comp_neg.converged, eq_comp_pos.converged,
-                       eq_sub_neg.converged, eq_sub_pos.converged])
+                                  eq_sub_pos.dlogY - eq_sub_pos.hulten],
+                 Converged = [eq_comp_neg.converged, eq_comp_pos.converged,
+                              eq_sub_neg.converged, eq_sub_pos.converged]))
 ```
 
 With complementary inputs, a `-30%` manufacturing contraction raises manufacturing's expenditure share, pulling exact real GDP down by `-0.0924` versus Hulten's `-0.0826` (`12%` amplification), whereas a `+30%` expansion delivers only `+0.0749`. With gross substitutes, buyers reallocate away from adverse shocks (`-0.0704`) and toward positive shocks (`+0.1031`).
@@ -127,7 +118,7 @@ At moderate shocks, the second-order Taylor curve tracks the exact US equilibriu
 Passing `method = :fixedpoint` selects damped Picard iteration instead of the default sparse Newton inner solver (`method = :newton`), confirming identical equilibrium convergence on the 15-sector BEA network:
 
 ```@example io_bf_eq
-eq_picard = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.20), method=:fixedpoint)
+eq_picard = bf_equilibrium(net_comp; dlogA=dlogA, method=:fixedpoint)
 report(eq_picard)
 ```
 

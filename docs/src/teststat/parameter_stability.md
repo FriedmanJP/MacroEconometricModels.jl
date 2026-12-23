@@ -2,49 +2,6 @@
 
 Structural breaks in regression slopes, volatility dynamics, or factor loadings bias full-sample parameter estimates and invalidate standard inference. This page documents known-date Chow tests (`test_chow`), recursive-residual CUSUM stability tests (`recursive_residuals`, `test_cusum`, `test_cusumsq`), unknown single-break supremum and average tests (`test_andrews`), score-fluctuation stability tests for volatility models (`test_nyblom`), and factor-loading break tests (`test_factor_break`).
 
-```@setup parameter_stability
-using MacroEconometricModels, Dates, Statistics
-
-# Quarterly U.S. Okun's-law regression on FRED-QD (1959Q2..2025Q3)
-qd = load_example(:fred_qd)
-gdp_raw = to_vector(qd, "GDPC1")
-unr_raw = to_vector(qd, "UNRATE")
-def_raw = to_vector(qd, "GDPCTPI")
-ffr_raw = to_vector(qd, "FEDFUNDS")
-valid = .!isnan.(gdp_raw) .& .!isnan.(unr_raw) .& .!isnan.(def_raw) .& .!isnan.(ffr_raw)
-gdp_v = gdp_raw[valid]
-unr_v = unr_raw[valid]
-def_v = def_raw[valid]
-ffr_v = ffr_raw[valid]
-dts_v = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)[valid]]
-
-y_okun = diff(unr_v)
-g_gdp  = 400.0 .* diff(log.(gdp_v))
-X_okun = hcat(ones(length(y_okun)), g_gdp)
-m_okun = estimate_reg(y_okun, X_okun; varnames=["const", "gdp_growth"])
-okun_dates = dts_v[2:end]
-
-# Quarterly U.S. Taylor-type monetary-policy rule (1960Q1..2025Q3, T = 263)
-pi_yoy = 100.0 .* log.(def_v[5:end] ./ def_v[1:end-4])
-y_taylor = ffr_v[5:end]
-X_taylor = hcat(ones(length(y_taylor)), pi_yoy, unr_v[5:end])
-taylor_dates = dts_v[5:end]
-
-# Daily EUR/USD FX log returns from FRB H.10 (2019..2025, T = 1742) for Nyblom stability
-frb = load_example(:frb_daily)
-r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
-m_garch = estimate_garch(r_eur, 1, 1)
-
-# Balanced 20-series U.S. macro panel from FRED-QD transformed to stationarity (T = 265, N = 20)
-pvars = ["GDPC1", "PCECC96", "GPDIC1", "GCEC1", "EXPGSC1", "IMPGSC1", "DPIC96",
-         "INDPRO", "IPFINAL", "IPCONGD", "IPMAT", "PAYEMS", "USPRIV", "MANEMP",
-         "UNRATE", "GDPCTPI", "PCECTPI", "CPIAUCSL", "FEDFUNDS", "GS10"]
-qd_fac = apply_tcode(dropna(keep_vars(qd, pvars)))
-fac_dates = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd_fac)]
-Z_raw = to_matrix(qd_fac)
-X_fac = (Z_raw .- mean(Z_raw; dims=1)) ./ std(Z_raw; dims=1)
-```
-
 ## Syntax
 
 ```julia
@@ -68,16 +25,26 @@ r_fb   = test_factor_break(X; method=:chen_dolado_gonzalo)
 
 ## Quick Start
 
-Test the U.S. Okun's-law regression for an unknown single structural break with `test_andrews`:
+Test the U.S. Okun's-law regression for an unknown single structural break with `test_andrews`, and evaluate a pre-specified Great Moderation split date (quarter 100, corresponding to 1984Q1) with `test_chow`:
 
 ```@example parameter_stability
+using MacroEconometricModels, Dates, Statistics
+
+# Quarterly U.S. Okun's-law regression on FRED-QD (1959Q2..2025Q3)
+qd = load_example(:fred_qd)
+gdp_raw = to_vector(qd, "GDPC1")
+unr_raw = to_vector(qd, "UNRATE")
+def_raw = to_vector(qd, "GDPCTPI")
+ffr_raw = to_vector(qd, "FEDFUNDS")
+valid = .!isnan.(gdp_raw) .& .!isnan.(unr_raw) .& .!isnan.(def_raw) .& .!isnan.(ffr_raw)
+okun_dates = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)[valid]][2:end]
+y_okun = diff(unr_raw[valid])
+X_okun = hcat(ones(length(y_okun)), 400.0 .* diff(log.(gdp_raw[valid])))
+m_okun = estimate_reg(y_okun, X_okun; varnames=["const", "gdp_growth"])
+
 r_and = test_andrews(y_okun, X_okun; test=:supwald, trimming=0.15, dates=okun_dates)
 report(r_and)
-```
 
-Evaluate a pre-specified Great Moderation split date (quarter 100, corresponding to 1984Q1) with `test_chow`:
-
-```@example parameter_stability
 r_chow = test_chow(m_okun, 100; type=:breakpoint)
 report(r_chow)
 ```
@@ -85,6 +52,11 @@ report(r_chow)
 Check parameter constancy of the GARCH(1,1) model fitted to daily EUR/USD returns (`DEXUSEU` from `:frb_daily` [frb_h10_h15](@cite)) with `test_nyblom`:
 
 ```@example parameter_stability
+# Daily EUR/USD FX log returns from FRB H.10 (2019..2025, T = 1742)
+frb = load_example(:frb_daily)
+r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
+m_garch = estimate_garch(r_eur, 1, 1)
+
 r_nyb = test_nyblom(m_garch)
 report(r_nyb)
 ```
@@ -120,18 +92,9 @@ where:
 Without committing to a candidate break date *ex ante*, `test_cusum` detects systematic drift in regression coefficients while `test_cusumsq` targets variance shifts (such as the post-1984 decline in macroeconomic volatility). Running both tests alongside the out-of-sample Chow predictive-failure check (`type=:forecast`) on `m_okun`:
 
 ```@example parameter_stability
-r_cus = test_cusum(m_okun; alpha=0.05)
-report(r_cus)
-```
-
-```@example parameter_stability
-r_csq = test_cusumsq(m_okun; alpha=0.05)
-report(r_csq)
-```
-
-```@example parameter_stability
-r_fc = test_chow(m_okun, length(y_okun) - 12; type=:forecast)
-report(r_fc)
+report(test_cusum(m_okun; alpha=0.05))
+report(test_cusumsq(m_okun; alpha=0.05))
+report(test_chow(m_okun, length(y_okun) - 12; type=:forecast))
 ```
 
 ### Monetary Policy Rule Instability
@@ -139,6 +102,14 @@ report(r_fc)
 When breaks may be moderate or gradual rather than abrupt, the Andrews–Ploberger exponential-average statistic (`:expwald`, `:explr`, `:explm`) enjoys higher weighted-average power than `:supwald` [andrews_ploberger1994](@cite). Evaluating `test=:expwald` on a quarterly U.S. Taylor-type policy-rule regression (`FEDFUNDS` on year-over-year `GDPCTPI` inflation and `UNRATE` from `:fred_qd` [mccracken_ng2020](@cite)) tests for secular shifts in monetary-policy reaction coefficients:
 
 ```@example parameter_stability
+unr_v = unr_raw[valid]
+def_v = def_raw[valid]
+ffr_v = ffr_raw[valid]
+taylor_dates = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)[valid]][5:end]
+pi_yoy = 100.0 .* log.(def_v[5:end] ./ def_v[1:end-4])
+y_taylor = ffr_v[5:end]
+X_taylor = hcat(ones(length(y_taylor)), pi_yoy, unr_v[5:end])
+
 r_exp = test_andrews(y_taylor, X_taylor; test=:expwald, trimming=0.15, dates=taylor_dates)
 report(r_exp)
 ```
@@ -148,18 +119,18 @@ report(r_exp)
 Large macroeconomic factor panels ([Static Factor Models](@ref static_factors)) can experience shifts in factor loadings ``\Lambda`` across structural regimes such as the Great Moderation or pandemic shock. `test_factor_break` provides three complementary methods: `:breitung_eickmeier` [breitung_eickmeier2011](@cite) (pooled per-series sup-LM), `:chen_dolado_gonzalo` [chen_dolado_gonzalo2014](@cite) (big-break factor-regression sup-LM without pre-specifying ``r``), and `:han_inoue` [han_inoue2015](@cite) (pooled sup-Wald):
 
 ```@example parameter_stability
-r_be = test_factor_break(X_fac, 2; method=:breitung_eickmeier, nsim=60, nboot=60, dates=fac_dates)
-report(r_be)
-```
+# Balanced 20-series U.S. macro panel from FRED-QD transformed to stationarity (T = 265, N = 20)
+pvars = ["GDPC1", "PCECC96", "GPDIC1", "GCEC1", "EXPGSC1", "IMPGSC1", "DPIC96",
+         "INDPRO", "IPFINAL", "IPCONGD", "IPMAT", "PAYEMS", "USPRIV", "MANEMP",
+         "UNRATE", "GDPCTPI", "PCECTPI", "CPIAUCSL", "FEDFUNDS", "GS10"]
+qd_fac = apply_tcode(dropna(keep_vars(qd, pvars)))
+fac_dates = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd_fac)]
+Z_raw = to_matrix(qd_fac)
+X_fac = (Z_raw .- mean(Z_raw; dims=1)) ./ std(Z_raw; dims=1)
 
-```@example parameter_stability
-r_cdg = test_factor_break(X_fac; method=:chen_dolado_gonzalo, dates=fac_dates)
-report(r_cdg)
-```
-
-```@example parameter_stability
-r_hi = test_factor_break(X_fac, 2; method=:han_inoue, nsim=60, nboot=60, dates=fac_dates)
-report(r_hi)
+report(test_factor_break(X_fac, 2; method=:breitung_eickmeier, nsim=60, nboot=60, dates=fac_dates))
+report(test_factor_break(X_fac; method=:chen_dolado_gonzalo, dates=fac_dates))
+report(test_factor_break(X_fac, 2; method=:han_inoue, nsim=60, nboot=60, dates=fac_dates))
 ```
 
 Applied to the 20-series `:fred_qd` panel, the pooled methods also store per-series sup-statistics (`series_statistics`) and break dates (`series_break_dates`) to isolate which macroeconomic variables experienced the sharpest loading shifts.

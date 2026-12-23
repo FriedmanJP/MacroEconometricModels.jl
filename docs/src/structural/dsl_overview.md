@@ -80,7 +80,7 @@ where:
 
 - **`@block Name begin ... end`** constructs a reusable `EquationBlock` wrapping `BlockIR`. Declare aggregate ports via `@inputs` and `@outputs` so blocks compose into larger economies. For programmatic or loop-generated multi-sector models (``i = 1, \dots, N``), construct the identical Tier 1 representation directly via `EquationBlock(name; inputs, outputs, params, variables, shocks, information, equations, constraints, steady_state, calibrations, optimize)`.
 - **`@model Name [linear=true] begin ... end`** is shorthand for a single-block representative-agent `Economy` compiled immediately (`compile_now=true`). Passing `linear=true` marks a pre-linearized deviation system whose constant intercepts are preserved in ``C`` during `linearize` and whose default steady state is identically zero.
-- **`Economy(blocks...; name, params, variables, shocks, shock_correlations, info, calibrate, constraints, steady_state, metadata, compile_now)`** assembles any mixture of `EquationBlock`, `AgentBlock`, and external user-defined `AbstractBlock` subtypes into a concrete non-parametric `Economy` container (`blocks::Vector{AbstractBlock}`, `compiled::Union{Nothing,CompiledEconomy{TapeKernel}}`).
+- **`Economy(blocks...; name, params, variables, shocks, shock_correlations, info, calibrate, constraints, steady_state, metadata, unknowns, targets, ge_shocks, exogenous, bounds, initial_guess, shock_rho, shock_sigma, compile_now)`** assembles any mixture of `EquationBlock`, `AgentBlock`, and external user-defined `AbstractBlock` subtypes into a concrete non-parametric `Economy` container (`blocks::Vector{AbstractBlock}`, `compiled::Union{Nothing,CompiledEconomy{TapeKernel}}`). First-class general-equilibrium keywords (`unknowns`, `targets`, `ge_shocks`, `exogenous`, `bounds`, `initial_guess`, `shock_rho`, `shock_sigma`) configure sequence-space closure cleanly without verbose metadata pair vectors.
 - **DAG validation.** `validate_block_dag(blocks)` enforces unique block names, unique output producers across blocks, absence of self-loops, and graph acyclicity using deterministic Kahn topological sorting with declaration-order tie-breaking. For lower-level `AbstractSSJBlock` (`SimpleBlock`, `HetBlock`) sequence-space models, `combine_blocks(blocks...; name, ss_tol)` performs the analogous topological assembly into `SSJModel` [auclert_etal2021](@cite).
 
 ### Parameter Specifications
@@ -208,16 +208,13 @@ The structural compiler separates structural mistakes from numerical equilibrium
 
 ## Worked Example
 
-```@setup dsl
-using MacroEconometricModels, Random
-rng = Xoshiro(42)
-```
-
 ### Representative-Agent Calibrated Economy
 
-Define the 6-variable [king_plosser_rebelo1988](@citet) real business cycle model (`Y, C, I, K, L, A`) with log-scaled variables, derived `:=` parameters, `Normal(0, σ_a)` shock scaling, explicit `𝔼[...]`, a `@calibrate` labor-hours target (`L = 1 / 3 => χ`), and an analytical `@steady_state` seed, then compile and inspect its `CompiledEconomy` report:
+Define the 6-variable [king_plosser_rebelo1988](@citet) real business cycle model (`Y, C, I, K, L, A`) with log-scaled variables, derived `:=` parameters, `Normal(0, σ_a)` shock scaling, explicit `𝔼[...]`, a `@calibrate` labor-hours target (`L = 1 / 3 => χ`), and an analytical `@steady_state` seed, then compile, evaluate the jointly calibrated steady state, solve to first order, and report all three objects:
 
 ```@example dsl
+using MacroEconometricModels
+
 kpr = @model KingPlosserRebeloRBC begin
     @parameters begin
         α = 0.36 ∈ (0, 1)
@@ -262,16 +259,10 @@ end
 
 ce = compile(kpr)
 report(ce)
-```
 
-Evaluate the jointly calibrated steady state, solve the compiled `Economy` to first order, and report both equilibrium objects:
-
-```@example dsl
 ss = steady_state(kpr)
 report(ss)
-```
 
-```@example dsl
 sol = solve(kpr; ss=ss)
 report(sol)
 ```
@@ -330,20 +321,17 @@ end
 
 ha_econ = Economy(firms, hh_aiy, clearing;
     name=:aiyagari_dag,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.0, 80.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K],
+    targets=[:asset_mkt],
+    ge_shocks=[:Z],
+    exogenous=(Z=1.0,),
+    bounds=(5.0, 80.0),
+    shock_rho=0.95,
+    shock_sigma=0.007)
+
 ha_ss = steady_state(ha_econ; tol=1e-10, max_iter=80)
 report(ha_ss)
-```
 
-```@example dsl
 ha_sol = solve(ha_econ, SSJ(; T_horizon=35, n_reduced=8); ss=ha_ss)
 report(irf(ha_sol, 12))
 ```

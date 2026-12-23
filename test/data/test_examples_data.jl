@@ -58,14 +58,19 @@ using Test
         @test vardesc(sub, "FFR") == "Fed rate"
         @test !haskey(vardesc(sub), "CPI")
 
-        # Propagation through apply_tcode
-        d_tc = apply_tcode(TimeSeriesData(rand(rng, 50, 2) .+ 1.0;
-                                          varnames=["a", "b"], desc="test data",
-                                          vardesc=Dict("a" => "Variable a", "b" => "Variable b")),
-                           [5, 1])
+        # Propagation through apply_tcode (records [tcode=eff] for tcode != 1; round-trips via inverse_tcode)
+        d_src = TimeSeriesData(rand(rng, 50, 2) .+ 1.0;
+                               varnames=["a", "b"], desc="test data",
+                               vardesc=Dict("a" => "Variable a", "b" => "Variable b"))
+        d_tc = apply_tcode(d_src, [5, 1])
         @test desc(d_tc) == "test data"
-        @test vardesc(d_tc, "a") == "Variable a"
+        @test vardesc(d_tc, "a") == "Variable a [tcode=5]"
         @test vardesc(d_tc, "b") == "Variable b"
+        d_inv = inverse_tcode(d_tc; x_prev=d_src.data[1:1, :])
+        @test desc(d_inv) == "test data"
+        @test vardesc(d_inv, "a") == "Variable a"
+        @test vardesc(d_inv, "b") == "Variable b"
+        @test d_inv.data ≈ d_src.data[2:end, :] atol=1e-12
 
         # Propagation through fix
         mat = [1.0 2.0; NaN 3.0; 4.0 5.0; 6.0 7.0; 8.0 9.0;

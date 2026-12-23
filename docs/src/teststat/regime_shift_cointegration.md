@@ -2,30 +2,6 @@
 
 When a long-run equilibrium undergoes an abrupt intercept shift or cointegrating slope change, standard residual cointegration tests lose power and falsely fail to reject the null of no cointegration. This page documents `test_gregory_hansen`, which implements the Gregory–Hansen residual-based cointegration test with an endogenous structural break of unknown timing.
 
-```@setup regime_shift_cointegration
-using MacroEconometricModels, Dates, Statistics
-
-# U.S. quarterly macro data from FRED-QD (McCracken and Ng 2020)
-qd = load_example(:fred_qd)
-qd_dts = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)]
-
-# 1. U.S. Treasury term structure: 10-year vs 3-month rate (1959Q1..2025Q4, T = 268)
-Y_ts = hcat(to_vector(qd, "GS10"), to_vector(qd, "TB3MS"))
-
-# 2. U.S. log real consumption and disposable personal income (1959Q1..2025Q3, T = 267)
-pce_raw = to_vector(qd, "PCECC96")
-dpi_raw = to_vector(qd, "DPIC96")
-ok_cd = .!isnan.(pce_raw) .& .!isnan.(dpi_raw)
-Y_cd = hcat(log.(pce_raw[ok_cd]), log.(dpi_raw[ok_cd]))
-cd_dates = qd_dts[ok_cd]
-
-# 3. Empirical Danish money-demand benchmark (1974Q1..1987Q3, T = 55)
-den = load_example(:denmark)
-Y_den = hcat(to_vector(den, "LRM"),
-             to_vector(den, "LRY"),
-             to_vector(den, "IBO"))
-```
-
 ## Syntax
 
 ```julia
@@ -43,6 +19,16 @@ r_gh = test_gregory_hansen(Y;
 Test U.S. log real consumption and disposable personal income (`PCECC96`, `DPIC96` from `:fred_qd` [mccracken_ng2020](@cite)) for cointegration allowing an unknown level shift (`trend=:const`):
 
 ```@example regime_shift_cointegration
+using MacroEconometricModels, Dates
+
+qd = load_example(:fred_qd)
+qd_dts = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)]
+pce_raw = to_vector(qd, "PCECC96")
+dpi_raw = to_vector(qd, "DPIC96")
+ok_cd = .!isnan.(pce_raw) .& .!isnan.(dpi_raw)
+Y_cd = hcat(log.(pce_raw[ok_cd]), log.(dpi_raw[ok_cd]))
+cd_dates = qd_dts[ok_cd]
+
 r_gh_c = test_gregory_hansen(Y_cd; trend=:const, lags=:aic, trim=0.15, dates=cd_dates)
 report(r_gh_c)
 ```
@@ -50,6 +36,8 @@ report(r_gh_c)
 Test the U.S. Treasury term structure (`GS10`, `TB3MS` from `:fred_qd`) allowing both the intercept and slope to shift simultaneously (`trend=:regime_shift`):
 
 ```@example regime_shift_cointegration
+Y_ts = hcat(to_vector(qd, "GS10"), to_vector(qd, "TB3MS"))
+
 r_gh_cs = test_gregory_hansen(Y_ts; trend=:regime_shift, lags=:aic, trim=0.15, dates=qd_dts)
 report(r_gh_cs)
 ```
@@ -103,6 +91,11 @@ report(r_gh_ts_c)
 Applying `test_gregory_hansen` to the Danish money-demand system (`:denmark`: `LRM`, `LRY`, and `IBO` [johansen_juselius1990](@cite)) tests whether allowing a level shift alters evidence of long-run cointegration over the 1974Q1–1987Q3 deregulation period:
 
 ```@example regime_shift_cointegration
+den = load_example(:denmark)
+Y_den = hcat(to_vector(den, "LRM"),
+             to_vector(den, "LRY"),
+             to_vector(den, "IBO"))
+
 r_gh_den = test_gregory_hansen(Y_den; trend=:const, lags=:aic, trim=0.15)
 report(r_gh_den)
 ```
@@ -112,13 +105,8 @@ report(r_gh_den)
 Always compare `test_gregory_hansen` against standard `test_engle_granger` to distinguish stable cointegration from break-shifted cointegration. Evaluating both U.S. equilibria without break dummies contrasts the tight consumption–income relationship against the more persistent Treasury yield spread:
 
 ```@example regime_shift_cointegration
-r_eg_cd = test_engle_granger(Y_cd; trend=:constant, lags=:aic)
-report(r_eg_cd)
-```
-
-```@example regime_shift_cointegration
-r_eg_ts = test_engle_granger(Y_ts; trend=:constant, lags=:aic)
-report(r_eg_ts)
+report(test_engle_granger(Y_cd; trend=:constant, lags=:aic))
+report(test_engle_granger(Y_ts; trend=:constant, lags=:aic))
 ```
 
 When `test_engle_granger` fails to reject or produces marginal evidence while `test_gregory_hansen` strengthens rejection, residual persistence reflects an unmodeled regime shift rather than absence of a long-run relationship.

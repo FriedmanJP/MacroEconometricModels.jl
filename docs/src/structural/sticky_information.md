@@ -41,14 +41,10 @@ Pre-packaged equivalents are also available under `Presets.mankiw_reis_2002`, `P
 
 ## Quick Start
 
-```@setup sticky_info_doc
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
-Declare the Mankiw–Reis (2002) Sticky-Information Phillips Curve economy directly in `@model` using the smooth full-information-limit form (where `lambda = 1.0` collapses to the classical dichotomy) and solve via `StickyInfo()`:
+Declare the Mankiw–Reis (2002) Sticky-Information Phillips Curve economy directly in `@model` using the smooth full-information-limit form (where `lambda = 1.0` collapses to the classical dichotomy), solve via `StickyInfo()`, and compute the impulse responses of inflation and the output gap to a one-standard-deviation nominal demand growth shock:
 
 ```@example sticky_info_doc
+using MacroEconometricModels, DataFrames
 mr02 = @model MankiwReis2002 begin
     @parameters lambda = 0.25 alpha = 0.10 rho_m = 0.50 sigma_m = 0.01
     @variables pi, y, dm
@@ -68,11 +64,6 @@ mr02 = @model MankiwReis2002 begin
 end
 sol_mr = solve(mr02, StickyInfo())
 report(sol_mr)
-```
-
-Compute the impulse responses of inflation and the output gap to a one-standard-deviation nominal demand growth shock:
-
-```@example sticky_info_doc
 ir_mr = irf(sol_mr, 12)
 report(ir_mr)
 ```
@@ -147,9 +138,6 @@ mr07 = @model MankiwReis2007 begin
 end
 sol_mr07 = solve(mr07, StickyInfo())
 report(sol_mr07)
-```
-
-```@example sticky_info_doc
 fv_mr07 = fevd(sol_mr07, 12)
 report(fv_mr07)
 ```
@@ -230,11 +218,16 @@ tr07_fast = @model Trabandt2007Fast begin
     end
 end
 sol_tr_fast = solve(tr07_fast, StickyInfo())
-ll_diff = whittle_loglikelihood(sol_tr, obs_si, Y_us) -
-          whittle_loglikelihood(sol_tr_fast, obs_si, Y_us)
+ll_slow = whittle_loglikelihood(sol_tr, obs_si, Y_us)
+ll_fast = whittle_loglikelihood(sol_tr_fast, obs_si, Y_us)
+ll_tbl = DataFrame(
+    model = ["Sticky (lambda_p = 0.25)", "Fast (lambda_p = 0.75)", "Difference (slow - fast)"],
+    whittle_loglik = [ll_slow, ll_fast, ll_slow - ll_fast],
+)
+report(ll_tbl)
 ```
 
-The spectral log-likelihood difference `ll_diff` contrasts the empirical fit of slower quarterly information updating (`lambda_p = 0.25`) against rapid updating (`lambda_p = 0.75`) directly inside a partitioned likelihood pipeline that skips steady-state solves whenever only ``\lambda_p`` varies.
+The spectral log-likelihood table `ll_tbl` contrasts the empirical fit of slower quarterly information updating (`lambda_p = 0.25`) against rapid updating (`lambda_p = 0.75`) directly inside a partitioned likelihood pipeline that skips steady-state solves whenever only ``\lambda_p`` varies.
 
 ## Options
 

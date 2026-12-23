@@ -102,8 +102,10 @@ function _modesty_forecast_se_from_ssj(sol::SSJEconomySolution{T}, vars::Vector{
         for zsym in sol.shocks
             J_vz = _ssj_ge_shock_jacobian(sol, zsym, vsym)
             # Forecast-error variance contribution from i.i.d. shock innovations
+            cum_z = zero(T)
             @inbounds for h in 1:H
-                acc[h] += (h == 1 ? zero(T) : acc[h - 1]) + abs2(J_vz[h, 1])
+                cum_z += abs2(J_vz[h, 1])
+                acc[h] += cum_z
             end
         end
         @inbounds for h in 1:H

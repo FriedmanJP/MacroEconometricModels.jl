@@ -22,9 +22,10 @@ sg    = test_sargan(lp_iv, h)
 
 ## Quick Start
 
-```@setup lp_iv_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202622)
+Estimate quarterly US monetary LP-IV responses to the federal funds rate (`shock_var = 3`) instrumented by the Romer–Romer narrative policy shock series (`rr`) over 1969Q1–2007Q4 [romer_romer2004](@cite), [wieland_yang2020](@cite), and evaluate the HAR-robust Montiel Olea–Pflueger effective first-stage ``F`` statistic against the 10% worst-case relative-bias threshold:
+
+```@example lp_iv_ex
+using MacroEconometricModels
 
 mp = load_example(:mp_shocks)
 # Slice the contiguous published Romer-Romer window (1969Q1-2007Q4, rows 37:192)
@@ -32,18 +33,10 @@ win = 37:192
 Y_mp = mp.data[win, 1:4]
 Z_rr = reshape(mp.data[win, 5], :, 1)
 var_names = ["ygap", "infl", "ffr", "lpcom"]
-```
 
-Estimate quarterly US monetary LP-IV responses to the federal funds rate (`shock_var = 3`) instrumented by the Romer–Romer narrative policy shock series (`rr`) over 1969Q1–2007Q4 [romer_romer2004](@cite), [wieland_yang2020](@cite):
-
-```@example lp_iv_ex
 lp_iv = estimate_lp_iv(Y_mp, 3, Z_rr, 8; lags=4, varnames=var_names)
 report(lp_iv)
-```
 
-Evaluate the HAR-robust Montiel Olea–Pflueger effective first-stage ``F`` statistic against the 10% worst-case relative-bias threshold:
-
-```@example lp_iv_ex
 mop = montiel_olea_pflueger_f(lp_iv; tau=0.10)
 report(mop)
 ```
@@ -83,6 +76,7 @@ Standard 2SLS Wald confidence intervals undercover severely when external instru
 
 ```@example lp_iv_ex
 ar_band = lp_iv_ar_band(lp_iv; conf_level=0.68, n_grid=121, responses=[1, 2])
+fig_ar = plot_result(ar_band)
 report(ar_band)
 ```
 
@@ -100,6 +94,7 @@ win_multi = 92:192
 Y_multi = mp.data[win_multi, 1:4]
 Z_multi = mp.data[win_multi, [5, 7]]
 lp_iv2 = estimate_lp_iv(Y_multi, 3, Z_multi, 4; lags=2, varnames=var_names)
+report(lp_iv2)
 report(montiel_olea_pflueger_f(lp_iv2; tau=0.10))
 ```
 

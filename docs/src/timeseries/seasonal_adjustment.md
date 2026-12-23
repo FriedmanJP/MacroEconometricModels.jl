@@ -2,17 +2,6 @@
 
 Seasonal adjustment removes recurring calendar and within-year fluctuations from monthly and quarterly macroeconomic series so underlying trend-cycle movements and irregular shocks can be interpreted cleanly. This page documents [`filter_x13`](@ref), a pure-Julia implementation of the X-13ARIMA-SEATS framework supporting automatic regARIMA modeling, outlier adjustment, calendar regressors, canonical SEATS signal extraction, and iterative X-11 moving-average decomposition.
 
-```@setup x13_sa
-using MacroEconometricModels, Statistics
-
-# US Census monthly NSA indicators (1992M01–2025M12) and BEA quarterly NSA Real GDP (2002Q1–2025Q4)
-nsa_m     = load_example(:us_nsa)
-nsa_q     = load_example(:us_nsa_q)
-rsx_15y   = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
-houst_15y = nsa_m["2011M01" => "2025M12", ["HOUSTNSA"]]
-gdp_q     = nsa_q[:, ["ND000334Q"]]
-```
-
 ## Syntax
 
 ```julia
@@ -38,6 +27,11 @@ sa  = adjusted(r)    # seasonally adjusted series
 Seasonally adjust US Census Advance Retail Sales (`RSXFSN`, 2011M01–2025M12) [census_bea_nsa](@cite) using canonical SEATS decomposition under a multiplicative log transformation:
 
 ```@example x13_sa
+using MacroEconometricModels
+
+nsa_m = load_example(:us_nsa)
+rsx_15y = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
+
 r_seats = filter_x13(rsx_15y; frequency=12, method=:seats, transform=:log, outliers=false)
 report(r_seats)
 ```
@@ -82,7 +76,9 @@ where:
 Leaving `transform=:auto` compares level and log specifications via Jacobian-adjusted AICC before running TRAMO-style model identification and SEATS spectral factorization. Applied to US Census monthly housing starts (`HOUSTNSA`, 2011M01–2025M12), automatic selection captures the pronounced winter trough and spring-summer building peak:
 
 ```@example x13_sa
+houst_15y = nsa_m["2011M01" => "2025M12", ["HOUSTNSA"]]
 r_auto = filter_x13(houst_15y; frequency=12, method=:seats, transform=:auto, outliers=false)
+fig = plot_result(r_auto)
 report(r_auto)
 ```
 
@@ -104,6 +100,8 @@ report(r_x11_fixed)
 Applying [`filter_x13`](@ref) with `frequency=4` and `transform=:log` to BEA NIPA Table 8.1.6 not-seasonally-adjusted quarterly Real GDP (`ND000334Q`, 2002Q1–2025Q4) [census_bea_nsa](@cite) extracts multiplicative quarterly factors removing recurring first-quarter troughs and fourth-quarter spending surges:
 
 ```@example x13_sa
+nsa_q = load_example(:us_nsa_q)
+gdp_q = nsa_q[:, ["ND000334Q"]]
 r_qtr = filter_x13(gdp_q; frequency=4, method=:seats, transform=:log, outliers=false)
 report(r_qtr)
 ```

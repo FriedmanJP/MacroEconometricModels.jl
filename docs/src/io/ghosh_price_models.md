@@ -2,12 +2,6 @@
 
 Supply-side allocation coefficients and cost-push price duals quantify how primary-input cost shocks, wage increases, and sectoral production taxes propagate downstream through intermediate input chains [ghosh1958](@cite), [leontief1936](@cite). This page documents allocation coefficients (`allocation_coefficients`), the Ghosh output-allocation inverse (`ghosh_inverse`, `ghosh`, `GhoshModel`), and the Leontief and Ghosh price pass-through models (`io_price_model`, `PriceModelResult`) on the bundled 15-sector US Bureau of Economic Analysis (BEA) 2022 accounts [bea_io2024](@cite).
 
-```@setup io_ghosh
-using MacroEconometricModels
-
-io = load_example(:bea_io)
-```
-
 ## Syntax
 
 ```julia
@@ -26,6 +20,9 @@ pr = io_price_model(io; dva=nothing, dtax=nothing, mode=:leontief,
 Construct the supply-driven Ghosh model on the bundled US BEA 15-sector 2022 accounts (`load_example(:bea_io)`):
 
 ```@example io_ghosh
+using MacroEconometricModels
+
+io = load_example(:bea_io)
 gm = ghosh(io)
 report(gm)
 ```
@@ -82,6 +79,7 @@ pr_combo = io_price_model(io;
                           dva=Dict("Utilities" => 0.10),
                           dtax=Dict("Mining" => 0.15),
                           mode=:leontief)
+fig = plot_result(pr_combo)
 report(pr_combo)
 ```
 

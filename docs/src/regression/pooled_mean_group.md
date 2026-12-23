@@ -22,9 +22,10 @@ ht = test_hausman(m_pmg, m_mg)
 
 ## Quick Start
 
-```@setup pmg_panel
-using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
+Fit Pooled Mean Group (`method=:pmg`) and Mean Group (`method=:mg`) error-correction ARDL(1, 1) models relating log real consumption (`ln_c`) to log real GDP (`ln_y`) across 32 OECD economies from the Penn World Table 10.01 (`load_example(:pwt)`, 1970–2019; [feenstra_etal2015](@cite)), then test long-run slope homogeneity with `test_hausman`:
 
+```@example pmg_panel
+using MacroEconometricModels, DataFrames, Statistics
 pwt = load_example(:pwt)
 pd_oecd = let df_pwt = DataFrame(country=pwt.group_names[pwt.group_id],
                                  year=pwt.time_id,
@@ -43,11 +44,6 @@ pd_oecd = let df_pwt = DataFrame(country=pwt.group_names[pwt.group_id],
                :ln_y => (x -> x .- mean(x)) => :ln_y)
     xtset(df_c, :country, :year)
 end
-```
-
-Fit Pooled Mean Group (`method=:pmg`) and Mean Group (`method=:mg`) error-correction ARDL(1, 1) models relating log real consumption (`ln_c`) to log real GDP (`ln_y`) across 32 OECD economies from the Penn World Table 10.01 (`load_example(:pwt)`, 1970–2019; [feenstra_etal2015](@cite)), then test long-run slope homogeneity with `test_hausman`:
-
-```@example pmg_panel
 m_pmg = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:pmg, max_iter=300)
 m_mg  = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:mg)
 report(m_pmg)

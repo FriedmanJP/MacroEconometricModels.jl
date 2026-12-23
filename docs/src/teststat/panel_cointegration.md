@@ -2,30 +2,6 @@
 
 Panel cointegration tests evaluate long-run equilibrium relationships across cross-sectional units while pooling information to overcome the low finite-sample power of single-series cointegration tests. This page documents residual-based heterogeneous and homogeneous tests (`test_pedroni`, `test_kao`), error-correction tests with cross-sectional bootstrap inference (`test_westerlund`), combined system Johansen tests (`test_fisher_johansen`), and heterogeneous panel Granger non-causality testing (`test_dh_causality`).
 
-```@setup panel_cointegration
-using MacroEconometricModels, DataFrames, Random, Statistics
-rng = Xoshiro(202642)
-
-# Penn World Table 10.01 balanced OECD panel: 10 countries over 1965..2019 (T = 55, N = 10)
-pwt = load_example(:pwt)
-oecd_codes = ["AUS", "AUT", "BEL", "CAN", "CHE", "DEU", "DNK", "FIN", "FRA", "GBR"]
-ids = String[]; yrs = Int[]; ly = Float64[]; lc = Float64[]; dly = Float64[]; dlc = Float64[]
-for code in oecd_codes
-    g = group_data(pwt, code)
-    gdp = log.(to_vector(g, "rgdpna")[16:70] ./ to_vector(g, "pop")[16:70])
-    con = log.(to_vector(g, "rconna")[16:70] ./ to_vector(g, "pop")[16:70])
-    n_t = length(gdp)
-    append!(ids, fill(code, n_t))
-    append!(yrs, collect(1965:2019))
-    append!(ly, gdp)
-    append!(lc, con)
-    append!(dly, vcat(0.0, diff(gdp)))
-    append!(dlc, vcat(0.0, diff(con)))
-end
-pd_oecd = xtset(DataFrame(country=ids, year=yrs, ly=ly, lc=lc, dly=dly, dlc=dlc),
-                :country, :year)
-```
-
 ## Syntax
 
 ```julia
@@ -47,16 +23,33 @@ r_dh   = test_dh_causality(pd, :cause, :effect; lags=1, n_boot=0,
 
 ## Quick Start
 
-Test whether log real per-capita consumption (`:lc`) and log real per-capita GDP (`:ly`) are cointegrated across ten OECD economies in Penn World Table 10.01 [feenstra_etal2015](@cite) using Pedroni's seven within- and between-dimension statistics:
+Test whether log real per-capita consumption (`:lc`) and log real per-capita GDP (`:ly`) are cointegrated across ten OECD economies in Penn World Table 10.01 [feenstra_etal2015](@cite) using Pedroni's seven within- and between-dimension statistics, and evaluate error-correction adjustment directly with `test_westerlund` and cross-sectionally robust bootstrap p-values:
 
 ```@example panel_cointegration
+using MacroEconometricModels, DataFrames, Random
+rng = Xoshiro(202642)
+
+# Penn World Table 10.01 balanced OECD panel: 10 countries over 1965..2019 (T = 55, N = 10)
+pwt = load_example(:pwt)
+oecd_codes = ["AUS", "AUT", "BEL", "CAN", "CHE", "DEU", "DNK", "FIN", "FRA", "GBR"]
+ids = String[]; yrs = Int[]; ly = Float64[]; lc = Float64[]; dly = Float64[]; dlc = Float64[]
+for code in oecd_codes
+    g = group_data(pwt, code)
+    gdp = log.(to_vector(g, "rgdpna")[16:70] ./ to_vector(g, "pop")[16:70])
+    con = log.(to_vector(g, "rconna")[16:70] ./ to_vector(g, "pop")[16:70])
+    append!(ids, fill(code, length(gdp)))
+    append!(yrs, collect(1965:2019))
+    append!(ly, gdp)
+    append!(lc, con)
+    append!(dly, vcat(0.0, diff(gdp)))
+    append!(dlc, vcat(0.0, diff(con)))
+end
+pd_oecd = xtset(DataFrame(country=ids, year=yrs, ly=ly, lc=lc, dly=dly, dlc=dlc),
+                :country, :year)
+
 r_ped = test_pedroni(pd_oecd, :lc, :ly; trend=:constant, lags=2)
 report(r_ped)
-```
 
-Evaluate error-correction adjustment directly with `test_westerlund` and cross-sectionally robust bootstrap p-values:
-
-```@example panel_cointegration
 r_west = test_westerlund(pd_oecd, :lc, :ly; trend=:constant, lags=1, leads=0,
                          n_boot=25, rng=rng)
 report(r_west)

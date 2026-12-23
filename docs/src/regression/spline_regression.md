@@ -15,24 +15,19 @@ m_ridge = estimate_ridge(y, bs.basis_matrix[:, 2:end])
 
 ## Quick Start
 
-```@setup spline_np
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260517)
+Construct a cubic clamped B-spline basis (`degree=3`, `n_interior_knots=3`, yielding ``K = 7`` basis functions) over integer years of labor-market experience in the Mroz (1987) dataset ([mroz1987](@cite)) and inspect the basis summary and unpenalized series regression:
 
+```@example spline_np
+using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 mroz = load_example(:mroz)
 df_mroz = DataFrame(mroz.data, mroz.varnames)
 df_work = filter(r -> !isnan(r.lwage), df_mroz)
 exper_int = round.(Int, df_work.exper)
 lwage = df_work.lwage
-```
-
-Construct a cubic clamped B-spline basis (`degree=3`, `n_interior_knots=3`, yielding ``K = 7`` basis functions) over integer years of labor-market experience in the Mroz (1987) dataset ([mroz1987](@cite)) and inspect the basis summary and unpenalized series regression:
-
-```@example spline_np
 bs_exp = bspline_basis(exper_int, 3, 3)
-report(bs_exp)
 m_sp = estimate_reg(lwage, bs_exp.basis_matrix; cov_type=:hc1,
                     varnames=["B$j" for j in 1:size(bs_exp.basis_matrix, 2)])
+report(bs_exp)
 report(m_sp)
 ```
 
@@ -72,6 +67,7 @@ Heteroskedasticity-robust (`:hc1`) standard errors provide asymptotically valid 
 With many interior knots, unpenalized series OLS can overfit local noise on short horizon grids. Composing a higher-knot cubic B-spline basis (`n_interior_knots=6`, ``K = 10``) with cross-validated ridge regularization ([`estimate_ridge`](@ref); [hoerl_kennard1970](@cite)) shrinks excess basis curvature automatically:
 
 ```@example spline_np
+rng = Xoshiro(20260517)
 grid_h = collect(0:36)
 m_true = sin.(grid_h ./ 6.0) .+ 0.25 .* cos.(grid_h ./ 3.0)
 y_hor  = m_true .+ 0.15 .* randn(rng, length(grid_h))

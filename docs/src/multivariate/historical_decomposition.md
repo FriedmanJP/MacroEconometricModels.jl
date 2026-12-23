@@ -33,26 +33,17 @@ c_total = total_shock_contribution(hd, var)
 
 ## Quick Start
 
-```@setup hd_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202620)
+Compute a Cholesky historical decomposition over the final 40 quarters of the US monetary VAR(4) and verify exact accounting additivity:
 
+```@example hd_ex
+using MacroEconometricModels, Random
+
+rng = Xoshiro(202620)
 mp = load_example(:mp_shocks)
 Y_us = mp.data[37:192, 1:3]
 var_names = ["ygap", "infl", "ffr"]
 m_var = estimate_var(Y_us, 4; varnames=var_names)
 
-post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
-                          hyper=MinnesotaHyperparameters(; tau=2.0),
-                          varnames=var_names, rng=rng)
-
-dk = load_example(:denmark)
-m_vecm = estimate_vecm(dk.data[:, 1:3], 2; rank=1, varnames=["LRM", "LRY", "LPY"])
-```
-
-Compute a Cholesky historical decomposition over the final 40 quarters of the US monetary VAR(4) and verify exact accounting additivity:
-
-```@example hd_ex
 hd_var = historical_decomposition(m_var, 40; method=:cholesky)
 @assert verify_decomposition(hd_var)
 report(hd_var)
@@ -61,8 +52,13 @@ report(hd_var)
 Compute the Bayesian posterior historical decomposition with credible intervals across parameter draws:
 
 ```@example hd_ex
+post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
+                          hyper=MinnesotaHyperparameters(; tau=2.0),
+                          varnames=var_names, rng=rng)
+
 hd_bvar = historical_decomposition(post_bvar, 40; method=:cholesky, seed=202)
 @assert verify_decomposition(hd_bvar)
+fig_hd_freq = plot_result(hd_var)
 report(hd_bvar)
 ```
 
@@ -98,6 +94,7 @@ On a [`BVARPosterior`](@ref), `historical_decomposition` evaluates the exact add
 hd_bvar_med = historical_decomposition(post_bvar, 40; method=:cholesky,
                                        point_estimate=:median,
                                        quantiles=[0.05, 0.5, 0.95], seed=203)
+fig_hd_bvar = plot_result(hd_bvar_med; stat=:median)
 report(hd_bvar_med)
 ```
 
@@ -111,6 +108,9 @@ When `point_estimate=:mean`, linearity of expectation preserves the exact additi
 Passing a [`VECMModel`](@ref) with `method=:svec` decomposes cointegrated series into permanent and transitory historical shock paths:
 
 ```@example hd_ex
+dk = load_example(:denmark)
+m_vecm = estimate_vecm(dk.data[:, 1:3], 2; rank=1, varnames=["LRM", "LRY", "LPY"])
+
 hd_vecm = historical_decomposition(m_vecm, 40; method=:svec)
 @assert verify_decomposition(hd_vecm)
 report(hd_vecm)

@@ -575,10 +575,10 @@ function _pce_from_var_impact(m::VARModel{T}, B0::AbstractMatrix{T},
         has_b0_cov = B0_vcov !== nothing && size(B0_vcov) == (length(B0), length(B0)) && all(isfinite, B0_vcov)
         C_b0 = has_b0_cov ? Matrix{T}(safe_cholesky(Matrix{T}((B0_vcov + B0_vcov') ./ T(2)))) : Matrix{T}(undef, 0, 0)
         _parallel_for(n_boot) do b
-            lrng = Random.Xoshiro(b_seeds[b])
-            B_b = _cf18_bootstrap_var_B(m, m.Y, lrng)
+            local_rng = Random.Xoshiro(b_seeds[b])
+            B_b = _cf18_bootstrap_var_B(m, m.Y, local_rng)
             A_b = extract_ar_coefficients(B_b, n, m.p)
-            B0_b = has_b0_cov ? reshape(vec(Matrix{T}(B0)) + C_b0 * randn(lrng, T, length(B0)), size(B0)) : Matrix{T}(B0)
+            B0_b = has_b0_cov ? reshape(vec(Matrix{T}(B0)) + C_b0 * randn(local_rng, T, length(B0)), size(B0)) : Matrix{T}(B0)
             draws4[b, :, :, :] = _cf_structural_ma(A_b, B0_b, H)
         end
         man = capture_manifest(; seed=seed, rng=rng, data=(m, Matrix{T}(B0)),

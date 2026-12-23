@@ -19,17 +19,15 @@ hd   = historical_decomposition(svec; kwargs...)
 
 ## Quick Start
 
-```@setup svec_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Identify the 3 permanent common-trend shocks and 1 transitory error-correction shock in the Danish money-demand VECM [johansen_juselius1990](@cite) and display the structural impact and long-run multiplier matrices:
+
+```@example svec_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260408)
 den = load_example(:denmark)
 den_md = den[:, ["LRM", "LRY", "IBO", "IDE"]]
 vecm_fit = estimate_vecm(den_md, 2; rank=1, deterministic=:constant)
-```
-
-Identify the 3 permanent common-trend shocks and 1 transitory error-correction shock in the Danish money-demand VECM [johansen_juselius1990](@cite) and display the structural impact and long-run multiplier matrices:
-
-```@example svec_page
 svec_res = identify_svec(vecm_fit;
                          shock_names=["Perm1", "Perm2", "Perm3", "Trans"])
 report(svec_res)
@@ -58,6 +56,7 @@ Computing structural impulse responses directly from `SVECResult` confirms that 
 
 ```@example svec_page
 ir_svec = irf(svec_res, 16)
+fig = plot_result(ir_svec)
 report(ir_svec)
 ```
 

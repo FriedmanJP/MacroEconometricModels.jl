@@ -20,24 +20,16 @@ rd = estimate_rdd(cs, depvar, running_var; cutoff=0.0, fuzzy=nothing,
 
 ## Quick Start
 
-```@setup rdd_local
-using MacroEconometricModels, LinearAlgebra, Statistics
+Estimate the sharp RD effect of federal Head Start grant-writing assistance on child mortality ages 5–9 from amenable causes (`mort_hs`) across 639 US counties around the 1960 poverty-rate threshold ``c = 59.1984\%`` ([ludwig_miller2007](@cite); [calonico_cattaneo_titiunik2014](@cite)), alongside the fuzzy RD local Wald effect using actual 1968 Office of Economic Opportunity Head Start outlays per four-year-old child (`hs_spend_68`):
+
+```@example rdd_local
+using MacroEconometricModels
 hs = load_example(:head_start_rd)
 hs_cutoff = 59.1984
-```
-
-Estimate the sharp RD effect of federal Head Start grant-writing assistance on child mortality ages 5–9 from amenable causes (`mort_hs`) across 639 US counties around the 1960 poverty-rate threshold ``c = 59.1984\%`` ([ludwig_miller2007](@cite); [calonico_cattaneo_titiunik2014](@cite)):
-
-```@example rdd_local
 rd_sharp = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff)
-report(rd_sharp)
-```
-
-Estimate the fuzzy RD local Wald effect by supplying actual 1968 Office of Economic Opportunity Head Start outlays per four-year-old child (`hs_spend_68`) via `fuzzy`:
-
-```@example rdd_local
 rd_fuzzy = estimate_rdd(hs, :mort_hs, :povrate60;
                         cutoff=hs_cutoff, fuzzy=hs[:, "hs_spend_68"])
+report(rd_sharp)
 report(rd_fuzzy)
 ```
 
@@ -68,6 +60,7 @@ rd_lm   = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, h=9.0, kernel
 rd_epan = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, kernel=:epanechnikov, p=1)
 rd_quad = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, kernel=:triangular, p=2)
 report(rd_lm)
+report(rd_epan)
 report(rd_quad)
 ```
 

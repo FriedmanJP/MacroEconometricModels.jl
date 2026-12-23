@@ -2,22 +2,6 @@
 
 Nonlinear autoregressive distributed lag models (`estimate_nardl`) extend linear ARDL cointegration analysis to asymmetric long-run and short-run pass-through by decomposing forcing variables into cumulated positive and negative partial-sum processes. This page documents partial-sum NARDL estimation, enlarged-dimension bounds testing (`test_bounds`), long-run and short-run Wald symmetry tests (`test_symmetry`), and bootstrapped cumulative dynamic multipliers (`dynamic_multipliers`).
 
-```@setup nardlgrp
-using MacroEconometricModels, Random, Statistics
-
-# US quarterly macro data (FRED-QD, pre-pandemic 1959Q1-2019Q4, 244 quarters)
-qd_pre = load_example(:fred_qd)[1:244, :]
-
-# Asymmetric Okun's law: unemployment rate vs 100 * log real GDP
-y_unrate = qd_pre[:, "UNRATE"]
-X_gdp = reshape(100.0 .* log.(qd_pre[:, "GDPC1"]), :, 1)
-
-# Asymmetric crude-petroleum pass-through into CPI with real GDP control
-y_cpi = 100.0 .* log.(qd_pre[:, "CPIAUCSL"])
-X_pass = hcat(100.0 .* log.(qd_pre[:, "WPU0561"]),
-              100.0 .* log.(qd_pre[:, "GDPC1"]))
-```
-
 ## Syntax
 
 ```julia
@@ -36,18 +20,19 @@ dm = dynamic_multipliers(nm, H; bootstrap=true, n_boot=500,
 
 ## Quick Start
 
-Estimate an asymmetric Okun's law NARDL linking the US unemployment rate (`UNRATE`) to cumulated expansions and contractions of `100 × log(GDPC1)` (`:fred_qd` [mccracken_ng2020](@cite), pre-pandemic 1959Q1–2019Q4 so pandemic lockdown outliers do not distort lag dynamics):
+Estimate an asymmetric Okun's law NARDL linking the US unemployment rate (`UNRATE`) to cumulated expansions and contractions of `100 × log(GDPC1)` (`:fred_qd` [mccracken_ng2020](@cite), pre-pandemic 1959Q1–2019Q4 so pandemic lockdown outliers do not distort lag dynamics), then compute cumulative dynamic multipliers over twelve quarters with recursive-design residual bootstrap confidence bands:
 
 ```@example nardlgrp
+using MacroEconometricModels, Random
+
+qd_pre = load_example(:fred_qd)[1:244, :]
+y_unrate = qd_pre[:, "UNRATE"]
+X_gdp = reshape(100.0 .* log.(qd_pre[:, "GDPC1"]), :, 1)
+
 nm_okun = estimate_nardl(y_unrate, X_gdp; p=2, q=2,
                          yname="UNRATE", xnames=["log_gdp"])
-report(nm_okun)
-```
-
-Compute cumulative dynamic multipliers over twelve quarters with recursive-design residual bootstrap confidence bands:
-
-```@example nardlgrp
 dm_okun = dynamic_multipliers(nm_okun, 12; bootstrap=true, n_boot=100, rng=Xoshiro(51))
+report(nm_okun)
 report(dm_okun)
 ```
 
@@ -82,6 +67,10 @@ where:
 Passing a vector of column indices to `asymmetric` splits only the chosen forcing variables while keeping control regressors symmetric. Here column `1` (`log_oil`, domestic crude petroleum PPI `WPU0561`) is split into `log_oil_POS` and `log_oil_NEG` in the equation for `log_cpi` (`CPIAUCSL`), while column `2` (`log_gdp`, real GDP `GDPC1`) enters symmetrically as an aggregate-demand control:
 
 ```@example nardlgrp
+y_cpi = 100.0 .* log.(qd_pre[:, "CPIAUCSL"])
+X_pass = hcat(100.0 .* log.(qd_pre[:, "WPU0561"]),
+              100.0 .* log.(qd_pre[:, "GDPC1"]))
+
 nm_oil = estimate_nardl(y_cpi, X_pass; asymmetric=[1], p=2, q=2,
                         yname="log_cpi", xnames=["log_oil", "log_gdp"])
 report(nm_oil)
@@ -100,17 +89,12 @@ Inspecting both rows separates persistent long-run pass-through asymmetry from t
 
 ### Enlarged Bounds Testing
 
-`test_bounds(nm_oil)` returns the Pesaran–Shin–Smith bounds test indexed at the enlarged regressor count ``k = 3`` (`log_oil_POS`, `log_oil_NEG`, `log_gdp`). Checking both the joint ``F``-statistic and the lagged-level ``t``-statistic guards against degenerate cointegration [pesaran_shin_smith2001](@cite), [shin_yu_greenwood_nimmo2014](@cite):
+`test_bounds(nm_oil)` returns the Pesaran–Shin–Smith bounds test indexed at the enlarged regressor count ``k = 3`` (`log_oil_POS`, `log_oil_NEG`, `log_gdp`). Checking both the joint ``F``-statistic and the lagged-level ``t``-statistic guards against degenerate cointegration [pesaran_shin_smith2001](@cite), [shin_yu_greenwood_nimmo2014](@cite), while `dynamic_multipliers(nm_oil, 12; ...)` traces the cumulative pass-through paths ``m_h^+`` and ``m_h^-`` toward the distinct long-run equilibria ``\hat{\theta}^+`` and ``\hat{\theta}^-`` together with the asymmetry gap ``m_h^+ - m_h^-``:
 
 ```@example nardlgrp
 bt_oil = test_bounds(nm_oil)
-report(bt_oil)
-```
-
-As the horizon grows in `dynamic_multipliers(nm_oil, 12; ...)`, the cumulative responses ``m_h^+`` and ``m_h^-`` trace the pass-through path from impact (``h = 0``) to the distinct long-run equilibria ``\hat{\theta}^+`` and ``\hat{\theta}^-``, while the asymmetry gap ``m_h^+ - m_h^-`` and its bootstrap confidence band quantify dynamic divergence across horizons:
-
-```@example nardlgrp
 dm_oil = dynamic_multipliers(nm_oil, 12; bootstrap=true, n_boot=100, rng=Xoshiro(52))
+report(bt_oil)
 report(dm_oil)
 ```
 

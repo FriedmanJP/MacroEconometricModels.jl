@@ -6,6 +6,27 @@ output, not just documentation.
 
 ---
 
+## v2.2.0
+
+Feature, ergonomics, data/imputation, policy counterfactual, structural DSL, and full-manual verification release delivering 76 new exported functions and types across the v2.2 roadmap (`#1118`–`#1125`), paired with a 193-page documentation and plotting overhaul and >= 95% line coverage across all new v2.2 subsystems.
+
+- **Calendar Time-Index Propagation, Collision-Free X-Axes, and Two-Tier Fixed-Decimal Reporting (`#1118`, `#1124`)**:
+  - Propagated calendar date labels, frequencies, and post-lag sample windows end-to-end across estimators, filters, forecasts, historical decompositions, and Tidy `Tables.jl` outputs, with frequency-aware forecast horizon stepping (`Daily`, `Weekly`, `Monthly`, `Quarterly`, `SemiAnnual`, `Yearly`).
+  - Added a five-layer anti-overlap x-axis tick layout across pure-Julia static SVG (`render_svg`) and interactive HTML (`plot_result`), enforcing exact bounding-box pixel gaps, calendar-boundary snapping, multi-panel edge clamping, and slanted labels on nominal categorical axes.
+  - Standardized all economic tables and `report()` summaries on two-tier fixed-decimal `0.0000` formatting (`_fmt`, unsigned zero, `<0.0001` p-values, `%.1f%` shares) while reserving scientific notation (`_fmt_diag`) strictly for solver convergence residuals and conditioning diagnostics, and added formatted `report()` tables for `SteadyStateKalman` and `unit_root_summary`.
+- **Data Preprocessing, Frequency Alignment, Single and Multiple Imputation, and Kalman Simulation Smoothing (`#1119`, `#1125`)**:
+  - Added symmetric 3-container data preprocessing and ergonomic pipelines (`DataTransform`, `subset_data`, `with_vars`, `keep_vars`, `rename_vars`, `encode_dummies`, `add_interactions`, `add_polynomials`, `bin_quantiles`, `collapse_panel`, `transform_within`, `balance_panel`, `expand_panel_grid`, `fill_panel_gaps`, `lag_panel`, `lead_panel`, `diff_panel`, `growth_rate`, `rolling_stat`, `winsorize_data`, `trim_data`, `detect_outliers`, `aggregate_frequency`, `disaggregate_frequency`, `align_data`, `inspect_ragged_edge`, and `Pair` calendar-window slicing).
+  - Added missing-data diagnostics (`diagnose_missing`, `missing_pattern`, `test_mcar_little`), four-family single imputation (`impute_data`: curve/Kalman univariate, DFM/EM-PCA/GDFM/FHLZ factor, group/hot-deck/kNN/EM-MVN/PMM/MICE cross-sectional, and two-way nuclear-norm panel matrix completion with `tcode` `1..7` level-anchor reconstruction, `fill_edges=false` pre-inception safety, and discrete/positive domain preservation), Durbin–Koopman exact Kalman simulation smoothing (`kalman_simulation_smoother`), and Rubin's rules multiple imputation (`multiple_impute`, `pool_mi`, `test_wald_mi`) plus dedicated missingness and imputation visualizations.
+- **Policy Counterfactual Suite Overhaul, ZLB LCP, and Modesty Diagnostics (`#1120`)**:
+  - Extended sequence-space policy counterfactuals (`policy_causal_effects`, `policy_news_matrix`, `counterfactual_rule`, `optimal_policy`, `optimal_rule`, `constrained_opp`, `lucas_wedge_decomposition`, `test_modesty`, `test_spanning`, `forecast_sufficiency`) with direct v2 `SSJEconomySolution` (1-asset and 2-asset HANK), `DSGESolution`, `SVARModel`, `BVARPosterior`, `VECMModel`, and `LPModel` adapters, multi-period ZLB linear-complementarity and quadratic-programming floor solvers, Sims–Zha `:surprise` vs `:news` transformations, and additive multi-shock SSJ forecast-error variance accumulation.
+- **Domain-Agnostic `@agent` / Rational Inattention DSL Bridges and First-Class `Economy` GE Keywords (`#1121`)**:
+  - Added domain-agnostic `@agent` and `@information` lowering bridges across idiosyncratic, continuous-time HJB, Blanchard perpetual-youth OLG, lifecycle OLG, sovereign default, search-and-matching, and multi-block rational-inattention equilibrium architectures, and added first-class general-equilibrium keywords (`unknowns`, `targets`, `ge_shocks`, `exogenous`, `bounds`, `initial_guess`, `shock_rho`, `shock_sigma`) plus `NamedTuple`/`Dict` steady-state normalization directly on `Economy(...)`.
+- **Bundled Empirical Benchmark Datasets and 193-Page Manual Overhaul (`#1122`, `#1123`)**:
+  - Bundled six additional public-domain and `CC-BY-4.0` empirical benchmark datasets (20 dataset TOMLs / 23 `load_example` keys total, including FRB H.10/H.15 daily FX and yields, Census/BEA NSA macro series, Callaway–Sant'Anna county minimum wage, BLS NLS Young Women panel, Ludwig–Miller Head Start RDD, Census CBP/BEA/BLS county spatial cross-section, and BEA 2017/2022 + WIOD input-output accounts).
+  - Upgraded all 181 narrative manual pages to visible first-block preparation with one shared named `@example <grp>` sandbox per page (`[NO_SETUP_BLOCK]`, `[FIRST_BLOCK_PREP]`), eliminated verbose `Pair{...}[...]` boilerplate (`[VERBOSE_PAIR]`), ensured visible `report(...)` output in every executable block, and paired all 130 embedded light/dark `PX` SVG figures across 80 figure-bearing pages with runnable `plot_result(...)` calls (`[PLOT_CALL]`).
+
+---
+
 ## v2.1.4
 
 Full-stack structural, empirical, compiler, and architecture release resolving 118 audited defects across all 11 package pillars (`#1108`–`#1114`), paired with a concrete non-parametric `Economy` and DSGE compiler overhaul (`#1116`), decoupled compiler dispatch firewalls, Julia 1.13 parallel pkgimage precompilation, and rebalanced CI shards.

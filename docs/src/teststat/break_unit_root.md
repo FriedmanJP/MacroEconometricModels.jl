@@ -2,25 +2,6 @@
 
 Unmodeled structural shifts, gradual regime transitions, and seasonal cycles bias classical unit-root tests toward falsely failing to reject a unit root. This page documents single-break endogenous testing (`test_za`), minimum-LM tests with zero, one, or two breaks under the null (`test_lm_unitroot`), two-break ADF testing (`test_adf_2break`), Fourier smooth-break unit-root and stationarity tests (`test_fourier_adf`, `test_fourier_kpss`), and seasonal-frequency unit-root testing (`test_hegy`).
 
-```@setup break_unit_root
-using MacroEconometricModels, Statistics
-
-nile = load_example(:nile)
-y_nile = to_vector(nile)
-nile_dates = [string(1870 + t) for t in 1:length(y_nile)]
-
-qd = load_example(:fred_qd)
-lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
-term_spread = filter(!isnan, to_vector(qd, "GS10TB3Mx"))
-
-md = load_example(:fred_md)
-fx_uk = filter(!isnan, to_vector(md, "EXUSUKx"))
-
-# BEA NIPA Table 8.1.6 quarterly Not-Seasonally-Adjusted real GDP (2002Q1..2025Q4, T = 96)
-nsa_q = load_example(:us_nsa_q)
-y_gdp_nsa = log.(to_vector(nsa_q, "ND000334Q"))
-```
-
 ## Syntax
 
 ```julia
@@ -39,16 +20,18 @@ r_hegy = test_hegy(y; frequency=4, trend=:const_trend_seas, lags=:auto)
 
 ## Quick Start
 
-Test the annual Aswan Nile River flow series (`:nile`, 1871–1970, featuring the 1898 Aswan Dam regime shift) for a unit root with an endogenous level break using `test_za`:
+Test the annual Aswan Nile River flow series (`:nile`, 1871–1970, featuring the 1898 Aswan Dam regime shift) for a unit root with an endogenous level break using `test_za`, and cross-check with the minimum-LM test allowing one break under both the null and alternative hypotheses:
 
 ```@example break_unit_root
+using MacroEconometricModels
+
+nile = load_example(:nile)
+y_nile = to_vector(nile)
+nile_dates = [string(1870 + t) for t in 1:length(y_nile)]
+
 r_za = test_za(y_nile; trend=:constant, lags=:aic, dates=nile_dates)
 report(r_za)
-```
 
-Cross-check the same series with the minimum-LM test allowing one break under both the null and alternative hypotheses:
-
-```@example break_unit_root
 r_lm = test_lm_unitroot(y_nile; breaks=1, trend=:level, lags=:aic)
 report(r_lm)
 ```
@@ -56,6 +39,10 @@ report(r_lm)
 Screen BEA quarterly not-seasonally-adjusted log real GDP (`ND000334Q` from `:us_nsa_q` [census_bea_nsa](@cite)) for zero, Nyquist, and complex-conjugate seasonal unit roots with `test_hegy`:
 
 ```@example break_unit_root
+# BEA NIPA Table 8.1.6 quarterly Not-Seasonally-Adjusted real GDP (2002Q1..2025Q4, T = 96)
+nsa_q = load_example(:us_nsa_q)
+y_gdp_nsa = log.(to_vector(nsa_q, "ND000334Q"))
+
 r_hegy = test_hegy(y_gdp_nsa; frequency=4, trend=:const_trend_seas, lags=:auto)
 report(r_hegy)
 ```
@@ -98,6 +85,9 @@ report(r_za_ao)
 Unlike Zivot–Andrews, which excludes breaks from the null distribution, the Schmidt–Phillips (1992) and Lee–Strazicich (2003, 2013) LM procedure (`test_lm_unitroot`) allows breaks under both ``H_0`` and ``H_1``, avoiding spurious rejections caused by a break in a true unit-root process. Allowing two breaks on U.S. log real GDP (`GDPC1` from FRED-QD) via `test_adf_2break` (Narayan and Popp 2010) with `lags=2` searches jointly over admissible pairs ``(T_{B1}, T_{B2})`` at the default `trim=0.10`:
 
 ```@example break_unit_root
+qd = load_example(:fred_qd)
+lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
+
 r_2b = test_adf_2break(lgdp; trend=:both, lags=2, trim=0.10)
 report(r_2b)
 ```
@@ -107,16 +97,17 @@ report(r_2b)
 When structural evolution is gradual, sharp-break dummy tests can misplace break dates and lose power. `test_fourier_adf` and `test_fourier_kpss` approximate unknown smooth shifts without choosing the number or location of breaks. Applying both tests to the U.S. 10-year minus 3-month Treasury term spread (`GS10TB3Mx` from `:fred_qd` [mccracken_ng2020](@cite)) checks mean reversion around low-frequency policy cycles, while testing the monthly U.S./U.K. exchange rate (`EXUSUKx` from `:fred_md` [mccracken_ng2016](@cite)) illustrates persistent nonstationary swings:
 
 ```@example break_unit_root
+term_spread = filter(!isnan, to_vector(qd, "GS10TB3Mx"))
+
+md = load_example(:fred_md)
+fx_uk = filter(!isnan, to_vector(md, "EXUSUKx"))
+
 r_fadf = test_fourier_adf(term_spread; trend=:constant, fmax=3, lags=:aic)
 report(r_fadf)
-```
 
-```@example break_unit_root
 r_fkps = test_fourier_kpss(term_spread; trend=:constant, fmax=3)
 report(r_fkps)
-```
 
-```@example break_unit_root
 r_fadf_fx = test_fourier_adf(fx_uk; trend=:constant, fmax=3, lags=:aic)
 report(r_fadf_fx)
 ```

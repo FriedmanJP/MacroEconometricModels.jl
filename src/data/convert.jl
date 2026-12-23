@@ -112,10 +112,9 @@ estimate_cointreg(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
     estimate_cointreg(to_vector(y), X; kwargs...)
 
 estimate_nardl(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
-    estimate_nardl(to_vector(y), to_matrix(X); xnames=X.varnames, yname=y.varnames[1],
-                   dates=_ts_dates(y), kwargs...)
+    estimate_nardl(to_vector(y), to_matrix(X); xnames=X.varnames, yname=y.varnames[1], kwargs...)
 estimate_nardl(y::TimeSeriesData, X::AbstractMatrix; kwargs...) =
-    estimate_nardl(to_vector(y), X; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
+    estimate_nardl(to_vector(y), X; yname=y.varnames[1], kwargs...)
 
 # Factor models (forward container names like the VAR/LP dispatches do; #538)
 estimate_factors(d::TimeSeriesData, r::Int; kwargs...) =

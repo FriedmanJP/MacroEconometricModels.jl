@@ -2,15 +2,6 @@
 
 Autoregressive integrated moving-average models characterize short-memory persistence, stochastic trends, and multi-step forecasts in univariate macroeconomic series. This page documents [`estimate_ar`](@ref), [`estimate_ma`](@ref), [`estimate_arma`](@ref), [`estimate_arima`](@ref), automatic order selection ([`select_arima_order`](@ref), [`auto_arima`](@ref), [`ic_table`](@ref)), and multi-step forecasting ([`forecast`](@ref)).
 
-```@setup arima_mod
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-y_inf = 100.0 .* diff(log.(filter(isfinite, qd[:, "CPIAUCSL"])))
-y_ip  = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
-```
-
 ## Syntax
 
 ```julia
@@ -33,16 +24,17 @@ All four estimation functions accept real `AbstractVector` inputs or single-vari
 
 ## Quick Start
 
-Estimate an `ARMA(1, 1)` model on quarterly U.S. CPI inflation (`CPIAUCSL` from `:fred_qd`, percentage log-difference):
+Estimate an `ARMA(1, 1)` model on quarterly U.S. CPI inflation (`CPIAUCSL` from `:fred_qd`, percentage log-difference) and generate an eight-quarter-ahead forecast with analytical prediction intervals:
 
 ```@example arima_mod
+using MacroEconometricModels
+
+qd = load_example(:fred_qd)
+y_inf = 100.0 .* diff(log.(filter(isfinite, qd[:, "CPIAUCSL"])))
+
 m_arma = estimate_arma(y_inf, 1, 1)
 report(m_arma)
-```
 
-Generate an eight-quarter-ahead forecast with analytical prediction intervals:
-
-```@example arima_mod
 fc_arma = forecast(m_arma, 8)
 report(fc_arma)
 ```
@@ -80,10 +72,10 @@ For pure autoregressive processes, [`estimate_ar`](@ref) defaults to closed-form
 ```@example arima_mod
 m_ar = estimate_ar(y_inf, 2)
 report(m_ar)
-```
 
-```@example arima_mod
 fc_ar = forecast(m_ar, 8)
+fig_ar = plot_result(fc_ar; history=y_inf, n_history=30)
+fig_arma = plot_result(fc_arma; history=y_inf, n_history=30)
 report(fc_ar)
 ```
 
@@ -98,12 +90,13 @@ report(fc_ar)
 Modeling log U.S. industrial production (`INDPRO`, ``100 \times \ln(\text{INDPRO})``) directly in levels via [`estimate_arima`](@ref) with ``d = 1`` integrates drift and short-run dynamics automatically when constructing level forecasts and expanding prediction intervals:
 
 ```@example arima_mod
+y_ip = 100.0 .* log.(filter(isfinite, qd[:, "INDPRO"]))
+
 m_arima = estimate_arima(y_ip, 1, 1, 1)
 report(m_arima)
-```
 
-```@example arima_mod
 fc_arima = forecast(m_arima, 8)
+fig_arima = plot_result(fc_arima; history=y_ip, n_history=30)
 report(fc_arima)
 ```
 
@@ -117,9 +110,7 @@ report(fc_arima)
 ```@example arima_mod
 sel_inf = select_arima_order(y_inf, 2, 2; criterion=:bic, method=:css)
 report(sel_inf)
-```
 
-```@example arima_mod
 m_auto = auto_arima(y_inf; max_p=3, max_q=2, max_d=1, criterion=:bic, method=:css)
 report(m_auto)
 ```

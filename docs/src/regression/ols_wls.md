@@ -34,19 +34,13 @@ sel   = select_variables(y, X; method=:bidirectional, criterion=:pvalue,
 
 ## Quick Start
 
-```@setup ols_wls
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260501)
-mroz = load_example(:mroz)
-mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
-cnty = load_example(:us_counties)
-state_cl = Int.(cnty[:, "state_fips"])
-coords_c = hcat(cnty[:, "lat"], cnty[:, "lon"])
-```
-
 Fit a Mincer log-wage regression on the 428 working women in the Mroz [mroz1987](@cite) dataset with heteroskedasticity-consistent (`:hc1`) standard errors:
 
 ```@example ols_wls
+using MacroEconometricModels, Random
+rng = Xoshiro(20260501)
+mroz = load_example(:mroz)
+mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
 m_ols = estimate_reg(mroz_w, :lwage, [:educ, :exper, :expersq, :city]; cov_type=:hc1)
 report(m_ols)
 ```
@@ -57,6 +51,7 @@ Compare leverage-adjusted `:hc3` standard errors and annual-hours weighted least
 m_hc3 = estimate_reg(mroz_w, :lwage, [:educ, :exper, :expersq, :city]; cov_type=:hc3)
 m_wls = estimate_reg(mroz_w, :lwage, [:educ, :exper, :expersq, :city];
                      cov_type=:hc1, weights=mroz_w[:, "hours"])
+report(m_hc3)
 report(m_wls)
 ```
 
@@ -86,6 +81,8 @@ Compute leverage and Cook's distance influence diagnostics [cook1977](@cite), [b
 
 ```@example ols_wls
 inf = influence_stats(m_ols)
+fig_diag = plot_result(m_ols; view=:diagnostics)
+fig_inf = plot_result(inf)
 report(inf)
 ```
 
@@ -100,14 +97,13 @@ report(inf)
 When observations are grouped within uneven state-level clusters, standard cluster-robust Wald tests can distort finite-sample size [cameron_gelbach_miller2008](@cite), [cameron_gelbach_miller2011](@cite). Using 238 US counties across 48 contiguous-state clusters (`state_fips`) from the merged Census, BEA, and BLS benchmark [census_cbp_bea_bls](@cite), regress log per-capita personal income on the county unemployment rate and land area with state-clustered covariance, then run the null-imposed wild cluster bootstrap (WCR, `imposenull = true`):
 
 ```@example ols_wls
+cnty = load_example(:us_counties)
+state_cl = Int.(cnty[:, "state_fips"])
 m_cl = estimate_reg(cnty, :log_pc_income, [:unemp_rate, :land_area];
                     cov_type=:cluster, clusters=state_cl)
-report(m_cl)
-```
-
-```@example ols_wls
 wcb = wild_cluster_bootstrap(m_cl, "unemp_rate", 0.0; clusters=state_cl,
                              n_boot=499, ci=true, ci_gridpoints=15, rng=rng)
+report(m_cl)
 report(wcb)
 ```
 
@@ -118,6 +114,7 @@ Because ``2^{48}`` exceeds `n_boot`, [`wild_cluster_bootstrap`](@ref) automatica
 When cross-sectional residuals correlate across neighboring geographic units within radius `cutoff`, pass `cov_type = :conley` together with coordinate matrix `coords` (`n × 2`) [conley1999](@cite). Using authentic US Census Gazetteer county internal-point centroid coordinates (`lat`, `lon` in decimal degrees) [census_cbp_bea_bls](@cite), estimate the same income equation with a 250 km great-circle `:haversine` Bartlett kernel:
 
 ```@example ols_wls
+coords_c = hcat(cnty[:, "lat"], cnty[:, "lon"])
 m_conley = estimate_reg(cnty, :log_pc_income, [:unemp_rate, :land_area];
                         cov_type=:conley, coords=coords_c, cutoff=250.0,
                         conley_kernel=:bartlett, conley_metric=:haversine,

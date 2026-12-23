@@ -15,11 +15,6 @@ Every extension surface is an exported abstract supertype paired with a small, w
 | `AbstractGrid` | `build_grid(g, lb, ub)` -> sorted `Vector{Float64}` | Custom `AbstractAgentBlock` solvers and `HAGrid` builders |
 | `AbstractIRPass` | `MacroEconometricModels.run_pass(pass, st)` -> `st` | `compile(ir; passes=...)` and `compile(econ; passes=...)` |
 
-```@setup ext
-using MacroEconometricModels, LinearAlgebra, Random
-rng = Xoshiro(2026)
-```
-
 ## Custom Agent Blocks
 
 Any custom subtype of `AbstractAgentBlock` (itself a subtype of `AbstractBlock`) joins general-equilibrium DAG assembly by implementing six methods:
@@ -47,9 +42,11 @@ For blocks that compute analytical or fake-news Jacobians faster than central di
 
 ### General-Equilibrium Plug-In
 
-The example below implements a calibrated target-wealth household block (`BufferStockHousehold <: AbstractAgentBlock`) anchored to quarterly macroeconomic capital-output ratios (``\beta = 0.99, \alpha = 0.36, \delta = 0.025``, steady-state real rate ``r^* = 1/\beta - 1 \approx 0.0101``, target wealth-to-wage ratio ``\bar{a} = K^* / w^* \approx 16.03``) with forward-looking interest-rate anticipation, composes it with `@block` firm and asset-market-clearing blocks inside `Economy`, and computes its stationary equilibrium:
+The example below implements a calibrated target-wealth household block (`BufferStockHousehold <: AbstractAgentBlock`) anchored to quarterly macroeconomic capital-output ratios (``\beta = 0.99, \alpha = 0.36, \delta = 0.025``, steady-state real rate ``r^* = 1/\beta - 1 \approx 0.0101``, target wealth-to-wage ratio ``\bar{a} = K^* / w^* \approx 16.03``) with forward-looking interest-rate anticipation, composes it with `@block` firm and asset-market-clearing blocks inside `Economy`, computes its stationary equilibrium, solves linear sequence-space general-equilibrium dynamics with `SSJ`, and evaluates a deterministic nonlinear MIT transition path:
 
 ```@example ext
+using MacroEconometricModels
+
 struct BufferStockHousehold <: AbstractAgentBlock
     name::Symbol
     a_bar::Float64
@@ -115,30 +112,20 @@ w_ref = 0.64 * K_ref^0.36
 hh_blk = BufferStockHousehold(:buffer_hh, K_ref / w_ref, 200.0, r_ref, w_ref)
 econ = Economy(firms_blk, hh_blk, mkt_blk;
     name=:custom_buffer_econ,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (15.0, 70.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K],
+    targets=[:asset_mkt],
+    ge_shocks=[:Z],
+    exogenous=(Z=1.0,),
+    bounds=(15.0, 70.0),
+    shock_rho=0.95,
+    shock_sigma=0.007)
 
 ss = steady_state(econ; tol=1e-10)
 report(ss)
-```
 
-Solve the linear sequence-space general-equilibrium dynamics with `SSJ` and inspect the formatted impulse response table:
-
-```@example ext
 sol = solve(econ, SSJ(; T_horizon=30, n_reduced=8); ss=ss)
 report(irf(sol, 10))
-```
 
-Evaluate a deterministic nonlinear MIT transition path against the exact same custom `Economy`:
-
-```@example ext
 z_mit = [1.0 + 0.01 * 0.95^(t - 1) for t in 1:20]
 tr = transition(econ, z_mit; ss=ss, tol=1e-8)
 report(tr)
@@ -177,12 +164,12 @@ report(irf(sol_att, 10))
 
 `AbstractInformationCost` lets extensions parameterize non-Shannon cost functionals passed via `Shannon(; capacity=..., cost_fn=MyCost())` (default: `ShannonEntropy()`):
 
-```julia
+```@example ext
 struct TsallisCost <: AbstractInformationCost
     q::Float64
 end
 
-sh_tsallis = Shannon(capacity=1.0, cost_fn=TsallisCost(1.5))
+Shannon(capacity=1.0, cost_fn=TsallisCost(1.5))
 ```
 
 ## Custom Stochastic Processes
@@ -229,20 +216,17 @@ end
 
 econ_regime = Economy(firms_blk, regime_hh, mkt_blk;
     name=:regime_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.0, 80.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K],
+    targets=[:asset_mkt],
+    ge_shocks=[:Z],
+    exogenous=(Z=1.0,),
+    bounds=(5.0, 80.0),
+    shock_rho=0.95,
+    shock_sigma=0.007)
+
 ss_regime = steady_state(econ_regime; tol=1e-9, max_iter=80)
 report(ss_regime)
-```
 
-```@example ext
 sol_regime = solve(econ_regime, SSJ(; T_horizon=24, n_reduced=8); ss=ss_regime)
 report(irf(sol_regime, 8))
 ```
@@ -251,7 +235,7 @@ report(irf(sol_regime, 8))
 
 Built-in grids (`DoubleExpGrid`, `GeometricGrid`, `UniformGrid`, `PowerGrid`) lower through `build_grid(g::AbstractGrid, lb::Real, ub::Real) -> Vector{Float64}`. External packages can define custom node distributions—such as Chebyshev–Lobatto, piecewise-refined, or adaptive quantile grids—by subtyping `AbstractGrid` and implementing `build_grid` for direct use inside custom `AbstractAgentBlock` solvers and `HAGrid` workflows:
 
-```julia
+```@example ext
 struct ChebyshevNodeGrid <: AbstractGrid
     n::Int
 end
@@ -261,6 +245,8 @@ function MacroEconometricModels.build_grid(g::ChebyshevNodeGrid, lb::Real, ub::R
     mid, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
     return Float64[mid - half * cos(pi * (i - 1) / (g.n - 1)) for i in 1:g.n]
 end
+
+build_grid(ChebyshevNodeGrid(5), 0.0, 1.0)
 ```
 
 ## Custom Compiler Passes

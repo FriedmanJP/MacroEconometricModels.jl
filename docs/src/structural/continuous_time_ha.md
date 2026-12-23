@@ -2,11 +2,6 @@
 
 Continuous-time differential formulations cast incomplete-markets heterogeneous-agent economies as coupled Hamilton–Jacobi–Bellman (HJB) and Kolmogorov–Forward (KFE) partial differential equations, delivering sparse M-matrix linear systems, exact borrowing-constraint boundary conditions, and sharp characterization of portfolio inaction regions [achdou_etal2022, kaplan_moll_violante2018](@cite). **MacroEconometricModels.jl** lowers `@time continuous` [`@agent`](@ref) specifications directly to hoisted sparse-`lu` upwind finite-difference HJB–KFE solvers for both one-asset continuous-time Aiyagari and two-asset liquid–illiquid Kaplan–Moll–Violante (KMV) economies, supporting `steady_state`, `transition`, `solve(..., SSJ())`, and hand-to-mouth diagnostics (`Presets.continuous_aiyagari` and `Presets.kmv_two_asset` offer pre-packaged convenience equivalents).
 
-```@setup ct_ha
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -33,6 +28,7 @@ tr_2a = ct_two_asset_mit(m_2a, ge_2a, Z_path; dt=0.25, max_iter=200, tol=1e-5)
 Declare a one-asset continuous-time Aiyagari economy [achdou_etal2022](@cite) transparently with `@agent`, `@block`, and `Economy`, then solve and report its stationary HJB–KFE equilibrium:
 
 ```@example ct_ha
+using MacroEconometricModels
 ct1_hh = @agent CT1Household begin
     @time continuous infinite
     @inputs r, w
@@ -79,9 +75,8 @@ ct1_mkt = @block CT1Market begin
     end
 end
 econ_ct1 = Economy(ct1_firms, ct1_hh, ct1_mkt; name=:ct_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.9, :shock_sigma => 0.01])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), shock_rho=0.9, shock_sigma=0.01)
 ss_ct1 = steady_state(econ_ct1; tol=1e-8, max_iter=80)
 report(ss_ct1.block_states[:CT1Household])
 ```
@@ -145,10 +140,8 @@ ct2_mkt = @block CT2Market begin
     end
 end
 econ_ct2 = Economy(ct2_firms, ct2_hh, ct2_mkt; name=:ct_two_asset,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:K, :r_b], :ge_targets => [:asset_mkt, :bond_mkt],
-        :ge_shocks => [:Z], :ge_exogenous => Dict(:Z => 1.0),
-        :shock_rho => 0.9, :shock_sigma => 0.01])
+    unknowns=[:K, :r_b], targets=[:asset_mkt, :bond_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), shock_rho=0.9, shock_sigma=0.01)
 ss_ct2 = steady_state(econ_ct2; K_init=5.18, rb_init=0.004, tol=2e-3, max_iter=60, hjb_tol=1e-4, hjb_max_iter=150)
 report(ss_ct2.block_states[:CT2Household].solution)
 ```
@@ -188,10 +181,9 @@ Z_ct1 = [1.0 + 0.01 * exp(-0.25 * (t - 1)) for t in 1:25]
 Z_ct1[end] = 1.0
 tr_ct1 = transition(econ_ct1, Z_ct1; ss=ss_ct1, dt=0.25, tol=1e-7)
 report(tr_ct1)
-```
-
-```@example ct_ha
 sol_ct1 = solve(econ_ct1, SSJ(; T_horizon=24, n_reduced=6); ss=ss_ct1)
+fig_pol = plot_result(ss_ct1.block_states[:CT1Household]; view=:policy)
+fig_dist = plot_result(ss_ct1.block_states[:CT1Household]; view=:distribution)
 report(irf(sol_ct1, 12))
 ```
 
@@ -240,8 +232,7 @@ kmv_hh = @agent KMVHousehold begin
     end
 end
 econ_kmv = Economy(kmv_hh; name=:kmv_kinked,
-    metadata=Pair{Symbol,Any}[
-        :ge_exogenous => Dict(:r_a => 0.05, :r_b => 0.01, :w => 1.0, :tau => 0.01)])
+    exogenous=(r_a=0.05, r_b=0.01, w=1.0, tau=0.01))
 ss_kmv = steady_state(econ_kmv)
 report(ss_kmv)
 ```

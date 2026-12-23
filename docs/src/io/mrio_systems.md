@@ -2,14 +2,6 @@
 
 Multi-regional input-output (MRIO) tables extend column-oriented `IOData` containers across ``G`` countries and ``N`` sectors per country, unifying domestic supply chains and cross-border intermediate and final trade in a single balanced accounting matrix [miller_blair_2009](@cite). This page documents region-major block indexing (`region_indices`, `region_block`), bilateral trade and gross export extraction (`bilateral_trade`, `gross_exports`), regional hypothetical extraction, regional environmental footprints (`io_footprint(...; by=:region)`), and flow-conserving aggregation (`io_aggregate`) on the bundled five-region World Input-Output Database (WIOD) table (`:wiod_mrio`, 2009, CC-BY-4.0) [timmer_etal2015](@cite).
 
-```@setup io_mrio_sys
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202606)
-
-# Bundled 5-region × 6-sector empirical WIOD MRIO table (2009, Million USD, CC-BY-4.0)
-mrio = load_example(:wiod_mrio)
-```
-
 ## Syntax
 
 ```julia
@@ -34,6 +26,9 @@ agg = io_aggregate(io; region_map=nothing, sector_map=nothing)
 Inspect the summary metadata of the five-region (`USA`, `CHN`, `EUR`, `JPN`, `ROW`), six-sector global MRIO table:
 
 ```@example io_mrio_sys
+using MacroEconometricModels, DataFrames
+
+mrio = load_example(:wiod_mrio)
 report(mrio)
 ```
 
@@ -95,11 +90,11 @@ Extracting `bilateral_trade` across major trans-Pacific, trans-Atlantic, and Eas
 routes = [("CHN", "USA"), ("USA", "EUR"), ("EUR", "USA"),
           ("JPN", "CHN"), ("USA", "CHN"), ("CHN", "EUR")]
 bts = [bilateral_trade(mrio, e, m; kind=:total) for (e, m) in routes]
-DataFrame(Route = ["$e -> $m" for (e, m) in routes],
-          Intermediate = round.([b.intermediate for b in bts]; digits=1),
-          Final = round.([b.final for b in bts]; digits=1),
-          Total = round.([b.total for b in bts]; digits=1),
-          Inter_Share = round.([b.intermediate / b.total for b in bts]; digits=3))
+report(DataFrame(Route = ["$e -> $m" for (e, m) in routes],
+                 Intermediate = [b.intermediate for b in bts],
+                 Final = [b.final for b in bts],
+                 Total = [b.total for b in bts],
+                 Inter_Share = [b.intermediate / b.total for b in bts]))
 ```
 
 In 2009 WIOD flows, `CHN -> USA` shipments are weighted toward final goods (`59%` final), whereas `JPN -> CHN` (`73%` intermediate), `USA -> CHN` (`78%` intermediate), and `USA -> EUR` (`70%` intermediate) are predominantly intermediate inputs entering downstream production. Comparing `gross_exports` across all five economies highlights the concentration of merchandise trade in `Heavy_HiTech_Mfg`:
@@ -107,12 +102,12 @@ In 2009 WIOD flows, `CHN -> USA` shipments are weighted toward final goods (`59%
 ```@example io_mrio_sys
 sec_types = ["Agriculture", "Mining_Utilities", "Light_Mfg",
              "Heavy_HiTech_Mfg", "Trade_Transport", "Finance_Services"]
-DataFrame(Sector = sec_types,
-          USA = round.(gross_exports(mrio, "USA"); digits=1),
-          CHN = round.(gross_exports(mrio, "CHN"); digits=1),
-          EUR = round.(gross_exports(mrio, "EUR"); digits=1),
-          JPN = round.(gross_exports(mrio, "JPN"); digits=1),
-          ROW = round.(gross_exports(mrio, "ROW"); digits=1))
+report(DataFrame(Sector = sec_types,
+                 USA = gross_exports(mrio, "USA"),
+                 CHN = gross_exports(mrio, "CHN"),
+                 EUR = gross_exports(mrio, "EUR"),
+                 JPN = gross_exports(mrio, "JPN"),
+                 ROW = gross_exports(mrio, "ROW")))
 ```
 
 Individual region blocks remain directly accessible for custom diagnostics via `region_indices(mrio, "CHN")` (`7:12`) and `region_block(mrio, "CHN", "USA")` (``6 \times 6`` inter-country matrix).

@@ -2,30 +2,6 @@
 
 Linear-Gaussian unobserved components and state-space models decompose observed macroeconomic series into latent trends, drifting slopes, cycles, and time-varying regression parameters via exact Kalman filtering and Rauch-Tung-Striebel smoothing. This page documents general [`StateSpaceModel`](@ref) specifications, maximum likelihood estimation ([`estimate_statespace`](@ref)), canonical structural wrappers ([`estimate_local_level`](@ref), [`estimate_local_linear_trend`](@ref), [`estimate_tvp_reg`](@ref)), asymptotic Riccati analysis ([`steady_state_kalman`](@ref)), and multi-step forecasting ([`forecast`](@ref)).
 
-```@setup uc_ssm
-using MacroEconometricModels, Dates, Statistics
-
-# Annual Nile river flow at Aswan (Durbin-Koopman canonical local-level benchmark)
-y_nile = vec(to_matrix(load_example(:nile)))
-
-# Quarterly US real GDP (100 × log GDPC1, FRED-QD) for local linear trend extraction
-qd = load_example(:fred_qd)
-y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
-
-# Quarterly US BEA not-seasonally-adjusted real GDP (2002Q1-2025Q4, 96 quarters)
-nsa_q = load_example(:us_nsa_q)
-y_nsa_q = TimeSeriesData(100.0 .* log.(nsa_q[:, "ND000334Q"]);
-                         varname="log_gdp_nsa", frequency=Quarterly,
-                         dates=dates(nsa_q))
-
-# US quarterly Phillips curve (McKay-Wolf 2023 appendix, 1969Q1-2015Q3, 187 quarters)
-mp_pc = dropna(load_example(:mp_shocks)[:, ["ygap", "infl"]])
-pc_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
-y_infl_ts = TimeSeriesData(mp_pc[:, "infl"]; varname="infl",
-                           frequency=Quarterly, dates=pc_dates)
-X_ygap = to_matrix(mp_pc[:, ["ygap"]])
-```
-
 ## Syntax
 
 ```julia
@@ -56,17 +32,15 @@ fc       = forecast(ss_ll, h; conf_level=DEFAULT_CI_MACRO)
 
 ## Quick Start
 
-Estimate the textbook Durbin-Koopman local-level model on the annual Nile river flow series (`load_example(:nile)`) and inspect the maximum likelihood variance estimates and standardized residual diagnostics:
+Estimate the textbook Durbin-Koopman local-level model on the annual Nile river flow series (`load_example(:nile)`), inspect the maximum likelihood variance estimates and standardized residual diagnostics, and generate a six-year-ahead forecast with analytical state-space uncertainty bands:
 
 ```@example uc_ssm
+using MacroEconometricModels, Dates, Statistics
+
+y_nile = vec(to_matrix(load_example(:nile)))
 ss_nile = estimate_local_level(y_nile)
-report(ss_nile)
-```
-
-Generate a six-year-ahead forecast with analytical state-space uncertainty bands:
-
-```@example uc_ssm
 fc_nile = forecast(ss_nile, 6)
+report(ss_nile)
 report(fc_nile)
 ```
 
@@ -101,6 +75,9 @@ where:
 Fitting [`estimate_local_linear_trend`](@ref) to quarterly US real GDP (`100 * log(GDPC1)` from `:fred_qd` [mccracken_ng2020](@cite)) extracts both a smooth stochastic level and a time-varying trend growth rate ``\nu_t`` tracking the post-1970s and post-2000s productivity slowdowns:
 
 ```@example uc_ssm
+qd = load_example(:fred_qd)
+y_gdp = 100.0 .* log.(filter(isfinite, qd[:, "GDPC1"]))
+
 ss_gdp = estimate_local_linear_trend(y_gdp)
 report(ss_gdp)
 ```
@@ -110,6 +87,11 @@ report(ss_gdp)
 Passing quarterly BEA not-seasonally-adjusted real GDP (`ND000334Q` from `:us_nsa_q` [census_bea_nsa](@cite)) as a `TimeSeriesData` container allows [`estimate_basic_structural`](@ref) to infer seasonal period `s = 4` automatically and jointly estimate irregular, level, slope, and seasonal state-innovation variances:
 
 ```@example uc_ssm
+nsa_q = load_example(:us_nsa_q)
+y_nsa_q = TimeSeriesData(100.0 .* log.(nsa_q[:, "ND000334Q"]);
+                         varname="log_gdp_nsa", frequency=Quarterly,
+                         dates=dates(nsa_q))
+
 ss_bsm = estimate_basic_structural(y_nsa_q)
 report(ss_bsm)
 ```
@@ -140,6 +122,12 @@ report(ss_custom)
 [`estimate_tvp_reg`](@ref) estimates observation noise ``\sigma_\varepsilon^2`` and diagonal state-innovation variances for every drifting regression coefficient by MLE and stores the full smoothed coefficient path in `smoothed_state`. Fitting quarterly US GDP-deflator inflation (`infl`) on the output gap (`ygap`) from `:mp_shocks` [mckay_wolf2023](@cite) tracks both the drifting inflation anchor (``\alpha_t``) and the flattening Phillips-curve slope (``\beta_t``) over 1969Q1–2015Q3:
 
 ```@example uc_ssm
+mp_pc = dropna(load_example(:mp_shocks)[:, ["ygap", "infl"]])
+pc_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+y_infl_ts = TimeSeriesData(mp_pc[:, "infl"]; varname="infl",
+                           frequency=Quarterly, dates=pc_dates)
+X_ygap = to_matrix(mp_pc[:, ["ygap"]])
+
 ss_tvp = estimate_tvp_reg(y_infl_ts, X_ygap; tol=1e-4)
 report(ss_tvp)
 ```

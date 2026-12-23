@@ -2,9 +2,30 @@
 
 Deterministic perfect-foresight solvers compute the exact nonlinear equilibrium transition path of a dynamic model following unanticipated shocks, pre-announced policy reforms, or permanent structural shifts, without linearizing equilibrium conditions. **MacroEconometricModels.jl** solves stacked two-point boundary-value problems via `transition` and `perfect_foresight`, escalating automatically from an ``O(T n^3)`` block-tridiagonal Thomas damped Newton solver on unconstrained economies, to semismooth min-map projected Newton on box bounds, to the built-in GPL-compatible `MadNLPCore` interior-point solver with SuiteSparse `UmfpackSolver` on general nonlinear inequality constraints.
 
-```@setup pf_solv
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
+## Syntax
+
+```julia
+# Canonical transition verb on Economy
+pf = transition(econ::Economy, shock_path; ss=nothing,
+                n_periods=size(shock_path, 1), solver=nothing,
+                initial_state=nothing, terminal_state=nothing, kwargs...)
+
+# Direct perfect-foresight boundary-value solver
+pf = perfect_foresight(econ::Economy; n_periods=100, shock_path=nothing,
+                       max_iter=100, tol=1e-8, abstol=tol,
+                       constraints=DSGEConstraint[], solver=nothing,
+                       algorithm=nothing, linear_solver=nothing,
+                       sparsity=:auto, initial_state=nothing,
+                       terminal_state=nothing, initial_path=nothing,
+                       warm_start=:auto, homotopy=false)
+```
+
+## Quick Start
+
+Compute the exact nonlinear transition following an immediate permanent capital-income tax reform lowering ``\tau_K`` from `0.30` to `0.15` [baxter_king1993](@cite), bridging `ss_old` to `ss_new` via `initial_state` and `terminal_state`, and compute a box-constrained transition under the New Keynesian effective lower bound lowered directly from `@constraints`:
+
+```@example pf_solv
+using MacroEconometricModels
 
 bk_old = @model BaxterKingTaxPF begin
     @parameters begin
@@ -37,6 +58,9 @@ bk_new = update_params(bk_old, :τ_K_bar => 0.15)
 ss_old = steady_state(bk_old)
 ss_new = steady_state(bk_new)
 
+pf_bk = transition(bk_new, zeros(800, 1); initial_state=ss_old, terminal_state=ss_new)
+report(pf_bk)
+
 nk_zlb = @model PFNewKeynesianZLB begin
     @parameters begin
         β = 0.99
@@ -58,38 +82,7 @@ nk_zlb = @model PFNewKeynesianZLB begin
         :zlb => (i_nom[t] >= i_min) ⟂ :taylor
     end
 end
-```
 
-## Syntax
-
-```julia
-# Canonical transition verb on Economy
-pf = transition(econ::Economy, shock_path; ss=nothing,
-                n_periods=size(shock_path, 1), solver=nothing,
-                initial_state=nothing, terminal_state=nothing, kwargs...)
-
-# Direct perfect-foresight boundary-value solver
-pf = perfect_foresight(econ::Economy; n_periods=100, shock_path=nothing,
-                       max_iter=100, tol=1e-8, abstol=tol,
-                       constraints=DSGEConstraint[], solver=nothing,
-                       algorithm=nothing, linear_solver=nothing,
-                       sparsity=:auto, initial_state=nothing,
-                       terminal_state=nothing, initial_path=nothing,
-                       warm_start=:auto, homotopy=false)
-```
-
-## Quick Start
-
-Compute the exact nonlinear transition following an immediate permanent capital-income tax reform lowering ``\tau_K`` from `0.30` to `0.15` [baxter_king1993](@cite), bridging `ss_old` to `ss_new` via `initial_state` and `terminal_state`:
-
-```@example pf_solv
-pf_bk = transition(bk_new, zeros(800, 1); initial_state=ss_old, terminal_state=ss_new)
-report(pf_bk)
-```
-
-Compute a box-constrained transition under the New Keynesian effective lower bound lowered directly from `@constraints`:
-
-```@example pf_solv
 sh_zlb = zeros(60, 1)
 sh_zlb[1, 1] = -3.0
 pf_zlb = transition(nk_zlb, sh_zlb)

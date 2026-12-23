@@ -2,33 +2,6 @@
 
 In inefficient production networks with sectoral markups or tax wedges (``\mu_i \ge 1``), Hulten's theorem fails because reallocating factors toward high-markup sectors yields first-order gains in allocative efficiency [baqaee_farhi_2020](@cite). This page documents cost-based versus revenue-based Domar weights (`cost_based_domar`, `revenue_based_domar`), Theorem 1 growth accounting (`bf_wedge_decomp`, `BFWedgeDecomp`), Proposition 5 Harberger misallocation (`bf_misallocation`, `BFMisallocation`), and matrix-free markup curvature (`bf_wedge_quadratic`) on the 15-sector US Bureau of Economic Analysis (BEA) 2022 input-output accounts (`:bea_io`, Public Domain) [bea_io2024](@cite).
 
-```@setup io_bf_misalloc
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202610)
-
-io = load_example(:bea_io)
-
-# Authentic two-factor split: Labor (Compensation) vs Capital (GOS + Net Prod. Taxes)
-va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
-io_mf = IOData(io.Z, io.Y, va_mf;
-               sectors=io.sectors, regions=io.regions,
-               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
-               unit=io.unit, year=io.year, source=io.source)
-
-# Calibrated 15-sector US markup wedges (μ ≥ 1; non-market Government = 1.00)
-mu_us = [1.02, 1.12, 1.10, 1.04, 1.15, 1.06, 1.06, 1.05,
-         1.25, 1.20, 1.15, 1.08, 1.05, 1.04, 1.00]
-net_w   = production_network(io; theta=0.5, sigma=0.9, mu=mu_us)
-net_wmf = production_network(io_mf; nests=:two, theta=0.3, epsilon=0.5,
-                             eta=0.8, sigma=0.9, factors=:va_cats, mu=mu_us)
-
-function sector_shock(idx::Int, val::Float64)
-    v = zeros(15)
-    v[idx] = val
-    return v
-end
-```
-
 ## Syntax
 
 ```julia
@@ -49,13 +22,20 @@ qw  = bf_wedge_quadratic(net, v; point=:efficient)
 Inspect the distorted 15-sector US `ProductionNetwork` (calibrated markups peaking in `Information` at `1.25` and `Finance & Real Estate` at `1.20`), displaying the divergence between cost-based and revenue-based Domar weights and factor shares:
 
 ```@example io_bf_misalloc
+using MacroEconometricModels, DataFrames
+
+io = load_example(:bea_io)
+mu_us = [1.02, 1.12, 1.10, 1.04, 1.15, 1.06, 1.06, 1.05,
+         1.25, 1.20, 1.15, 1.08, 1.05, 1.04, 1.00]
+net_w = production_network(io; theta=0.5, sigma=0.9, mu=mu_us)
 report(net_w)
 ```
 
 Decompose real GDP changes from a `+5%` `Manufacturing` productivity shock into pure technology and allocative-efficiency contributions via Theorem 1:
 
 ```@example io_bf_misalloc
-wd_tech = bf_wedge_decomp(net_w; dlogA=sector_shock(5, 0.05))
+dlogA = zeros(15); dlogA[5] = 0.05
+wd_tech = bf_wedge_decomp(net_w; dlogA=dlogA)
 report(wd_tech)
 ```
 
@@ -111,11 +91,12 @@ Double marginalization under `mu_us` (aggregate profit share `16.1%` of GDP) dri
 lc = cost_based_domar(net_w)
 lr = revenue_based_domar(net_w)
 ord = sortperm(lc; rev=true)
-DataFrame(Sector = net_w.io.sectors[ord],
-          Markup = mu_us[ord],
-          Cost_Domar = round.(lc[ord]; digits=4),
-          Rev_Domar = round.(lr[ord]; digits=4),
-          Wedge = round.(lc[ord] .- lr[ord]; digits=4))
+fig_wedges = plot_result(net_w)
+report(DataFrame(Sector = net_w.io.sectors[ord],
+                 Markup = mu_us[ord],
+                 Cost_Domar = lc[ord],
+                 Rev_Domar = lr[ord],
+                 Wedge = lc[ord] .- lr[ord]))
 ```
 
 ![Illustrative cost-based versus revenue-based Domar weights schematic](../assets/plots/bf_network_wedges.svg)
@@ -128,9 +109,16 @@ Cost-based Domar weights strictly exceed revenue-based Domar weights across all 
 Applying simultaneous `+5%` `Manufacturing` productivity (`dlogA`) and `+2%` `Information` markup (`dlogmu`) shocks on the two-nest, two-factor US economy `net_wmf` activates both markup-wedge and factor-reallocation components of allocative efficiency:
 
 ```@example io_bf_misalloc
-wd_joint = bf_wedge_decomp(net_wmf;
-                           dlogA=sector_shock(5, 0.05),
-                           dlogmu=sector_shock(9, 0.02))
+va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
+io_mf = IOData(io.Z, io.Y, va_mf;
+               sectors=io.sectors, regions=io.regions,
+               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
+               unit=io.unit, year=io.year, source=io.source)
+net_wmf = production_network(io_mf; nests=:two, theta=0.3, epsilon=0.5,
+                             eta=0.8, sigma=0.9, factors=:va_cats, mu=mu_us)
+dlogmu = zeros(15); dlogmu[9] = 0.02
+wd_joint = bf_wedge_decomp(net_wmf; dlogA=dlogA, dlogmu=dlogmu)
+fig_wedge = plot_result(wd_joint)
 report(wd_joint)
 ```
 
@@ -145,6 +133,7 @@ Comparing `bf_misallocation(net_w; point=:efficient)` against `point = :observed
 
 ```@example io_bf_misalloc
 mis_obs = bf_misallocation(net_w; point=:observed)
+fig_mis = plot_result(mis_eff)
 report(mis_obs)
 ```
 

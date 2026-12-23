@@ -2,9 +2,22 @@
 
 Model-agnostic point forecast evaluation (`forecast_evaluate`) scores one or more competing forecast vectors against realized outcomes using scale-dependent errors, percentage errors, scale-free relative metrics, and Theil's three-way mean squared error decomposition. Because `forecast_evaluate` consumes plain vectors and matrices, it evaluates outputs uniformly across ARIMA, VAR, BVAR, state-space, MIDAS, and external forecast benchmarks. For probabilistic density scoring (CRPS and PIT calibration), see `growth_at_risk` in [Quantile Factor Models](@ref quantile_factors).
 
-```@setup fcacc
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
+## Syntax
+
+```julia
+# Single-model or multi-model point accuracy table and Theil MSE decomposition
+ev = forecast_evaluate(actual, fc; seasonal_period=1, insample=nothing,
+                       model_names=nothing)
+```
+
+`fc` may be an `AbstractVector` for a single candidate model or a ``T \times M`` `AbstractMatrix` whose columns store competing forecasts aligned with `actual`.
+
+## Quick Start
+
+Evaluate four expanding-window U.S. real GDP growth forecasts (`AR(2)`, `AR(1)`, no-change random walk, and expanding historical mean) constructed from [mccracken_ng2020](@citet) (`load_example(:fred_qd)`), and score a single forecast vector with quarterly seasonal naive scaling (`seasonal_period=4`):
+
+```@example fcacc
+using MacroEconometricModels, Statistics
 
 # Quarterly US real GDP growth (FRED-QD GDPC1, percent log-diff through 2019Q4)
 qd  = load_example(:fred_qd)
@@ -24,30 +37,10 @@ actual       = gdp[end - 79:end]
 insample_gdp = gdp[1:end - 80]
 F            = hcat(f_ar2, f_ar1, f_rw, f_mean)
 models       = ["AR(2)", "AR(1)", "Random walk", "Historical mean"]
-```
 
-## Syntax
-
-```julia
-# Single-model or multi-model point accuracy table and Theil MSE decomposition
-ev = forecast_evaluate(actual, fc; seasonal_period=1, insample=nothing,
-                       model_names=nothing)
-```
-
-`fc` may be an `AbstractVector` for a single candidate model or a ``T \times M`` `AbstractMatrix` whose columns store competing forecasts aligned with `actual`.
-
-## Quick Start
-
-Evaluate four expanding-window U.S. real GDP growth forecasts (`AR(2)`, `AR(1)`, no-change random walk, and expanding historical mean) constructed from [mccracken_ng2020](@citet) (`load_example(:fred_qd)`):
-
-```@example fcacc
 ev = forecast_evaluate(actual, F; insample=insample_gdp, model_names=models)
 report(ev)
-```
 
-Score a single forecast vector with quarterly seasonal naive scaling (`seasonal_period=4`):
-
-```@example fcacc
 ev_ar2 = forecast_evaluate(actual, f_ar2; seasonal_period=4,
                            insample=insample_gdp, model_names=["AR(2)"])
 report(ev_ar2)
@@ -101,16 +94,13 @@ end
 ev_h4 = forecast_evaluate(actual, hcat(f4_ar2, f4_rw, f4_mean);
                           insample=insample_gdp,
                           model_names=["AR(2) h=4", "Random walk h=4", "Mean h=4"])
+fig = plot_result(ev; metric="RMSE")
 report(ev_h4)
 ```
 
 At `h = 1`, `AR(2)` achieves the lowest RMSE and MASE with ``U_2 < 1``, whereas the random walk confirms ``U_2 = 1`` identically and places nearly all error in unsystematic covariance noise. At `h = 4`, forecast errors widen across all specifications and `AR(2)` moves closer to the expanding historical mean as short-run persistence dissipates.
 
-Visualizing the competing point-forecast RMSE bars:
-
-```julia
-plot_result(ev)
-```
+The figure below compares competing point-forecast RMSE bars across the four models.
 
 ![Point forecast RMSE comparison across competing models](../assets/plots/fceval_rmse.svg)
 ![Point forecast RMSE comparison across competing models (dark)](../assets/plots/fceval_rmse_dark.svg)

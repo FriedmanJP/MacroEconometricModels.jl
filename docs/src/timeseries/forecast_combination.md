@@ -2,30 +2,6 @@
 
 Forecast combination (`combine_forecasts`) pools competing point forecasts into a single consensus series to diversify idiosyncratic model misspecification and estimation variance. This page documents equal-weight averaging (`:equal`), Bates–Granger inverse-MSE weighting (`:bates_granger`), and Granger–Ramanathan sum-to-one constrained least squares (`:granger_ramanathan`).
 
-```@setup fccomb
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Quarterly US real GDP growth (FRED-QD GDPC1, percent log-diff through 2019Q4)
-qd  = load_example(:fred_qd)
-gdp = vec(to_matrix(apply_tcode(qd[:, ["GDPC1"]]))) .* 100
-gdp = gdp[1:243]
-
-# Expanding-window 1-step-ahead forecasts (80 quarters)
-f_ar2, f_ar1, f_rw, f_mean = Float64[], Float64[], Float64[], Float64[]
-for t in (length(gdp) - 79):length(gdp)
-    train = gdp[1:t - 1]
-    push!(f_ar2,  forecast(estimate_ar(train, 2), 1).forecast[1])
-    push!(f_ar1,  forecast(estimate_ar(train, 1), 1).forecast[1])
-    push!(f_rw,   train[end])
-    push!(f_mean, mean(train))
-end
-actual       = gdp[end - 79:end]
-insample_gdp = gdp[1:end - 80]
-F            = hcat(f_ar2, f_rw, f_mean)
-models       = ["AR(2)", "Random walk", "Historical mean"]
-```
-
 ## Syntax
 
 ```julia
@@ -35,16 +11,32 @@ comb = combine_forecasts(actual, F; method=:equal, model_names=nothing)
 
 ## Quick Start
 
-Combine three expanding-window U.S. real GDP growth forecasts [mccracken_ng2020](@cite) using Bates–Granger inverse-MSE weights (`method=:bates_granger`):
+Combine three expanding-window U.S. real GDP growth forecasts [mccracken_ng2020](@cite) using Bates–Granger inverse-MSE weights (`method=:bates_granger`) and Granger–Ramanathan constrained least squares (`method=:granger_ramanathan`):
 
 ```@example fccomb
+using MacroEconometricModels, Statistics
+
+# Quarterly US real GDP growth (FRED-QD GDPC1, percent log-diff through 2019Q4)
+qd  = load_example(:fred_qd)
+gdp = vec(to_matrix(apply_tcode(qd[:, ["GDPC1"]]))) .* 100
+gdp = gdp[1:243]
+
+# Expanding-window 1-step-ahead forecasts (80 quarters)
+f_ar2, f_rw, f_mean = Float64[], Float64[], Float64[]
+for t in (length(gdp) - 79):length(gdp)
+    train = gdp[1:t - 1]
+    push!(f_ar2,  forecast(estimate_ar(train, 2), 1).forecast[1])
+    push!(f_rw,   train[end])
+    push!(f_mean, mean(train))
+end
+actual       = gdp[end - 79:end]
+insample_gdp = gdp[1:end - 80]
+F            = hcat(f_ar2, f_rw, f_mean)
+models       = ["AR(2)", "Random walk", "Historical mean"]
+
 comb_bg = combine_forecasts(actual, F; method=:bates_granger, model_names=models)
 report(comb_bg)
-```
 
-Compute constrained least squares combination weights via Granger–Ramanathan (`method=:granger_ramanathan`):
-
-```@example fccomb
 comb_gr = combine_forecasts(actual, F; method=:granger_ramanathan, model_names=models)
 report(comb_gr)
 ```
@@ -75,9 +67,7 @@ Benchmarking equal averaging, inverse-MSE weighting, and constrained least squar
 ```@example fccomb
 comb_eq = combine_forecasts(actual, F; method=:equal, model_names=models)
 report(comb_eq)
-```
 
-```@example fccomb
 F_bench = hcat(f_ar2, f_rw, f_mean, comb_eq.combined, comb_bg.combined, comb_gr.combined)
 ev_comb = forecast_evaluate(actual, F_bench; insample=insample_gdp,
                             model_names=["AR(2)", "Random walk", "Mean",

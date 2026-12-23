@@ -102,7 +102,7 @@ function _resolve_panel_weights(pd::PanelData{T}, weights)::Union{Nothing,Vector
     return wv
 end
 
-function _weighted_quantile(vals::Vector{T}, ws::Vector{T}, q::Real) where {T<:AbstractFloat}
+function _panel_weighted_quantile(vals::Vector{T}, ws::Vector{T}, q::Real) where {T<:AbstractFloat}
     perm = sortperm(vals)
     v_s = vals[perm]
     w_s = ws[perm]
@@ -185,13 +185,13 @@ function _panel_agg_stat(data::Matrix{T}, rows::Vector{Int}, col::Int,
             vr = max(vv / denom, zero(T))
             return stat == :var ? vr : sqrt(vr)
         elseif stat == :median
-            return _weighted_quantile(v, w, 0.5)
+            return _panel_weighted_quantile(v, w, 0.5)
         elseif stat == :p10
-            return _weighted_quantile(v, w, 0.1)
+            return _panel_weighted_quantile(v, w, 0.1)
         elseif stat == :p90
-            return _weighted_quantile(v, w, 0.9)
+            return _panel_weighted_quantile(v, w, 0.9)
         elseif stat == :iqr
-            return _weighted_quantile(v, w, 0.75) - _weighted_quantile(v, w, 0.25)
+            return _panel_weighted_quantile(v, w, 0.75) - _panel_weighted_quantile(v, w, 0.25)
         end
     end
     throw(ArgumentError("Unsupported collapse statistic :$stat"))

@@ -2,29 +2,6 @@
 
 Finite-cohort overlapping-generations economies capture age-dependent mortality, hump-shaped life-cycle earnings, precautionary saving against idiosyncratic wage risk, and pay-as-you-go social security [auerbach_kotlikoff1987, huggett1996, aiyagari1994](@cite). **MacroEconometricModels.jl** lowers `@time discrete ages=1:J` [`@agent`](@ref) declarations with `@demographics` directly to backward age-dependent Endogenous Grid Method (EGM) policies, age-extended Young histograms, global capital-market bisection, and perfect-foresight capital-path shooting, supporting `steady_state`, `transition`, and `solve(..., SSJ())` (`LifeCycleOLG` and `Presets.lifecycle_olg` offer pre-packaged convenience equivalents).
 
-```@setup lifecycle_olg
-using MacroEconometricModels, LinearAlgebra, Random
-rng = Xoshiro(202608)
-
-function lc_labor_supply(surv::Vector{Float64}, retire_age::Int, n_pop::Float64)
-    J = length(surv)
-    mu = zeros(Float64, J)
-    mu[1] = 1.0
-    for j in 2:J
-        mu[j] = mu[j - 1] * surv[j - 1] / (1.0 + n_pop)
-    end
-    mu ./= sum(mu)
-    n_work = min(retire_age - 1, J)
-    kappa = zeros(Float64, J)
-    for j in 1:n_work
-        x = (j - 1) / max(n_work - 1, 1)
-        kappa[j] = 1.0 + 1.6 * x - 1.8 * x^2
-    end
-    kappa[1:n_work] ./= sum(@view kappa[1:n_work]) / n_work
-    return sum(mu[j] * kappa[j] for j in 1:n_work)
-end
-```
-
 ## Syntax
 
 ```julia
@@ -55,6 +32,24 @@ tr_d  = lifecycle_transition(m_lc, Z_path; k0=nothing, ss=ss_d,
 Declare a 60-cohort Auerbach–Kotlikoff / Huggett (1996) life-cycle economy (ages 21–80) with Gompertz–Makeham mortality, Rouwenhorst level-normalized productivity shocks, actuarially fair annuities, and a 40% pay-as-you-go pension replacement ratio inside `@agent` and `@block`, then solve and report its stationary equilibrium:
 
 ```@example lifecycle_olg
+using MacroEconometricModels
+function lc_labor_supply(surv::Vector{Float64}, retire_age::Int, n_pop::Float64)
+    J = length(surv)
+    mu = zeros(Float64, J)
+    mu[1] = 1.0
+    for j in 2:J
+        mu[j] = mu[j - 1] * surv[j - 1] / (1.0 + n_pop)
+    end
+    mu ./= sum(mu)
+    n_work = min(retire_age - 1, J)
+    kappa = zeros(Float64, J)
+    for j in 1:n_work
+        x = (j - 1) / max(n_work - 1, 1)
+        kappa[j] = 1.0 + 1.6 * x - 1.8 * x^2
+    end
+    kappa[1:n_work] ./= sum(@view kappa[1:n_work]) / n_work
+    return sum(mu[j] * kappa[j] for j in 1:n_work)
+end
 surv60 = lifecycle_survival(60; age0=21)
 inc60 = lifecycle_income(0.95, 0.20, 3; method=:rouwenhorst)
 L60 = lc_labor_supply(surv60, 45, 0.01)
@@ -111,9 +106,8 @@ mkt_lc = @block AssetMarket begin
     end
 end
 econ_ann = Economy(firms60, hh_ann, mkt_lc; name=:lifecycle_annuities,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), shock_rho=0.85, shock_sigma=0.01)
 ss_ann = steady_state(econ_ann; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
 report(ss_ann.block_states[:cohorts])
 ```
@@ -153,9 +147,8 @@ hh_beq = @agent cohorts begin
     end
 end
 econ_beq = Economy(firms60, hh_beq, mkt_lc; name=:lifecycle_bequests,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), shock_rho=0.85, shock_sigma=0.01)
 ss_beq = steady_state(econ_beq; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
 report(ss_beq.block_states[:cohorts])
 ```
@@ -228,9 +221,8 @@ hh_nopay = @agent cohorts begin
     end
 end
 econ_nopay = Economy(firms60, hh_nopay, mkt_lc; name=:lifecycle_no_payg,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), shock_rho=0.85, shock_sigma=0.01)
 ss_nopay = steady_state(econ_nopay; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
 report(ss_nopay.block_states[:cohorts])
 ```
@@ -246,9 +238,6 @@ Z_path = [1.0 + 0.02 * 0.85^(t - 1) for t in 1:16]
 Z_path[end] = 1.0
 tr_lc = transition(econ_ann, Z_path; ss=ss_ann, tol=1e-5, max_iter=50)
 report(tr_lc)
-```
-
-```@example lifecycle_olg
 sol_lc = solve(econ_ann, SSJ(; T_horizon=14, n_reduced=4); ss=ss_ann)
 report(irf(sol_lc, 10))
 ```

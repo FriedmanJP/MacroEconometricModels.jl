@@ -20,8 +20,10 @@ me = marginal_effects(m_tb; type=:ame, target=:unconditional,
 
 ## Quick Start
 
-```@setup tobit_ex
-using MacroEconometricModels, LinearAlgebra, Statistics
+Estimate a left-censored Tobit model of married women's annual labor supply in thousands of hours (`hours_k = hours / 1000`, left-censored at `0.0` for 325 of 753 women) in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate units for clean Hessian conditioning across all error distributions:
+
+```@example tobit_ex
+using MacroEconometricModels, Statistics
 mroz = load_example(:mroz)
 mroz_tb = CrossSectionData(
     hcat(
@@ -36,11 +38,7 @@ mroz_tb = CrossSectionData(
     varnames=["hours_k", "nwifeinc_10k", "educ_c", "exper_dec", "age_dec", "kidslt6", "kidsge6"],
 )
 covs = [:nwifeinc_10k, :educ_c, :exper_dec, :age_dec, :kidslt6, :kidsge6]
-```
 
-Estimate a left-censored Tobit model of married women's annual labor supply in thousands of hours (`hours_k = hours / 1000`, left-censored at `0.0` for 325 of 753 women) in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate units for clean Hessian conditioning across all error distributions:
-
-```@example tobit_ex
 m_tb = estimate_tobit(mroz_tb, :hours_k, covs; lower=0.0)
 report(m_tb)
 ```
@@ -92,11 +90,8 @@ In [mroz1987](@cite), 43 percent of married women report zero annual hours worke
 
 ```@example tobit_ex
 me_cond = marginal_effects(m_tb; type=:ame, target=:conditional)
-report(me_cond)
-```
-
-```@example tobit_ex
 me_prob = marginal_effects(m_tb; type=:ame, target=:probability)
+report(me_cond)
 report(me_prob)
 ```
 

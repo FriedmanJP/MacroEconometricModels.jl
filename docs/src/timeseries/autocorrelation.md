@@ -2,18 +2,6 @@
 
 Time-domain correlation functions quantify serial persistence, lag cutoff structure, and bivariate lead-lag comovement in stationary macroeconomic time series. This page documents sample autocorrelation ([`acf`](@ref)), partial autocorrelation ([`pacf`](@ref)), joint correlogram diagnostics with cumulative Ljung-Box tests ([`acf_pacf`](@ref)), and bivariate cross-correlation ([`ccf`](@ref)).
 
-```@setup acf_ana
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-qd = load_example(:fred_qd)
-sub = dropna(qd[:, ["GDPC1", "UNRATE", "CPIAUCSL"]])
-mat = to_matrix(sub)
-gdp_g   = 100.0 .* diff(log.(mat[:, 1]))
-d_unemp = diff(mat[:, 2])
-cpi_inf = 100.0 .* diff(log.(mat[:, 3]))
-```
-
 ## Syntax
 
 ```julia
@@ -34,16 +22,20 @@ All four functions accept real `AbstractVector` inputs or single-variable [`Time
 
 ## Quick Start
 
-Compute the joint ACF, PACF, and cumulative Ljung-Box correlogram on quarterly U.S. real GDP growth (`GDPC1` from `:fred_qd`):
+Compute the joint ACF, PACF, and cumulative Ljung-Box correlogram on quarterly U.S. real GDP growth (`GDPC1` from `:fred_qd`), alongside the dynamic lead-lag cross-correlation between real GDP growth and quarterly changes in the U.S. unemployment rate (`UNRATE`):
 
 ```@example acf_ana
+using MacroEconometricModels
+
+qd = load_example(:fred_qd)
+sub = dropna(qd[:, ["GDPC1", "UNRATE", "CPIAUCSL"]])
+mat = to_matrix(sub)
+gdp_g   = 100.0 .* diff(log.(mat[:, 1]))
+d_unemp = diff(mat[:, 2])
+
 r_gdp = acf_pacf(gdp_g; lags=10)
 report(r_gdp)
-```
 
-Measure the dynamic lead-lag cross-correlation between real GDP growth and quarterly changes in the U.S. unemployment rate (`UNRATE`):
-
-```@example acf_ana
 r_okun = ccf(gdp_g, d_unemp; lags=8)
 report(r_okun)
 ```
@@ -88,7 +80,9 @@ where:
 Unlike quarterly real GDP growth, whose autocorrelation decays rapidly after one to two quarters, quarterly U.S. CPI inflation (`CPIAUCSL` from `:fred_qd`) displays strong positive persistence across multiple years. Estimating [`acf`](@ref) at 95% confidence coverage highlights significant positive autocorrelations throughout the first 12 quarters:
 
 ```@example acf_ana
+cpi_inf = 100.0 .* diff(log.(mat[:, 3]))
 r_inf_acf = acf(cpi_inf; lags=12, conf_level=0.95)
+fig = plot_result(r_gdp)
 report(r_inf_acf)
 ```
 

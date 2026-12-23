@@ -2,25 +2,6 @@
 
 Search-and-matching frictions explain involuntary equilibrium unemployment, job-finding cyclicality, and precautionary saving amplification across representative-agent and heterogeneous-agent business-cycle economies [shimer2005, christiano_eichenbaum_trabandt2016, ravn_sterk2017](@cite). **MacroEconometricModels.jl** provides modular Diamond–Mortensen–Pissarides (DMP) and New Keynesian search-and-matching (NK-SAM) `EquationBlock` constructors—spanning Cobb–Douglas and Den Haan–Ramey–Watson matching, exogenous or endogenous separation, free-entry job creation, and swappable wage-setting rules—alongside endogenous aggregate-driven Markov processes (`TwoStateEmployment`, `MarkovTransition`) that plug straight into `@agent` heterogeneous-agent economies (`Presets.dmp_shimer_2005`, `Presets.dmp_hagedorn_manovskii_2008`, `Presets.cet_2016_sam`, and `Presets.hank_sam_gkn` offer pre-packaged convenience equivalents).
 
-```@setup sam_doc
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-function solve_theta_ss(f_res::Function; lo::Float64=1e-6, hi::Float64=1.0)
-    flo, fhi = f_res(lo), f_res(hi)
-    for _ in 1:40; fhi > 0.0 && break; hi *= 2.0; fhi = f_res(hi); end
-    for _ in 1:40; flo < 0.0 && break; lo *= 0.5; flo = f_res(lo); end
-    a, b = lo, hi
-    for _ in 1:100
-        mid = 0.5 * (a + b)
-        fm = f_res(mid)
-        (abs(fm) < 1e-14 || (b - a) < 1e-14 * max(1.0, mid)) && return mid
-        fm <= 0.0 ? (a = mid) : (b = mid)
-    end
-    return 0.5 * (a + b)
-end
-```
-
 ## Syntax
 
 ```julia
@@ -58,6 +39,20 @@ chk = check_matching_probabilities(f_path, q_path; warn=true)
 Assemble the small-surplus Hagedorn–Manovskii (2008) DMP economy [hagedorn_manovskii2008](@cite) directly from modular matching, labor-flow, job-creation, Nash-wage, and `@block` production components, then report impulse responses to a productivity shock:
 
 ```@example sam_doc
+using MacroEconometricModels
+function solve_theta_ss(f_res::Function; lo::Float64=1e-6, hi::Float64=1.0)
+    flo, fhi = f_res(lo), f_res(hi)
+    for _ in 1:40; fhi > 0.0 && break; hi *= 2.0; fhi = f_res(hi); end
+    for _ in 1:40; flo < 0.0 && break; lo *= 0.5; flo = f_res(lo); end
+    a, b = lo, hi
+    for _ in 1:100
+        mid = 0.5 * (a + b)
+        fm = f_res(mid)
+        (abs(fm) < 1e-14 || (b - a) < 1e-14 * max(1.0, mid)) && return mid
+        fm <= 0.0 ? (a = mid) : (b = mid)
+    end
+    return 0.5 * (a + b)
+end
 nu_hm, s_hm, kappa_hm, beta_hm, eta_hm, b_hm = 1.27, 0.034, 0.42, 0.99, 0.052, 0.955
 q_drw(th) = (1.0 + th^nu_hm)^(-1.0 / nu_hm)
 f_drw(th) = (1.0 + th^(-nu_hm))^(-1.0 / nu_hm)
@@ -78,11 +73,10 @@ prod_hm = @block ProductionHM begin
         :output  => y[t] = z[t] * n[t]
     end
 end
-ss_hm = Pair{Symbol,Any}[
-    :z => 1.0, :mpl => 1.0, :s => s_hm, :theta => th_hm, :q => q_hm, :f => f_hm,
-    :u => u_hm, :n => n_hm, :v => th_hm * u_hm, :m => f_hm * u_hm,
-    :J => kappa_hm / q_hm, :w => eta_hm * (1.0 + kappa_hm * th_hm) + (1.0 - eta_hm) * b_hm,
-    :y => n_hm]
+ss_hm = (z=1.0, mpl=1.0, s=s_hm, theta=th_hm, q=q_hm, f=f_hm,
+    u=u_hm, n=n_hm, v=th_hm * u_hm, m=f_hm * u_hm,
+    J=kappa_hm / q_hm, w=eta_hm * (1.0 + kappa_hm * th_hm) + (1.0 - eta_hm) * b_hm,
+    y=n_hm)
 e_hm = Economy(drw_matching_block(; nu=nu_hm), dmp_labor_flow_block(; s_bar=s_hm),
     dmp_job_creation_block(; kappa_v=kappa_hm, beta=beta_hm),
     nash_wage_block(; eta=eta_hm, b_ui=b_hm, kappa_v=kappa_hm), prod_hm;
@@ -130,10 +124,9 @@ nk_blk = @block NKMacro begin
         :taylor        => i_rate[t] = (1.0 - rho_i) * (1.0 / beta - 1.0 + phi_pi * pi[t] + phi_y * log(y[t] / (z[t] * y_ss_p))) + rho_i * i_rate[t - 1] + eps_m[t]
     end
 end
-ss_c = Pair{Symbol,Any}[
-    :z => 1.0, :mc => 1.0, :mpl => 1.0, :s => s_c, :theta => th_c, :q => q_c, :f => f_c,
-    :u => u_c, :n => n_c, :v => v_c, :m => f_c * u_c, :J => J_c, :S_w => Sw_c, :w => w_c,
-    :y => n_c, :c => c_c, :lam => c_c^(-1.0), :pi => 0.0, :i_rate => 1.0 / beta_c - 1.0]
+ss_c = (z=1.0, mc=1.0, mpl=1.0, s=s_c, theta=th_c, q=q_c, f=f_c,
+    u=u_c, n=n_c, v=v_c, m=f_c * u_c, J=J_c, S_w=Sw_c, w=w_c,
+    y=n_c, c=c_c, lam=c_c^(-1.0), pi=0.0, i_rate=1.0 / beta_c - 1.0)
 e_cet = Economy(drw_matching_block(; nu=nu_c), dmp_labor_flow_block(; s_bar=s_c),
     dmp_job_creation_block(; kappa_v=kappa_c, beta=beta_c),
     cet_alternating_offer_wage_block(; gamma_ao=g_ao, delta_ao=d_ao, b_ui=b_c, beta=beta_c),
@@ -187,11 +180,10 @@ th_sh = solve_theta_ss(th -> (1.0 - beta_sh * (1.0 - s_sh)) * kap_sh / q_cd(th) 
     eta_sh * kap_sh * th - (1.0 - eta_sh) * (1.0 - b_sh))
 q_sh, f_sh = q_cd(th_sh), f_cd(th_sh)
 u_sh, n_sh = s_sh / (s_sh + (1.0 - s_sh) * f_sh), f_sh / (s_sh + (1.0 - s_sh) * f_sh)
-ss_sh = Pair{Symbol,Any}[
-    :z => 1.0, :mpl => 1.0, :s => s_sh, :theta => th_sh, :q => q_sh, :f => f_sh,
-    :u => u_sh, :n => n_sh, :v => th_sh * u_sh, :m => f_sh * u_sh,
-    :J => kap_sh / q_sh, :w => eta_sh * (1.0 + kap_sh * th_sh) + (1.0 - eta_sh) * b_sh,
-    :y => n_sh]
+ss_sh = (z=1.0, mpl=1.0, s=s_sh, theta=th_sh, q=q_sh, f=f_sh,
+    u=u_sh, n=n_sh, v=th_sh * u_sh, m=f_sh * u_sh,
+    J=kap_sh / q_sh, w=eta_sh * (1.0 + kap_sh * th_sh) + (1.0 - eta_sh) * b_sh,
+    y=n_sh)
 e_sh = Economy(cobb_douglas_matching_block(; mu=mu_sh, alpha_m=am_sh),
     dmp_labor_flow_block(; s_bar=s_sh),
     dmp_job_creation_block(; kappa_v=kap_sh, beta=beta_sh),
@@ -278,10 +270,9 @@ goods_mkt = @block GoodsMarket begin
     end
 end
 econ_gkn = Economy(sam_policy, hh_sam, goods_mkt; name=:hank_sam_gkn,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns => [:Y, :r], :ge_targets => [:goods_mkt, :taylor_res],
-        :ge_shocks => [:m_shock], :ge_exogenous => Dict(:m_shock => 0.0),
-        :ge_guess => [Y_gkn, r_gkn], :shock_rho => 0.75, :shock_sigma => 0.0025])
+    unknowns=[:Y, :r], targets=[:goods_mkt, :taylor_res],
+    ge_shocks=[:m_shock], exogenous=(m_shock=0.0,),
+    initial_guess=[Y_gkn, r_gkn], shock_rho=0.75, shock_sigma=0.0025)
 ss_gkn = steady_state(econ_gkn)
 sol_gkn = solve(econ_gkn, SSJ(; T_horizon=24, n_reduced=6); ss=ss_gkn)
 report(irf(sol_gkn, 8))

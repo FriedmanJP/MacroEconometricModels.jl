@@ -25,14 +25,11 @@ Direct matrix-level `solve_ri_transition(prob::RationalInattentionProblem, Sigma
 
 ## Quick Start
 
-```@setup dyn_ri
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202603)
-```
-
-Declare a two-state, two-action dynamic rational inattention pricing economy with marginal attention cost ``\omega = 0.45`` nats in `@model`, then solve the transition from elevated initial prior uncertainty (`4.0 * sol_ss.Sigma_prior`) directly via `solve_ri_transition`:
+Declare a two-state, two-action dynamic rational inattention pricing economy with marginal attention cost ``\omega = 0.45`` nats in `@model`, solve the transition from elevated initial prior uncertainty (`4.0 * sol_ss.Sigma_prior`) directly via `solve_ri_transition`, and apply a temporary attention-cost surge (`omega_path`) via the unified `transition` verb:
 
 ```@example dyn_ri
+using MacroEconometricModels
+
 dyn_om = @model AfrouziYangCost begin
     @parameters beta = 0.96 om = 0.45 sig_d = 1.0 sig_s = 0.70
     @variables y, mc, p, w
@@ -56,11 +53,7 @@ sol_ss = solve(dyn_om)
 dyn_unc = solve_ri_transition(dyn_om, 4.0 * sol_ss.Sigma_prior;
                               n_periods=40, tol=1e-9)
 report(dyn_unc)
-```
 
-Apply a temporary attention-cost surge (`omega_path`) starting from the stationary prior covariance using the unified `transition` verb:
-
-```@example dyn_ri
 omega_surge = [t <= 6 ? 1.20 : 0.45 for t in 1:35]
 dyn_cost = transition(dyn_om, sol_ss.Sigma_prior;
                       n_periods=35, omega_path=omega_surge, tol=1e-9)

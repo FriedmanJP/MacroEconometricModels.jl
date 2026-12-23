@@ -16,24 +16,16 @@ lf = estimate_lowess(y, x; f=2//3, iter=3, delta=nothing)
 
 ## Quick Start
 
-```@setup lpoly_np
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260516)
+Estimate the nonparametric experience–earnings profile (`lwage` on `exper`) for working women in the Mroz (1987) dataset ([mroz1987](@cite)) by local-linear regression with leave-one-out cross-validated bandwidth (`method=:ll`, `bw=:cv`):
 
+```@example lpoly_np
+using MacroEconometricModels, DataFrames, Random
+rng = Xoshiro(20260516)
 mroz = load_example(:mroz)
 df_mroz = DataFrame(mroz.data, mroz.varnames)
 valid = .!isnan.(df_mroz.lwage)
 lwage = df_mroz.lwage[valid]
 exper = df_mroz.exper[valid]
-
-n_sin = 180
-x_sin = sort(4.0 * pi .* rand(rng, n_sin))
-y_sin = sin.(x_sin) .+ 0.30 .* randn(rng, n_sin)
-```
-
-Estimate the nonparametric experience–earnings profile (`lwage` on `exper`) for working women in the Mroz (1987) dataset ([mroz1987](@cite)) by local-linear regression with leave-one-out cross-validated bandwidth (`method=:ll`, `bw=:cv`):
-
-```@example lpoly_np
 kr_wage = estimate_kernel_reg(lwage, exper; method=:ll, bw=:cv)
 report(kr_wage)
 ```
@@ -69,6 +61,10 @@ where:
 Near support boundaries and high-curvature peaks, Nadaraya–Watson (`:nw`) incurs ``O(h)`` boundary bias, whereas local-linear (`:ll`) and local-quadratic (`:lp`, `degree=2`) estimators achieve automatic boundary adaptation with ``O(h^2)`` and ``O(h^4)`` bias respectively ([fan_gijbels1996](@cite)). Compare all three orders plus rule-of-thumb (`bw=:rot`) bandwidth selection on the oscillating curve ``y = \sin(x) + 0.3\varepsilon``:
 
 ```@example lpoly_np
+n_sin = 180
+x_sin = sort(4.0 * pi .* rand(rng, n_sin))
+y_sin = sin.(x_sin) .+ 0.30 .* randn(rng, n_sin)
+
 kr_nw  = estimate_kernel_reg(y_sin, x_sin; method=:nw, bw=:cv)
 kr_ll  = estimate_kernel_reg(y_sin, x_sin; method=:ll, bw=:cv)
 kr_lp2 = estimate_kernel_reg(y_sin, x_sin; method=:lp, degree=2, bw=:cv)
@@ -76,6 +72,7 @@ kr_rot = estimate_kernel_reg(y_sin, x_sin; method=:ll, bw=:rot)
 report(kr_nw)
 report(kr_ll)
 report(kr_lp2)
+report(kr_rot)
 ```
 
 Leave-one-out cross-validation (`bw=:cv`) adapts automatically to the rapid oscillation of ``\sin(x)`` by choosing a markedly tighter bandwidth than `bw=:rot`, lowering estimated residual variance `sigma2` close to the true noise variance ``0.30^2 = 0.09``.

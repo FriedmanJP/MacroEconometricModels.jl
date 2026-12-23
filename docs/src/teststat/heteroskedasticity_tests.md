@@ -2,34 +2,6 @@
 
 Non-constant error variance biases conventional OLS covariance estimates in cross-sectional regressions and signals conditional volatility clustering or leverage asymmetry in financial time series. This page documents cross-sectional variance diagnostics (`test_white`, `test_breusch_pagan`, `test_glejser`, `test_harvey`) alongside time-series ARCH and volatility-asymmetry tests (`test_arch_lm`, `test_ljung_box_squared`, `test_sign_bias`).
 
-```@setup heteroskedasticity_tests
-using MacroEconometricModels, Statistics
-
-# Cross-sectional benchmark 1: Mroz (1987) working women's log wage regression (N = 428)
-mroz = load_example(:mroz)
-mroz_sub = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "nwifeinc"])
-y_w = mroz_sub[:, "lwage"]
-educ_c   = (mroz_sub[:, "educ"] .- 12.0) ./ 4.0
-exper_d  = (mroz_sub[:, "exper"] .- 13.0) ./ 10.0
-exper_d2 = exper_d .^ 2
-nwife_10 = (mroz_sub[:, "nwifeinc"] .- 20.0) ./ 10.0
-X_w = hcat(ones(length(y_w)), educ_c, exper_d, exper_d2, nwife_10)
-m_wage = estimate_reg(y_w, X_w; varnames=["const", "educ_c", "exper_d", "exper_d2", "nwife_10"])
-
-# Cross-sectional benchmark 2: U.S. county establishment density (N = 238, Census/BEA/BLS)
-cnty = load_example(:us_counties)
-y_est = log.(cnty[:, "establishments"] ./ cnty[:, "population"])
-X_cnty = hcat(ones(nobs(cnty)), cnty[:, "log_pc_income"],
-              cnty[:, "unemp_rate"], log.(cnty[:, "land_area"]))
-m_cnty = estimate_reg(y_est, X_cnty;
-                      varnames=["const", "log_pc_income", "unemp_rate", "log_land_area"])
-
-# Time-series benchmark: FRB H.10 daily GBP/USD FX log returns (2019..2025, T = 1742)
-frb = load_example(:frb_daily)
-r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))
-m_garch = estimate_garch(r_gbp, 1, 1)
-```
-
 ## Syntax
 
 ```julia
@@ -50,16 +22,29 @@ r_sb = test_sign_bias(z_or_model)
 Test the Mroz (1987) log-wage regression [mroz1987](@cite) for general quadratic heteroskedasticity using White's test (`test_white`) and Koenker's studentized Breusch–Pagan test (`test_breusch_pagan`):
 
 ```@example heteroskedasticity_tests
-report(test_white(m_wage; cross_terms=true))
-```
+using MacroEconometricModels
 
-```@example heteroskedasticity_tests
+mroz = load_example(:mroz)
+mroz_sub = dropna(mroz; vars=["lwage", "educ", "exper", "expersq", "nwifeinc"])
+y_w = mroz_sub[:, "lwage"]
+educ_c   = (mroz_sub[:, "educ"] .- 12.0) ./ 4.0
+exper_d  = (mroz_sub[:, "exper"] .- 13.0) ./ 10.0
+exper_d2 = exper_d .^ 2
+nwife_10 = (mroz_sub[:, "nwifeinc"] .- 20.0) ./ 10.0
+X_w = hcat(ones(length(y_w)), educ_c, exper_d, exper_d2, nwife_10)
+m_wage = estimate_reg(y_w, X_w; varnames=["const", "educ_c", "exper_d", "exper_d2", "nwife_10"])
+
+report(test_white(m_wage; cross_terms=true))
 report(test_breusch_pagan(m_wage; studentized=true))
 ```
 
 Diagnose leverage asymmetry in the daily GBP/USD (`DEXUSUK` from `:frb_daily` [frb_h10_h15](@cite)) GARCH(1,1) standardized residuals with `test_sign_bias`:
 
 ```@example heteroskedasticity_tests
+frb = load_example(:frb_daily)
+r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))
+m_garch = estimate_garch(r_gbp, 1, 1)
+
 report(test_sign_bias(m_garch))
 ```
 
@@ -112,14 +97,15 @@ When cross-sectional variance tests reject homoskedasticity, re-estimate with HC
 Spatial and regional cross-sections often display dispersion varying systematically with local income, labor-market slack, and geographic area. Testing a log establishments-per-capita regression on U.S. counties (`:us_counties` [census_cbp_bea_bls](@cite)) demonstrates consistent rejection across `test_breusch_pagan`, `test_glejser`, and `test_harvey`:
 
 ```@example heteroskedasticity_tests
+cnty = load_example(:us_counties)
+y_est = log.(cnty[:, "establishments"] ./ cnty[:, "population"])
+X_cnty = hcat(ones(nobs(cnty)), cnty[:, "log_pc_income"],
+              cnty[:, "unemp_rate"], log.(cnty[:, "land_area"]))
+m_cnty = estimate_reg(y_est, X_cnty;
+                      varnames=["const", "log_pc_income", "unemp_rate", "log_land_area"])
+
 report(test_breusch_pagan(m_cnty; studentized=true))
-```
-
-```@example heteroskedasticity_tests
 report(test_glejser(m_cnty))
-```
-
-```@example heteroskedasticity_tests
 report(test_harvey(m_cnty))
 ```
 
@@ -128,15 +114,9 @@ report(test_harvey(m_cnty))
 Before fitting a GARCH model to the daily GBP/USD return series `r_gbp`, `test_arch_lm` tests the raw returns for conditional volatility clustering; afterward, passing the fitted `m_garch` object tests its standardized residuals ``z_t = \hat{\varepsilon}_t / \sqrt{\hat{h}_t}`` to verify whether GARCH(1,1) dynamics removed ARCH effects:
 
 ```@example heteroskedasticity_tests
-test_arch_lm(r_gbp, 5)
-```
-
-```@example heteroskedasticity_tests
-test_arch_lm(m_garch, 5)
-```
-
-```@example heteroskedasticity_tests
-test_ljung_box_squared(m_garch; lags=10)
+report(test_arch_lm(r_gbp, 5))
+report(test_arch_lm(m_garch, 5))
+report(test_ljung_box_squared(m_garch; lags=10))
 ```
 
 While raw daily FX returns exhibit strong conditional heteroskedasticity, GARCH(1,1) standardized residuals absorb the squared-return autocorrelation. Any remaining asymmetry flagged by `test_sign_bias` motivates asymmetric EGARCH or GJR-GARCH models ([Asymmetric GARCH Models](@ref asymmetric_garch)).

@@ -2,32 +2,6 @@
 
 Equal predictive accuracy tests determine whether observed differences in out-of-sample forecast loss between two competing models reflect genuine predictive gains rather than sampling noise. This page documents the Diebold–Mariano test with Harvey–Leybourne–Newbold small-sample adjustment (`test_diebold_mariano`) for non-nested models and the Clark–West adjusted-MSPE test (`test_clark_west`) for nested models.
 
-```@setup fctest
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Quarterly US real GDP growth (FRED-QD GDPC1, percent log-diff through 2019Q4)
-qd  = load_example(:fred_qd)
-gdp = vec(to_matrix(apply_tcode(qd[:, ["GDPC1"]]))) .* 100
-gdp = gdp[1:243]
-
-# Expanding-window 1-step and 4-step pseudo-out-of-sample forecasts (80 quarters)
-f1_ar2, f1_rw, f1_mean = Float64[], Float64[], Float64[]
-f4_ar2, f4_rw, f4_mean = Float64[], Float64[], Float64[]
-for t in (length(gdp) - 79):length(gdp)
-    tr1 = gdp[1:t - 1]
-    push!(f1_ar2,  forecast(estimate_ar(tr1, 2), 1).forecast[1])
-    push!(f1_rw,   tr1[end])
-    push!(f1_mean, mean(tr1))
-
-    tr4 = gdp[1:t - 4]
-    push!(f4_ar2,  forecast(estimate_ar(tr4, 2), 4).forecast[4])
-    push!(f4_rw,   tr4[end])
-    push!(f4_mean, mean(tr4))
-end
-actual = gdp[end - 79:end]
-```
-
 ## Syntax
 
 ```julia
@@ -48,17 +22,27 @@ Both functions accept either precomputed forecast error vectors `(e1, e2)` (foll
 
 ## Quick Start
 
-Test whether the expanding-window `AR(2)` forecast achieves different squared forecast error than the non-nested no-change random walk on U.S. real GDP growth [mccracken_ng2020](@cite):
+Test whether expanding-window `AR(2)` one-step forecasts on U.S. real GDP growth [mccracken_ng2020](@cite) achieve different squared error than the non-nested random walk (`test_diebold_mariano`) and whether `AR(2)` lowers MSPE relative to the **nested** expanding historical mean (`test_clark_west`):
 
 ```@example fctest
+using MacroEconometricModels, Statistics
+
+qd = load_example(:fred_qd)
+gdp = vec(to_matrix(apply_tcode(qd[:, ["GDPC1"]]))) .* 100
+gdp = gdp[1:243]
+
+f1_ar2, f1_rw, f1_mean = Float64[], Float64[], Float64[]
+for t in (length(gdp) - 79):length(gdp)
+    tr1 = gdp[1:t - 1]
+    push!(f1_ar2, forecast(estimate_ar(tr1, 2), 1).forecast[1])
+    push!(f1_rw, tr1[end])
+    push!(f1_mean, mean(tr1))
+end
+actual = gdp[end - 79:end]
+
 dm_se = test_diebold_mariano(actual, f1_ar2, f1_rw; h=1, loss=:se)
-report(dm_se)
-```
-
-Test whether `AR(2)` improves mean squared prediction error over the **nested** expanding historical mean (where ``\phi_1 = \phi_2 = 0``) using `test_clark_west`:
-
-```@example fctest
 cw_1 = test_clark_west(actual, f1_mean, f1_ar2; h=1)
+report(dm_se)
 report(cw_1)
 ```
 
@@ -99,12 +83,9 @@ where:
 
 ```@example fctest
 dm_ad = test_diebold_mariano(actual, f1_ar2, f1_rw; h=1, loss=:ad)
-report(dm_ad)
-```
-
-```@example fctest
 dm_linex = test_diebold_mariano(actual, f1_ar2, f1_rw; h=1,
                                 loss=e -> exp(0.5 * e) - 0.5 * e - 1)
+report(dm_ad)
 report(dm_linex)
 ```
 
@@ -113,12 +94,17 @@ report(dm_linex)
 At horizon ``h = 4``, overlapping quarterly forecast errors exhibit up to ``\mathrm{MA}(3)`` autocorrelation. Passing `h=4` automatically sets the HAC truncation lag to ``h - 1 = 3``, and choosing `kernel=:bartlett` guarantees a strictly positive long-run variance estimate in moderate evaluation samples:
 
 ```@example fctest
-dm_h4 = test_diebold_mariano(actual, f4_ar2, f4_rw; h=4, loss=:se, kernel=:bartlett)
-report(dm_h4)
-```
+f4_ar2, f4_rw, f4_mean = Float64[], Float64[], Float64[]
+for t in (length(gdp) - 79):length(gdp)
+    tr4 = gdp[1:t - 4]
+    push!(f4_ar2, forecast(estimate_ar(tr4, 2), 4).forecast[4])
+    push!(f4_rw, tr4[end])
+    push!(f4_mean, mean(tr4))
+end
 
-```@example fctest
+dm_h4 = test_diebold_mariano(actual, f4_ar2, f4_rw; h=4, loss=:se, kernel=:bartlett)
 cw_h4 = test_clark_west(actual, f4_mean, f4_ar2; h=4, kernel=:bartlett)
+report(dm_h4)
 report(cw_h4)
 ```
 

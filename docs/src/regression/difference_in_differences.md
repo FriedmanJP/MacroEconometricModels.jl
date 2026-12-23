@@ -26,15 +26,12 @@ hd0 = sensitivity_honest_did(betahat, sigma; num_pre=p, num_post=q,
 
 ## Quick Start
 
-```@setup did_stag
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260509)
-mpdta = load_example(:mpdta)
-```
-
 Load the Callaway–Sant'Anna US county minimum-wage panel (`load_example(:mpdta)`: 500 counties observed annually from 2003 to 2007 with staggered adoption cohorts in 2004, 2006, and 2007; [callaway_santanna2021](@cite)), estimate dynamic teen-employment effects with `:callaway_santanna` using universal base period ``g - 1``, and inspect the event-study table:
 
 ```@example did_stag
+using MacroEconometricModels, Random
+rng = Xoshiro(20260509)
+mpdta = load_example(:mpdta)
 did_cs = estimate_did(mpdta, :lemp, :first_treat;
                       method=:callaway_santanna,
                       leads=3, horizon=3,
@@ -84,6 +81,7 @@ did_bjs = estimate_did(mpdta, :lemp, :first_treat;
 did_dcdh = estimate_did(mpdta, :lemp, :first_treat;
                         method=:did_multiplegt, leads=3, horizon=3,
                         n_boot=80, rng=rng)
+fig_es = plot_result(did_cs)
 report(did_sa)
 report(did_bjs)
 report(did_dcdh)
@@ -103,6 +101,7 @@ did_twfe = estimate_did(mpdta, :lemp, :first_treat;
                         method=:twfe, leads=3, horizon=3, covariates=["lpop"])
 bd = bacon_decomposition(mpdta, :lemp, :first_treat)
 nw = test_negative_weights(mpdta, :first_treat)
+fig_bacon = plot_result(bd)
 report(did_twfe)
 report(bd)
 report(nw)
@@ -120,6 +119,7 @@ Because pre-trend tests can lack power against smooth post-treatment confounding
 ```@example did_stag
 hd_rm = sensitivity_honest_did(did_cs; restriction=:rm, Mbar=0.5)
 hd_sd = sensitivity_honest_did(did_cs; restriction=:sd, M=0.02)
+fig_hd = plot_result(hd_rm)
 report(hd_rm)
 report(hd_sd)
 ```

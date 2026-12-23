@@ -19,27 +19,19 @@ m_rob = estimate_robust(cs, depvar, indepvars; intercept=true,
 
 ## Quick Start
 
-```@setup robust_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260505)
-sl = load_example(:stackloss)
-```
-
-Fit Huber M-estimation on the classic Brownlee [brownlee1965](@cite) ammonia-plant stack-loss dataset (`load_example(:stackloss)`), where four anomalous plant operating days contaminate ordinary least squares:
+Fit Huber M-estimation and a 50-percent-breakdown, 95-percent-Gaussian-efficiency MM-estimator (`method = :mm`) on the classic Brownlee [brownlee1965](@cite) ammonia-plant stack-loss dataset (`load_example(:stackloss)`), where four anomalous plant operating days contaminate ordinary least squares:
 
 ```@example robust_ex
+using MacroEconometricModels, Random
+rng = Xoshiro(20260505)
+sl = load_example(:stackloss)
 m_huber = estimate_robust(sl, Symbol("stack.loss"),
                           [Symbol("Air.Flow"), Symbol("Water.Temp"), Symbol("Acid.Conc.")];
                           psi=:huber, method=:m)
-report(m_huber)
-```
-
-Fit a 50-percent-breakdown, 95-percent-Gaussian-efficiency MM-estimator (`method = :mm`) on the same plant data:
-
-```@example robust_ex
 m_mm = estimate_robust(sl, Symbol("stack.loss"),
                        [Symbol("Air.Flow"), Symbol("Water.Temp"), Symbol("Acid.Conc.")];
                        method=:mm, rng=rng)
+report(m_huber)
 report(m_mm)
 ```
 
@@ -71,13 +63,10 @@ The Brownlee [brownlee1965](@cite) stack-loss dataset records ``n = 21`` consecu
 m_ols = estimate_reg(sl, Symbol("stack.loss"),
                      [Symbol("Air.Flow"), Symbol("Water.Temp"), Symbol("Acid.Conc.")];
                      cov_type=:hc1)
-report(m_ols)
-```
-
-```@example robust_ex
 m_bi = estimate_robust(sl, Symbol("stack.loss"),
                        [Symbol("Air.Flow"), Symbol("Water.Temp"), Symbol("Acid.Conc.")];
                        psi=:bisquare, method=:m)
+report(m_ols)
 report(m_bi)
 ```
 

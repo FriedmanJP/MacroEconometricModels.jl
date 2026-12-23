@@ -13,8 +13,10 @@ news = nowcast_news(model, X_old, X_new, target_period;
 
 ## Quick Start
 
-```@setup nc_news
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Decompose the 2019Q4 US real GDP (`GDPC1`) nowcast update between consecutive November and December 2019 vintages of `FRED-MD` and `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite) on the Dynamic Factor Model, verify the exact accounting identity, and aggregate the eight monthly data releases into thematic macroeconomic groups (`Production and Labor`, `Income and Sales`, `GDP`):
+
+```@example nc_news
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 qd = load_example(:fred_qd)
@@ -37,27 +39,19 @@ Y_old[end - 3, 2] -= 0.25
 
 m_dfm = estimate_nowcast_dfm(Y_new, 6, 1; r=2, p=1, idio=:ar1, max_iter=200,
                              varnames=panel_ts.varnames, dates=panel_ts.dates)
-m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=2, prior=:conjugate, max_iter=1000, tol=1e-4,
-                               varnames=panel_ts.varnames, dates=panel_ts.dates)
-```
-
-Decompose the 2019Q4 US real GDP (`GDPC1`) nowcast update between consecutive November and December 2019 vintages of `FRED-MD` and `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite) on the Dynamic Factor Model and verify the exact accounting identity:
-
-```@example nc_news
 news_ser = nowcast_news(m_dfm, Y_old, Y_new, size(Y_new, 1); target_var=7)
 @assert abs((news_ser.old_nowcast + sum(news_ser.impact_news) +
              news_ser.impact_revision + news_ser.impact_reestimation) -
             news_ser.new_nowcast) < 1e-10
 report(news_ser)
-```
 
-Aggregate the eight monthly data releases into thematic macroeconomic groups (`Production and Labor`, `Income and Sales`, `GDP`):
-
-```@example nc_news
 news_grp = nowcast_news(m_dfm, Y_old, Y_new, size(Y_new, 1);
                         target_var=7,
                         groups=[1, 1, 1, 1, 2, 2, 3],
                         group_names=["Production and Labor", "Income and Sales", "GDP"])
+fig_news = plot_result(news_ser)
+fig_news_groups = plot_result(news_grp; view=:groups)
+fig_news_ind = plot_result(news_grp; view=:individual)
 report(news_grp)
 ```
 
@@ -98,6 +92,8 @@ Passing `groups` and `group_names` sums the individual release impacts `impact_n
 The identical [`nowcast_news`](@ref) verb dispatches onto a fitted [`NowcastBVAR`](@ref) [cimadomo2022](@cite), casting the companion VAR into state-space form and running the same joint lagged-covariance Kalman smoother over `Y_old` and `Y_new`:
 
 ```@example nc_news
+m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=2, prior=:conjugate, max_iter=1000, tol=1e-4,
+                               varnames=panel_ts.varnames, dates=panel_ts.dates)
 news_bvar = nowcast_news(m_bvar, Y_old, Y_new, size(Y_new, 1);
                          target_var=7,
                          groups=[1, 1, 1, 1, 2, 2, 3],

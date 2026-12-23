@@ -28,7 +28,9 @@ res_eul = estimate_dsge(spec, data, param_names; method=:euler_gmm,
 
 ## Quick Start
 
-```@setup irf_match
+Match theoretical impulse responses of a habit-and-indexation hybrid New Keynesian [`Economy`](@ref) to empirical US monetary impulse responses identified via the Romer and Romer (2004) narrative instrument (`load_example(:mp_shocks)`, 1969Q1–2007Q4, 156 quarters) [romer_romer2004, wieland_yang2020, christiano_eichenbaum_evans2005](@cite), and compare the structural minimum-distance match against the underlying narrative LP-IV response:
+
+```@example irf_match
 using MacroEconometricModels, Random
 
 mp   = load_example(:mp_shocks)
@@ -75,11 +77,7 @@ obs_us = @observe USMonetaryObs begin
     infl[t] ~ 4.0 * π[t]
     ffr[t]  ~ 4.0 * i[t]
 end
-```
 
-Match theoretical impulse responses of a habit-and-indexation hybrid New Keynesian [`Economy`](@ref) to empirical US monetary impulse responses identified via the Romer and Romer (2004) narrative instrument (`load_example(:mp_shocks)`, 1969Q1–2007Q4, 156 quarters) [romer_romer2004, wieland_yang2020, christiano_eichenbaum_evans2005](@cite):
-
-```@example irf_match
 bounds_pr = @priors begin
     h   ~ BetaMS(0.75, 0.10)
     γ_p ~ BetaMS(0.65, 0.15)
@@ -94,12 +92,8 @@ prob_irf = EstimationProblem(hybrid_nk, obs_us, data_us;
                              theta0=[0.75, 0.65, 0.03, 0.82, 0.25, 0.25])
 fit_irf = estimate(prob_irf, IRFMatching(; horizon=13, weighting=:two_step,
                                          optimizer=:lbfgs, max_iter=400))
+fig_irf = plot_result(irf(fit_irf.solution, 13))
 report(fit_irf)
-```
-
-Compare the structural minimum-distance match against the underlying empirical narrative LP-IV monetary impulse response:
-
-```@example irf_match
 report(lp_iv)
 ```
 
@@ -209,6 +203,7 @@ fit_smm = estimate(prob_gmm, SMM(; n_sim=4, T_sim=250, n_lags=2,
                                  weighting=:two_step, optimizer=:nelder_mead,
                                  max_iter=300);
                    rng=Xoshiro(606))
+fig_gmm = plot_result(fit_smm)
 report(fit_smm)
 ```
 

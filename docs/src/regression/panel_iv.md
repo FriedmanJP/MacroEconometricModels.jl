@@ -19,24 +19,16 @@ ar_ci   = anderson_rubin_ci(m; conf_level=0.90, n_grid=1001, span=20,
 
 ## Quick Start
 
-```@setup panel_iv
-using MacroEconometricModels, LinearAlgebra, Statistics
-nls = load_example(:nls_wages)
-```
-
-Estimate an overidentified fixed-effects IV wage equation (`model=:fe`) on the balanced BLS National Longitudinal Survey of Young Women panel (`320` workers across `6` waves, 1980–1988; [bls_nls_yw](@cite)), instrumenting employer tenure (`tenure`) with respondent age (`age`) and total labor-market experience (`exper`):
+Estimate an overidentified fixed-effects IV wage equation (`model=:fe`) on the balanced BLS National Longitudinal Survey of Young Women panel (`320` workers across `6` waves, 1980–1988; [bls_nls_yw](@cite)), instrumenting employer tenure (`tenure`) with respondent age (`age`) and total labor-market experience (`exper`), then test ``H_0: \beta_{\mathrm{tenure}} = 0.05`` with the worker-clustered Anderson–Rubin statistic and invert the test to compute the weak-IV-robust confidence set:
 
 ```@example panel_iv
+using MacroEconometricModels
+nls = load_example(:nls_wages)
 m_feiv = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenure],
                            [:age, :exper]; model=:fe, cov_type=:cluster)
-report(m_feiv)
-```
-
-Test ``H_0: \beta_{\mathrm{tenure}} = 0.05`` with the worker-clustered Anderson–Rubin statistic and invert the test to compute the weak-IV-robust confidence set:
-
-```@example panel_iv
 ar_t = test_anderson_rubin(m_feiv, 0.05; clusters=m_feiv.data.group_id)
 ar_s = anderson_rubin_ci(m_feiv; clusters=m_feiv.data.group_id)
+report(m_feiv)
 report(ar_t)
 report(ar_s)
 ```
@@ -104,6 +96,7 @@ m_feiv_just = estimate_panel_iv(nls, :lwage, [:union, :south, :married], [:tenur
                                 [:age]; model=:fe, cov_type=:cluster)
 ar_zero = test_anderson_rubin(m_feiv_just, 0.0; clusters=m_feiv_just.data.group_id)
 ar_ci_just = anderson_rubin_ci(m_feiv_just; clusters=m_feiv_just.data.group_id)
+report(m_feiv_just)
 report(ar_zero)
 report(ar_ci_just)
 ```

@@ -2,16 +2,6 @@
 
 **MacroEconometricModels.jl** pairs the seven McCracken–Ng FRED stationarity codes ([`apply_tcode`](@ref), [`inverse_tcode`](@ref)) with a composable, serializable [`DataTransform`](@ref) pipeline ([`scale_data`](@ref), [`demean_data`](@ref), [`detrend_data`](@ref), [`rebase_index`](@ref), [`transform_tcode`](@ref), [`compose_transforms`](@ref), [`apply_transform`](@ref), [`invert_transform`](@ref)), gap-safe growth and rolling operators ([`compute_growth`](@ref), [`rolling_stats`](@ref), [`rolling_corr`](@ref)), and robust outlier screening and cleaning ([`detect_outliers`](@ref), [`clean_outliers`](@ref), [`winsorize_data`](@ref), [`trim_data`](@ref)).
 
-```@setup stat_trans
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-
-md = load_example(:fred_md)
-qd = load_example(:fred_qd)
-pwt = load_example(:pwt)
-md_core = extract_balanced(md[:, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
-```
-
 ## Syntax
 
 ```julia
@@ -48,6 +38,9 @@ dt  = trim_data(d; limits=(0.01, 0.99), drop_rows=false)
 Transform the balanced **FRED-MD** core block using stored codebook transformation codes and test industrial production growth for a unit root:
 
 ```@example stat_trans
+using MacroEconometricModels
+md = load_example(:fred_md)
+md_core = extract_balanced(md[:, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
 macro_stat = apply_tcode(md_core)
 report(describe_data(macro_stat))
 ```
@@ -112,7 +105,7 @@ report(tr_pipe)
 ```@example stat_trans
 var_sc = estimate_var(d_sc[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]], 2)
 ir_sc = irf(var_sc, 6; method=:cholesky, ci_method=:none)
-ir_lvl = invert_transform(ir_sc, compose_transforms(t_tc, t_sc); kind=:irf)
+ir_lvl = invert_transform(ir_sc, tr_pipe; kind=:irf)
 report(ir_lvl)
 ```
 
@@ -121,6 +114,7 @@ report(ir_lvl)
 `detrend_data` fits polynomial trends with optional structural breaks and stores basis coefficients for exact out-of-sample extrapolation, `rebase_index` sets a calendar base window average to `base_value=100.0`, and `apply_filter` aligns heterogeneous filters (`:hp` [hodrick_prescott1997](@cite), `:hamilton` [hamilton2018filter](@cite), `:beveridge_nelson` [beveridge_nelson1981](@cite), `:baxter_king` [baxter_king1999](@cite), `:boosted_hp` [phillips_shi2021](@cite)) to their valid-range intersection:
 
 ```@example stat_trans
+qd = load_example(:fred_qd)
 qd_win = extract_balanced(qd["2015Q1" => "2024Q4", ["GDPC1", "GDPCTPI"]])
 qd_idx, tr_rb = rebase_index(qd_win, "2019Q1" => "2019Q4"; base_value=100.0)
 qd_det, tr_dt = detrend_data(qd_idx; degree=1)

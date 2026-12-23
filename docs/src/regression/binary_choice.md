@@ -23,16 +23,12 @@ ctab = classification_table(m_lg; threshold=0.5)
 
 ## Quick Start
 
-```@setup bin_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260507)
-mroz = load_example(:mroz)
-covs = [:nwifeinc, :educ, :exper, :age, :kidslt6]
-```
-
 Estimate binary logit on female labor-force participation (`inlf`) in the Mroz [mroz1987](@cite) dataset with heteroskedasticity-consistent (`:hc1`) standard errors:
 
 ```@example bin_ex
+using MacroEconometricModels
+mroz = load_example(:mroz)
+covs = [:nwifeinc, :educ, :exper, :age, :kidslt6]
 m_lgt = estimate_logit(mroz, :inlf, covs; cov_type=:hc1)
 report(m_lgt)
 ```
@@ -78,11 +74,10 @@ In the [mroz1987](@cite) sample of 753 married women, higher own education and w
 
 ```@example bin_ex
 m_prb = estimate_probit(mroz, :inlf, covs; cov_type=:hc1)
-report(m_prb)
-```
-
-```@example bin_ex
 me_prb = marginal_effects(m_prb; type=:ame)
+fig_logit = plot_result(m_lgt)
+fig_probit = plot_result(m_prb)
+report(m_prb)
 report(me_prb)
 ```
 
@@ -100,6 +95,7 @@ When nonlinear curvature matters—such as evaluating marginal effects for a wom
 
 ```@example bin_ex
 me_mer = marginal_effects(m_lgt; type=:mer, at=Dict(3 => 12.0, 6 => 1.0))
+fig_me = plot_result(me_lgt)
 report(me_mer)
 ```
 
@@ -112,6 +108,7 @@ For multiplicative interpretation of logit slopes, call [`odds_ratio`](@ref) to 
 
 ```@example bin_ex
 or_lgt = odds_ratio(m_lgt; conf_level=0.90)
+fig_or = plot_result(or_lgt)
 report(or_lgt)
 ```
 

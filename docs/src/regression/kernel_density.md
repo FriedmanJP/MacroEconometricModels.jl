@@ -13,20 +13,16 @@ kd = estimate_kde(y; kernel=:gaussian, bw=:silverman, npoints=512, cut=3.0)
 
 ## Quick Start
 
-```@setup kde_np
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260515)
+Estimate the density of log hourly wages for working married women in the Mroz (1987) labor-supply dataset (`load_example(:mroz)`: 428 wage earners; [mroz1987](@cite)) using an Epanechnikov kernel and the Sheather–Jones plug-in bandwidth ([sheather_jones1991](@cite)):
 
+```@example kde_np
+using MacroEconometricModels, DataFrames, Random
+rng = Xoshiro(20260515)
 mroz = load_example(:mroz)
 df_mroz = DataFrame(mroz.data, mroz.varnames)
 valid = .!isnan.(df_mroz.lwage)
 lwage = df_mroz.lwage[valid]
 wage  = df_mroz.wage[valid]
-```
-
-Estimate the density of log hourly wages for working married women in the Mroz (1987) labor-supply dataset (`load_example(:mroz)`: 428 wage earners; [mroz1987](@cite)) using an Epanechnikov kernel and the Sheather–Jones plug-in bandwidth ([sheather_jones1991](@cite)):
-
-```@example kde_np
 kd_sj = estimate_kde(lwage; kernel=:epanechnikov, bw=:sj)
 report(kd_sj)
 ```

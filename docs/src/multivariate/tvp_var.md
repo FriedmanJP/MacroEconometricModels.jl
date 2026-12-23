@@ -17,16 +17,13 @@ tvp_irf         = irf(tvp, horizon; t=tvp.T_eff, n_draws=500,
 
 ## Quick Start
 
-```@setup tvpvar_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260404)
-mp = load_example(:mp_shocks)
-us_tvp = dropna(mp[:, ["infl", "ffr"]])[105:156, :]
-```
-
 Estimate a 1-lag drifting-coefficient TVP-VAR (`tvp=true, sv=false`) on quarterly US GDP-deflator inflation and the federal funds rate during the Great Moderation (1986Q1–1998Q4) from [mckay_wolf2023](@citet) and display the posterior summary:
 
 ```@example tvpvar_page
+using MacroEconometricModels, Random
+
+mp = load_example(:mp_shocks)
+us_tvp = dropna(mp[:, ["infl", "ffr"]])[105:156, :]
 tvp_post = estimate_tvpvar(us_tvp, 1; tvp=true, sv=false,
                            n_draws=4200, burnin=500, thin=1,
                            n_train=20, k_Q=0.08, k_S=0.15, rng=Xoshiro(11))
@@ -59,6 +56,7 @@ Estimating the companion stochastic-volatility BVAR (`tvp=false, sv=true`) isola
 sv_bvar = estimate_tvpvar(us_tvp, 1; tvp=false, sv=true,
                           n_draws=5500, burnin=800, thin=1,
                           n_train=20, k_W=0.15, rng=Xoshiro(22))
+fig = plot_result(sv_bvar; title="TVP-VAR Stochastic Volatility")
 report(sv_bvar)
 ```
 
@@ -74,9 +72,7 @@ At any effective date ``t \in \{1, \ldots, T_{\mathrm{eff}}\}``, each posterior 
 ```@example tvpvar_page
 irf_early = irf(tvp_post, 8; t=10, n_draws=200, stationary_only=true)
 report(irf_early)
-```
 
-```@example tvpvar_page
 irf_late = irf(tvp_post, 8; t=tvp_post.T_eff, n_draws=200, stationary_only=true)
 report(irf_late)
 ```

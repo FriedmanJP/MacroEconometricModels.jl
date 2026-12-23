@@ -2,18 +2,6 @@
 
 Variance ratio tests evaluate whether the increments of a financial or macroeconomic series follow a martingale difference sequence—implying that the variance of ``q``-period differences grows linearly with the holding horizon ``q``. This page documents `test_variance_ratio`, which implements overlapping Lo–MacKinlay variance ratios, Chow–Denning joint multi-horizon testing, Wright nonparametric rank and sign tests, and Kim wild-bootstrap inference.
 
-```@setup variance_ratio
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202613)
-
-qd = load_example(:fred_qd)
-lpce = log.(filter(!isnan, to_vector(qd, "PCECC96")))
-lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
-
-nile = load_example(:nile)
-y_nile = to_vector(nile)
-```
-
 ## Syntax
 
 ```julia
@@ -29,16 +17,18 @@ r_vr = test_variance_ratio(y;
 
 ## Quick Start
 
-Test whether U.S. quarterly log real personal consumption expenditures (`PCECC96` from FRED-QD) obey the random-walk hypothesis across horizons ``q \in \{2, 4, 8, 16\}`` using heteroskedasticity-robust Lo–MacKinlay and Chow–Denning statistics:
+Test whether U.S. quarterly log real personal consumption expenditures (`PCECC96` from FRED-QD) obey the random-walk hypothesis across horizons ``q \in \{2, 4, 8, 16\}`` using heteroskedasticity-robust Lo–MacKinlay and Chow–Denning statistics, and add nonparametric Wright rank and sign statistics (`method=:wright`) alongside Kim wild-bootstrap p-values (`n_boot=99`):
 
 ```@example variance_ratio
+using MacroEconometricModels, Random
+rng = Xoshiro(202613)
+
+qd = load_example(:fred_qd)
+lpce = log.(filter(!isnan, to_vector(qd, "PCECC96")))
+
 r_pce = test_variance_ratio(lpce; q=[2, 4, 8, 16], method=:lomackinlay, robust=true)
 report(r_pce)
-```
 
-Add nonparametric Wright rank and sign statistics (`method=:wright`) alongside Kim wild-bootstrap p-values (`n_boot=99`):
-
-```@example variance_ratio
 r_pce_wr = test_variance_ratio(lpce; q=[2, 4, 8], method=:wright, n_boot=99, rng=rng)
 report(r_pce_wr)
 ```
@@ -74,6 +64,8 @@ where:
 Under the permanent-income hypothesis, quarterly log real consumption (`PCECC96` in FRED-QD [mccracken_ng2020](@cite)) should closely approximate a random walk with drift, whereas persistent aggregate output (`GDPC1`) often exhibits short-horizon positive autocorrelation (`VR(q) > 1`) driven by business-cycle dynamics. Testing `lgdp` with `method=:lomackinlay` and Kim's wild bootstrap [kim2006](@cite) quantifies short-horizon predictability while remaining valid under volatility clustering:
 
 ```@example variance_ratio
+lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
+
 r_gdp = test_variance_ratio(lgdp; q=[2, 4, 8, 16], method=:lomackinlay,
                             robust=true, n_boot=99, boot_weights=:rademacher, rng=rng)
 report(r_gdp)
@@ -86,6 +78,9 @@ The heteroskedasticity-robust ``Z^*(q)`` statistics and joint Chow–Denning tes
 By contrast, when a series reverts around a level or regime rather than accumulating permanent innovations, multi-period differences grow more slowly than ``q``, driving ``\text{VR}(q)`` sharply below one. Applying `test_variance_ratio` with Wright's rank and sign statistics [wright2000](@cite) to annual Nile River flows (`:nile`) highlights strong mean reversion (``\text{VR}(q) < 1``) that rejects the random-walk null across both parametric and nonparametric statistics:
 
 ```@example variance_ratio
+nile = load_example(:nile)
+y_nile = to_vector(nile)
+
 r_nile = test_variance_ratio(y_nile; q=[2, 4, 8], method=:wright, robust=true)
 report(r_nile)
 ```

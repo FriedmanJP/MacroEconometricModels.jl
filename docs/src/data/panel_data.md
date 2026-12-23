@@ -2,16 +2,6 @@
 
 [`PanelData`](@ref) stores balanced or unbalanced longitudinal datasets indexed by entity (`group_id`, `group_names`), period (`time_id`, optional `time_labels`), and optional staggered-adoption cohort (`cohort_id`). Alongside [`xtset`](@ref) and gap-aware lag/lead/difference operators, it provides `Pair` group-and-period slicing, structural [`balance_panel`](@ref) modes, [`cross_section_at`](@ref), [`collapse_panel`](@ref), unbalanced two-way [`transform_within`](@ref), Arellano–Bover [`transform_fod`](@ref), Mundlak entity means [`add_mundlak_means`](@ref), and staggered event-time builders.
 
-```@setup panel_cont
-using MacroEconometricModels, DataFrames, Random
-rng = Xoshiro(2026)
-
-pwt = load_example(:pwt)
-ddcg = load_example(:ddcg)
-mpdta = load_example(:mpdta)
-grunfeld = load_example(:grunfeld)
-```
-
 ## Syntax
 
 ```julia
@@ -46,6 +36,8 @@ pd_d   = add_panel_diff(add_panel_lag(pd, :invest, 1), :value)
 Inspect the **Grunfeld** corporate investment panel [grunfeld1958](@cite) and estimate a two-way fixed-effects regression directly on the container:
 
 ```@example panel_cont
+using MacroEconometricModels
+grunfeld = load_example(:grunfeld)
 report(panel_summary(grunfeld))
 ```
 
@@ -57,6 +49,7 @@ report(fe_fit)
 Slice three OECD economies over `1990`–`2019` from the **Penn World Table** (`:pwt` [feenstra_etal2015](@cite)) using inclusive `Pair` syntax:
 
 ```@example panel_cont
+pwt = load_example(:pwt)
 pwt_g3 = pwt[["CAN", "GBR", "USA"], 1990 => 2019, ["rgdpna", "emp", "hc"]]
 report(describe_data(pwt_g3))
 ```
@@ -98,6 +91,7 @@ where:
 `balance_panel` unifies non-imputing structural alignment (`:intersect`, `:complete_groups`, `:pad_nan`) with two-way FE + common-factor EM-PCA imputation (`method=:dfm, scope=:global`, default) and within-entity smoothing (`scope=:within_entity`). On `:ddcg` [acemoglu_naidu_restrepo_robinson2019](@cite), global DFM balancing fills all missing cells while preserving binary democracy indicators in `{0, 1}`:
 
 ```@example panel_cont
+ddcg = load_example(:ddcg)
 ddcg_bal = balance_panel(ddcg; method=:dfm, scope=:global, r=1, p=1)
 report(diagnose(ddcg_bal))
 ```
@@ -127,6 +121,7 @@ report(describe_data(ts_ddcg))
 ```
 
 ```@example panel_cont
+mpdta = load_example(:mpdta)
 pd_coh = collapse_panel(mpdta; by=:cohort, stats=[:mean], vars=[:lemp, :lpop])
 report(panel_summary(pd_coh))
 ```
@@ -163,8 +158,9 @@ report(describe_data(mp_ev[:, ["event_time", "event_m3", "event_m2", "event_0", 
 
 `plot_result` dispatches directly on `PanelData` to render multi-entity trajectories:
 
-```julia
+```@example panel_cont
 plot_result(pwt; vars=["rgdpna", "pop", "emp", "hc"])
+report(panel_summary(pwt))
 ```
 
 ![Panel trajectories across cross-sectional groups](../assets/plots/data_panel.svg)

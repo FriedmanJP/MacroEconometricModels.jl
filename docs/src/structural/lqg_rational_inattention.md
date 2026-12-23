@@ -46,14 +46,11 @@ For programmatic matrix inputs without the DSL, `RationalInattentionProblem(A, B
 
 ## Quick Start
 
-```@setup lqg_ri
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202601)
-```
-
-Declare the scalar permanent-income tracking problem of [sims2003](@citet) and [luo2008](@citet) directly in `@model`, calibrating income-innovation volatility (`sig = 0.87`) to postwar US disposable personal income growth volatility, and solve via `solve`:
+Declare the scalar permanent-income tracking problem of [sims2003](@citet) and [luo2008](@citet) directly in `@model`, calibrating income-innovation volatility (`sig = 0.87`) to postwar US disposable personal income growth volatility, and solve both pure tracking and endogenous control-feedback (``B_u \neq 0``, Miao–Wu–Young separation) specifications via `solve`:
 
 ```@example lqg_ri
+using MacroEconometricModels
+
 luo_pi = @model LuoPermanentIncome begin
     @parameters rho = 0.90 sig = 0.87 beta = 0.99 kap = 0.50
     @variables y, c
@@ -69,11 +66,7 @@ luo_pi = @model LuoPermanentIncome begin
 end
 sol_luo = solve(luo_pi)
 report(sol_luo)
-```
 
-Include endogenous control feedback (``B_u \neq 0``) in the state transition to invoke the Miao–Wu–Young LQG separation theorem automatically during extraction and solving:
-
-```@example lqg_ri
 mwy = @model MWYControl begin
     @parameters rho = 0.95 b_u = 0.30 sig = 1.0 beta = 0.95 q = 1.0 r = 0.50 kap = 0.75
     @variables x, u
@@ -149,11 +142,7 @@ pricing_low = @model PricingLowCap begin
 end
 sol_low = solve(pricing_low)
 report(sol_low)
-```
 
-Expanding the attention budget to ``\kappa = 1.20`` bits crosses the water-filling threshold for the second eigenmode, restoring full-rank two-signal attention allocation:
-
-```@example lqg_ri
 pricing_full = @model PricingFullCap begin
     @parameters beta = 0.96 kap = 1.20 sig_d = 1.0 sig_s = 0.70
     @variables y, mc, p, w
@@ -177,6 +166,8 @@ sol_p2 = solve(pricing_full)
 report(sol_p2)
 ```
 
+Expanding the attention budget from ``\kappa = 0.50`` to ``\kappa = 1.20`` bits crosses the water-filling threshold for the second eigenmode, restoring full-rank two-signal attention allocation.
+
 ### State-Space Innovation Accounting
 
 Once solved, `to_state_space`, `to_abcd`, `irf`, `fevd`, and `simulate` construct the exact ``2n``-dimensional augmented state space over ``(x_t', \hat{x}_{t|t}')'`` driven by fundamental shocks ``w_t`` alongside orthogonal endogenous processing-noise shocks ``\psi_t \sim \mathcal{N}(0, \Sigma_\psi)``:
@@ -184,9 +175,7 @@ Once solved, `to_state_space`, `to_abcd`, `irf`, `fevd`, and `simulate` construc
 ```@example lqg_ri
 ir2 = irf(sol_p2, 10; observables=:actions)
 report(ir2)
-```
 
-```@example lqg_ri
 fv2 = fevd(sol_p2, 10; observables=:actions)
 report(fv2)
 ```

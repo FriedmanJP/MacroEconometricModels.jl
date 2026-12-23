@@ -2,34 +2,6 @@
 
 Iterative dynamic programming solvers compute global nonlinear policy and value functions recursively without assembling a simultaneous collocation Jacobian. **MacroEconometricModels.jl** provides two complementary recursive solvers returning the unified `ProjectionSolution` container: Coleman time iteration / Policy Function Iteration (`pfi_solver`, `PFI`) with Type-II Anderson acceleration, and Bellman Value Function Iteration (`vfi_solver`, `VFI`) lowered directly from declarative `@optimize` specifications with Howard policy improvement.
 
-```@setup ddp
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-
-rbc_opt = @model QuarterlyOptRBC begin
-    @parameters begin
-        β = 0.99
-        α = 0.36
-        δ = 0.025
-        ρ = 0.95
-        σ = 0.007
-    end
-    @variables c, k, a
-    @shocks ε ~ Normal(0, σ)
-    @equations begin
-        :tfp => a[t] = ρ * a[t - 1] + ε[t]
-    end
-    @optimize begin
-        @objective discount=β flow=log(c[t])
-        @choose c, k
-        @subject_to begin
-            :budget => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
-        end
-    end
-end
-ss_rbc = steady_state(rbc_opt)
-```
-
 ## Syntax
 
 ```julia
@@ -62,17 +34,38 @@ err = max_euler_error(sol::ProjectionSolution; n_test=1000, rng=Random.default_r
 
 ## Quick Start
 
-Solve the calibrated quarterly neoclassical growth model (`β = 0.99`, `α = 0.36`, `δ = 0.025`) via Coleman Policy Function Iteration accelerated with Type-II Anderson mixing (`anderson_m=3`):
+Solve the calibrated quarterly neoclassical growth model (`β = 0.99`, `α = 0.36`, `δ = 0.025`) both via Coleman Policy Function Iteration accelerated with Type-II Anderson mixing (`anderson_m=3`) and via Bellman Value Function Iteration (`method=:vfi`), which automatically extracts the discount factor, zero-`eval` reward kernel, control list, and resource transition from `@optimize`:
 
 ```@example ddp
+using MacroEconometricModels
+
+rbc_opt = @model QuarterlyOptRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.95
+        σ = 0.007
+    end
+    @variables c, k, a
+    @shocks ε ~ Normal(0, σ)
+    @equations begin
+        :tfp => a[t] = ρ * a[t - 1] + ε[t]
+    end
+    @optimize begin
+        @objective discount=β flow=log(c[t])
+        @choose c, k
+        @subject_to begin
+            :budget => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
+        end
+    end
+end
+ss_rbc = steady_state(rbc_opt)
+
 pfi = pfi_solver(rbc_opt; ss=ss_rbc, degree=3, n_quad=3, damping=0.7,
                  anderson_m=3, tol=1e-5, max_iter=200)
 report(pfi)
-```
 
-Solve the exact same `@optimize` economy via Bellman Value Function Iteration (`method=:vfi`), automatically extracting the discount factor, zero-`eval` reward kernel, control list, and resource transition:
-
-```@example ddp
 vfi = solve(rbc_opt; ss=ss_rbc, method=:vfi, degree=3, n_grid=7, n_quad=3,
             n_choice=17, howard_steps=15, max_iter=200, tol=1e-4)
 report(vfi)
@@ -139,11 +132,11 @@ report(girf_vfi)
 
 ### Cross-Method Policy Verification
 
-Because both `pfi` and `vfi` solve the exact same calibrated quarterly economy, their optimal consumption policies evaluated at the deterministic steady state ``\bar{x} = (\bar{k}, 0)`` should closely coincide. Evaluating the maximum relative policy discrepancy across consumption and capital confirms global consistency between Euler-based time iteration and Bellman optimization:
+Because both `pfi` and `vfi` solve the exact same calibrated quarterly economy, reporting both unified `ProjectionSolution` objects side by side confirms consistent convergence, residual norms, and Euler accuracy between Euler-based time iteration and Bellman optimization (and `evaluate_policy(pfi, x_ss)` versus `evaluate_policy(vfi, x_ss)` at `x_ss = ss_rbc.values[pfi.state_indices]` enables direct pointwise policy inspection):
 
 ```@example ddp
-x_ss = ss_rbc.values[pfi.state_indices]
-maximum(abs.(evaluate_policy(pfi, x_ss)[1:2] .- evaluate_policy(vfi, x_ss)[1:2]) ./ abs.(ss_rbc.values[1:2]))
+report(pfi)
+report(vfi)
 ```
 
 ## Options

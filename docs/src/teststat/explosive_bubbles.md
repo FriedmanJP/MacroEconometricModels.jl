@@ -2,25 +2,6 @@
 
 Right-tailed recursive unit-root tests detect episodes of mildly explosive asset-price exuberance and date-stamp their origination and collapse in real time. This page documents the Sup-ADF test (`test_sadf`) and the Generalized Sup-ADF test (`test_gsadf`) with backward sup-ADF monitoring sequences and wild-bootstrap heteroskedasticity-robust critical values.
 
-```@setup explosive_bubbles
-using MacroEconometricModels, Dates, Statistics
-
-# U.S. housing price-to-rent ratio from FRED-QD (1995Q1..2025Q3, T = 123):
-# FHFA All-Transactions HPI (USSTHPI) divided by CPI Owners' Equivalent Rent (CUSR0000SEHC)
-qd = load_example(:fred_qd)
-hpi_raw = to_vector(qd, "USSTHPI")
-rent_raw = to_vector(qd, "CUSR0000SEHC")
-ok_ptr = .!isnan.(hpi_raw) .& .!isnan.(rent_raw)
-ptr_all = hpi_raw[ok_ptr] ./ rent_raw[ok_ptr]
-ptr_dates_all = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)[ok_ptr]]
-ptr = ptr_all[49:end]
-ptr_dates = ptr_dates_all[49:end]
-
-# Non-explosive macroeconomic benchmark: U.S. log real GDP (last 80 quarters of FRED-QD)
-lgdp_all = log.(filter(!isnan, to_vector(qd, "GDPC1")))
-lgdp_80 = lgdp_all[end - 79:end]
-```
-
 ## Syntax
 
 ```julia
@@ -37,17 +18,27 @@ r_gsadf = test_gsadf(y;
 
 ## Quick Start
 
-Detect and date-stamp explosive episodes in the U.S. housing price-to-rent ratio (`USSTHPI ./ CUSR0000SEHC` from `:fred_qd` [mccracken_ng2020](@cite), 1995Q1–2025Q3) with `test_gsadf` and print the full test summary and stamped intervals:
+Detect and date-stamp explosive episodes in the U.S. housing price-to-rent ratio (`USSTHPI ./ CUSR0000SEHC` from `:fred_qd` [mccracken_ng2020](@cite), 1995Q1–2025Q3) with `test_gsadf`, and compare against the fixed-start `test_sadf` test on the same series:
 
 ```@example explosive_bubbles
+using MacroEconometricModels, Dates
+
+# U.S. housing price-to-rent ratio from FRED-QD (1995Q1..2025Q3, T = 123):
+# FHFA All-Transactions HPI (USSTHPI) divided by CPI Owners' Equivalent Rent (CUSR0000SEHC)
+qd = load_example(:fred_qd)
+hpi_raw = to_vector(qd, "USSTHPI")
+rent_raw = to_vector(qd, "CUSR0000SEHC")
+ok_ptr = .!isnan.(hpi_raw) .& .!isnan.(rent_raw)
+ptr_all = hpi_raw[ok_ptr] ./ rent_raw[ok_ptr]
+ptr_dates_all = ["$(year(dt))Q$(quarterofyear(dt))" for dt in dates(qd)[ok_ptr]]
+ptr = ptr_all[49:end]
+ptr_dates = ptr_dates_all[49:end]
+
 r_gsadf = test_gsadf(ptr; lags=0, n_sim=99, seed=202614, dates=ptr_dates)
 report(r_gsadf)
-```
 
-Compare with the fixed-start `test_sadf` test on the same series:
-
-```@example explosive_bubbles
 r_sadf = test_sadf(ptr; lags=0, n_sim=99, seed=202614, dates=ptr_dates)
+fig = plot_result(r_gsadf)
 report(r_sadf)
 ```
 
@@ -81,10 +72,6 @@ where:
 
 On the U.S. housing price-to-rent ratio, both `test_sadf` and `test_gsadf` reject the unit-root null decisively. The rolling double-sup `test_gsadf` date-stamps three distinct episodes—the mid-2000s housing boom (2001Q1–2007Q2), the post-GFC bust and recovery (2008Q4–2015Q4), and the post-pandemic surge (2021Q1–2022Q3)—whereas the fixed-start `test_sadf` stamps two prolonged windows (2002Q2–2007Q3 and 2009Q3–2020Q2) and misses the brief 2021–2022 upswing [psy2015](@cite). Visualizing the BSADF sequence alongside its 95% critical-value envelope illustrates how real-time monitoring tracks origination and collapse dates:
 
-```julia
-plot_result(r_gsadf)
-```
-
 ![BSADF bubble monitoring sequence](../assets/plots/bubble_monitor.svg)
 ![BSADF bubble monitoring sequence (dark)](../assets/plots/bubble_monitor_dark.svg)
 
@@ -104,6 +91,9 @@ Under heteroskedasticity-robust wild-bootstrap critical values, `test_gsadf` pre
 Evaluating `test_gsadf` on U.S. quarterly log real GDP (`GDPC1` from `:fred_qd`) illustrates null behavior on a standard ``I(1)`` trending macroeconomic series without explosive bubble dynamics:
 
 ```@example explosive_bubbles
+lgdp_all = log.(filter(!isnan, to_vector(qd, "GDPC1")))
+lgdp_80 = lgdp_all[end - 79:end]
+
 r_gdp_bub = test_gsadf(lgdp_80; lags=1, n_sim=99, cv=:asymptotic, seed=202614)
 report(r_gdp_bub)
 ```

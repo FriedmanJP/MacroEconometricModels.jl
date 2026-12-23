@@ -2,21 +2,6 @@
 
 Autoregressive distributed lag models (`estimate_ardl`) estimate single-equation dynamic levels regressions accommodating arbitrary mixtures of ``I(0)`` and ``I(1)`` regressors without prior unit-root pretesting. This page documents common-sample information-criterion lag selection, delta-method long-run multipliers (`long_run`), conditional error-correction re-parameterization (`ecm_form`), and the Pesaran–Shin–Smith bounds test (`test_bounds`).
 
-```@setup ardlgrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Johansen and Juselius (1990) Danish quarterly money-demand dataset (1974Q1-1987Q3),
-# standardized across variables so log balances and interest yields share a common scale
-dk = load_example(:denmark)
-dk_cols = ["LRM", "LRY", "IBO", "IDE"]
-M_raw = to_matrix(dk[:, dk_cols])
-M_std = (M_raw .- mean(M_raw; dims=1)) ./ std(M_raw; dims=1)
-dk_std = TimeSeriesData(M_std; varnames=dk_cols, dates=dk.dates)
-y_dk = dk_std[:, ["LRM"]]
-X_dk = dk_std[:, ["LRY", "IBO", "IDE"]]
-```
-
 ## Syntax
 
 ```julia
@@ -35,16 +20,24 @@ bt = test_bounds(m; case=m.case, alpha=0.05, cv_source=:pss)
 
 ## Quick Start
 
-Estimate a BIC-selected Danish money-demand `ARDL` equation linking standardized log real money (`LRM`) to standardized log real income (`LRY`), the government bond yield (`IBO`), and the deposit interest rate (`IDE`) from [johansen_juselius1990](@citet) (standardizing across variables places log balances and decimal interest rates on a comparable numerical scale for multi-lag levels estimation):
+Estimate a BIC-selected Danish money-demand `ARDL` equation linking standardized log real money (`LRM`) to standardized log real income (`LRY`), the government bond yield (`IBO`), and the deposit interest rate (`IDE`) from [johansen_juselius1990](@citet) (standardizing across variables places log balances and decimal interest rates on a comparable numerical scale for multi-lag levels estimation), and run the Pesaran–Shin–Smith bounds test (`test_bounds`) for a long-run level relationship:
 
 ```@example ardlgrp
+using MacroEconometricModels, Statistics
+
+# Johansen and Juselius (1990) Danish quarterly money-demand dataset (1974Q1-1987Q3),
+# standardized across variables so log balances and interest yields share a common scale
+dk = load_example(:denmark)
+dk_cols = ["LRM", "LRY", "IBO", "IDE"]
+M_raw = to_matrix(dk[:, dk_cols])
+M_std = (M_raw .- mean(M_raw; dims=1)) ./ std(M_raw; dims=1)
+dk_std = TimeSeriesData(M_std; varnames=dk_cols, dates=dk.dates)
+y_dk = dk_std[:, ["LRM"]]
+X_dk = dk_std[:, ["LRY", "IBO", "IDE"]]
+
 m_dk = estimate_ardl(y_dk, X_dk; p=:auto, q=:auto, max_p=2, max_q=2, ic=:bic, case=3)
 report(m_dk)
-```
 
-Run the Pesaran–Shin–Smith bounds test (`test_bounds`) to test for a long-run level relationship across the mixed ``I(0)/I(1)`` regressors:
-
-```@example ardlgrp
 bt_dk = test_bounds(m_dk; alpha=0.05)
 report(bt_dk)
 ```
@@ -94,9 +87,7 @@ Choice of deterministic `case` governs both the regression design and the applic
 m_case2 = estimate_ardl(y_dk, X_dk; p=m_dk.p, q=m_dk.q, case=2)
 bt_case2 = test_bounds(m_case2; alpha=0.05)
 report(bt_case2)
-```
 
-```@example ardlgrp
 m_case4 = estimate_ardl(y_dk, X_dk; p=m_dk.p, q=m_dk.q, case=4)
 bt_case4 = test_bounds(m_case4; alpha=0.05)
 report(bt_case4)

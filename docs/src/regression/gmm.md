@@ -33,9 +33,12 @@ lj  = log_jacobian(pt, phi)
 
 ## Quick Start
 
-```@setup gmm_est
-using MacroEconometricModels, LinearAlgebra, Statistics
-mroz_w = keeprows(load_example(:mroz), load_example(:mroz)[:, "inlf"] .== 1.0)
+Estimate an overidentified Mincer log-wage instrumental-variables model on the 428 working women in [mroz1987](@citet) (`educ` instrumented by `motheduc`, `fatheduc`, and `huseduc`; first-stage ``F > 100``) via two-step efficient GMM ([`estimate_gmm`](@ref)), and test the two overidentifying restrictions with [`test_hansen_j`](@ref):
+
+```@example gmm_est
+using MacroEconometricModels
+mroz_all = load_example(:mroz)
+mroz_w = keeprows(mroz_all, mroz_all[:, "inlf"] .== 1.0)
 n_m = mroz_w.N_obs
 y_m = mroz_w[:, "lwage"]
 ex_m = mroz_w[:, "exper"]
@@ -46,11 +49,7 @@ Z_m = hcat(ones(n_m), ex_m, ex2_m,
 iv_data = (y=y_m, X=X_m, Z=Z_m)
 iv_moments(theta, d) = d.Z .* (d.y .- d.X * theta)
 theta0_iv = zeros(size(X_m, 2))
-```
 
-Estimate an overidentified Mincer log-wage instrumental-variables model on the 428 working women in [mroz1987](@citet) (`educ` instrumented by `motheduc`, `fatheduc`, and `huseduc`; first-stage ``F > 100``) via two-step efficient GMM ([`estimate_gmm`](@ref)), and test the two overidentifying restrictions with [`test_hansen_j`](@ref):
-
-```@example gmm_est
 m_2s = estimate_gmm(iv_moments, theta0_iv, iv_data;
                     weighting=:two_step, hac=false,
                     X=X_m, Z=Z_m, endogenous=[2])
@@ -83,8 +82,10 @@ Compare one-step identity (`:identity`), iterated (`:iterated`), and Continuousl
 
 ```@example gmm_est
 m_id  = estimate_gmm(iv_moments, theta0_iv, iv_data; weighting=:identity, hac=false)
-m_it  = estimate_gmm(iv_moments, theta0_iv, iv_data; weighting=:iterated, hac=false)
+m_it  = estimate_gmm(iv_moments, theta0_iv, iv_data; weighting=:iterated, hac=false, tol=1e-6)
 m_cue = estimate_gmm(iv_moments, theta0_iv, iv_data; weighting=:cue, hac=false)
+fig = plot_result(m_2s)
+report(m_id)
 report(m_it)
 report(m_cue)
 ```

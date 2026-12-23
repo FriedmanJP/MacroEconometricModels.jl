@@ -2,24 +2,6 @@
 
 Macroeconomic series spanning several decades frequently undergo more than one structural shift, such as the onset of the Great Inflation, the Volcker disinflation, or the post-2008 growth slowdown. This page documents `test_bai_perron`, which estimates the globally optimal number and timing of multiple unknown structural breaks via dynamic programming alongside simultaneous ``\sup F(l)`` tests, sequential ``\sup F(l + 1 \mid l)`` tests, information criteria, and break-date confidence intervals.
 
-```@setup multiple_break_dating
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202632)
-
-# Benchmark 1: Annual Nile River flow at Aswan (1871..1970, classic 1898 regime shift)
-nile = load_example(:nile)
-y_nile = to_vector(nile)
-X_nile = ones(length(y_nile), 1)
-nile_dates = [string(1870 + t) for t in 1:length(y_nile)]
-
-# Benchmark 2: Quarterly U.S. CPI inflation (FRED-QD) across multiple monetary regimes
-qd = load_example(:fred_qd)
-cpi = filter(!isnan, to_vector(qd, "CPIAUCSL"))
-infl = 400.0 .* diff(log.(cpi))
-X_infl = ones(length(infl), 1)
-infl_dates = ["$(1959 + t ÷ 4)Q$(mod1(t + 1, 4))" for t in 1:length(infl)]
-```
-
 ## Syntax
 
 ```julia
@@ -37,6 +19,13 @@ r_bp = test_bai_perron(y, X;
 Identify the structural regime shift in annual Nile River flow (`:nile`, 1871–1970) using `test_bai_perron` with BIC model selection:
 
 ```@example multiple_break_dating
+using MacroEconometricModels
+
+nile = load_example(:nile)
+y_nile = to_vector(nile)
+X_nile = ones(length(y_nile), 1)
+nile_dates = [string(1870 + t) for t in 1:length(y_nile)]
+
 r_bp_nile = test_bai_perron(y_nile, X_nile; max_breaks=3, trimming=0.15,
                             criterion=:bic, dates=nile_dates)
 report(r_bp_nile)
@@ -45,6 +34,12 @@ report(r_bp_nile)
 Estimate multiple inflation regimes in postwar U.S. quarterly CPI inflation from FRED-QD [mccracken_ng2020](@cite):
 
 ```@example multiple_break_dating
+qd = load_example(:fred_qd)
+cpi = filter(!isnan, to_vector(qd, "CPIAUCSL"))
+infl = 400.0 .* diff(log.(cpi))
+X_infl = ones(length(infl), 1)
+infl_dates = ["$(1959 + t ÷ 4)Q$(mod1(t + 1, 4))" for t in 1:length(infl)]
+
 r_bp_infl = test_bai_perron(infl, X_infl; max_breaks=4, trimming=0.15,
                             criterion=:bic, dates=infl_dates)
 report(r_bp_infl)

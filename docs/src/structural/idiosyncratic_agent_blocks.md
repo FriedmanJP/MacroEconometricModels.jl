@@ -2,11 +2,6 @@
 
 Heterogeneous-agent macroeconomies model populations of households facing uninsurable idiosyncratic income risk alongside borrowing constraints, generating an endogenous cross-sectional wealth distribution [aiyagari1994, huggett1993, krusell_smith1998](@cite). **MacroEconometricModels.jl** expresses discrete-time incomplete-markets population problems transparently through `@agent`, `@block`, and `Economy`, pairing closed-form endogenous-grid-method (EGM) stationary solvers with Young non-stochastic histogram iteration, exact grid-truncation diagnostics (`ha_grid_diagnostics`), approximate aggregation (`Reiter`, `KrusellSmith`), and micro-panel simulation (`simulate_panel`).
 
-```@setup ha_blocks
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -37,7 +32,9 @@ hh = @agent Name begin
 end
 
 # Compose with @block aggregate equations and close inside Economy
-econ = Economy(firms, hh, market; name=:aiyagari, metadata=meta)
+econ = Economy(firms, hh, market; name=:aiyagari,
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0), shock_rho=0.95, shock_sigma=0.007)
 
 # Stationary equilibrium, grid diagnostics, panel simulation, and dynamics
 ss    = steady_state(econ; tol=1e-6, max_iter=60)
@@ -51,9 +48,10 @@ Pre-packaged convenience constructors are also available in `Presets` for rapid 
 
 ## Quick Start
 
-Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) directly in `@agent` and `@block`, solve for its stationary general equilibrium, and report the household state-space summary:
+Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) directly in `@agent` and `@block`, solve for its stationary general equilibrium, report the household state-space summary, and audit the stationary wealth grid for upper-ceiling truncation mass and clamping residuals using `ha_grid_diagnostics`:
 
 ```@example ha_blocks
+using MacroEconometricModels, Random
 hh_ks = @agent KSHousehold begin
     @time discrete infinite
     @inputs r, w
@@ -103,22 +101,11 @@ end
 
 econ_ks = Economy(firms_ks, hh_ks, mkt_ks;
     name=:krusell_smith_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.5, 16.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0),
+    shock_rho=0.95, shock_sigma=0.007)
 ss_ks = steady_state(econ_ks; tol=1e-9, max_iter=80)
 report(ss_ks.block_states[:KSHousehold])
-```
-
-Audit the stationary wealth grid for upper-ceiling truncation mass and clamping residuals using `ha_grid_diagnostics` directly on the `MultiBlockSteadyState`:
-
-```@example ha_blocks
 gd_ks = ha_grid_diagnostics(ss_ks)
 report(gd_ks)
 ```
@@ -191,14 +178,8 @@ end
 
 econ_hug = Economy(hh_hug, mkt_hug;
     name=:huggett_exchange,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:r],
-        :ge_targets   => [:bond_mkt],
-        :ge_shocks    => [:w],
-        :ge_exogenous => Dict(:w => 1.0),
-        :shock_rho    => 0.90,
-        :shock_sigma  => 0.01,
-    ])
+    unknowns=[:r], targets=[:bond_mkt], ge_shocks=[:w],
+    exogenous=(w=1.0,), shock_rho=0.90, shock_sigma=0.01)
 ss_hug = steady_state(econ_hug; tol=1e-9, max_iter=80)
 report(ss_hug)
 ```
@@ -212,9 +193,7 @@ Aggregate-risk perturbation and synthetic micro-panel simulation dispatch direct
 ```@example ha_blocks
 sol_reit = solve(econ_ks, Reiter(; n_reduced=12, distribution=:young); ss=ss_ks)
 report(sol_reit)
-```
-
-```@example ha_blocks
+rng = Xoshiro(2026)
 panel = simulate_panel(ss_ks; N_agents=400, n_periods=24, rng=rng)
 cs_panel = CrossSectionData(panel[:, [1, 12, 24]];
     varnames=["assets_t1", "assets_t12", "assets_t24"],

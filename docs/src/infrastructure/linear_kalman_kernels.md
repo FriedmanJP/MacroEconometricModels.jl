@@ -2,20 +2,6 @@
 
 Hardened matrix factorizations, discrete-time Riccati steady-state filters, and the consolidated parametric Kalman filter and Rauch–Tung–Striebel smoother form the linear-algebra foundation shared across VAR, ARIMA, dynamic factor, nowcasting, and structural DSGE estimators [golub_vanloan2013](@cite), [durbin_koopman2012](@cite). This page documents `robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`, `steady_state_kalman` (`SteadyStateKalman`), and the underlying Joseph-stabilized Kalman filtering and smoothing architecture (`src/math/kalman.jl`, `src/math/kalman_kernel.jl`).
 
-```@setup inf_kalman
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202621)
-
-# Well-conditioned, rank-deficient PSD, and near-singular matrices for hardened kernels
-S_pd  = [2.0 0.6; 0.6 1.5]
-S_psd = [1.0 1.0; 1.0 1.0]
-A_ill = [1.0 1.0; 1.0 1.0 + 1e-12]
-
-# Empirical Nile river annual flow at Aswan (Durbin and Koopman 2012 benchmark)
-nile = load_example(:nile)
-ll_nile = estimate_local_level(nile)
-```
-
 ## Syntax
 
 ```julia
@@ -39,6 +25,10 @@ ss_custom    = estimate_statespace(y, build, θ0; init_mode=:kappa, kappa=1e6,
 Estimate the canonical Durbin–Koopman local-level state-space model on the empirical Nile river dataset (`load_example(:nile)`), backed by the consolidated Joseph-form Kalman kernel:
 
 ```@example inf_kalman
+using MacroEconometricModels, DataFrames, LinearAlgebra
+
+nile = load_example(:nile)
+ll_nile = estimate_local_level(nile)
 report(ll_nile)
 ```
 
@@ -52,16 +42,20 @@ report(ssk)
 Factor a strictly positive-definite matrix and a rank-1 positive semi-definite covariance matrix via `safe_cholesky_jitter`, and invert a near-singular system safely via `robust_inv`:
 
 ```@example inf_kalman
+S_pd  = [2.0 0.6; 0.6 1.5]
+S_psd = [1.0 1.0; 1.0 1.0]
+A_ill = [1.0 1.0; 1.0 1.0 + 1e-12]
+
 L_pd, j_pd   = MacroEconometricModels.safe_cholesky_jitter(S_pd; silent=true)
 L_psd, j_psd = MacroEconometricModels.safe_cholesky_jitter(S_psd; silent=true)
 A_pinv       = MacroEconometricModels.robust_inv(A_ill; silent=true)
-DataFrame(Operation = ["safe_cholesky_jitter(S_pd)",
-                       "safe_cholesky_jitter(S_psd)",
-                       "robust_inv(A_ill) Moore-Penrose check"],
-          Applied_Jitter = [j_pd, j_psd, 0.0],
-          Residual_Norm = [round(norm(L_pd * L_pd' - S_pd); sigdigits=3),
-                           round(norm(L_psd * L_psd' - (S_psd + j_psd * I)); sigdigits=3),
-                           round(norm(A_ill * A_pinv * A_ill - A_ill); sigdigits=3)])
+report(DataFrame(Operation = ["safe_cholesky_jitter(S_pd)",
+                              "safe_cholesky_jitter(S_psd)",
+                              "robust_inv(A_ill) Moore-Penrose check"],
+                 Applied_Jitter = [string(j_pd), string(j_psd), "0.0"],
+                 Residual_Norm = [string(round(norm(L_pd * L_pd' - S_pd); sigdigits=3)),
+                                  string(round(norm(L_psd * L_psd' - (S_psd + j_psd * I)); sigdigits=3)),
+                                  string(round(norm(A_ill * A_pinv * A_ill - A_ill); sigdigits=3))]))
 ```
 
 ## Model Specification
@@ -107,14 +101,14 @@ indef_err = try
 catch e
     e
 end
-DataFrame(Check = ["Float32 element type preserved",
-                   "Float32 applied jitter on PD matrix",
-                   "Indefinite matrix exception type",
-                   "Condition estimate recorded on error"],
-          Value = [string(eltype(L_f32)),
-                   string(j_f32),
-                   string(typeof(indef_err)),
-                   string(indef_err.cond !== nothing)])
+report(DataFrame(Check = ["Float32 element type preserved",
+                          "Float32 applied jitter on PD matrix",
+                          "Indefinite matrix exception type",
+                          "Condition estimate recorded on error"],
+                 Value = [string(eltype(L_f32)),
+                          string(j_f32),
+                          string(typeof(indef_err)),
+                          string(indef_err.cond !== nothing)]))
 ```
 
 ### Correlated-Noise Steady-State Kalman System

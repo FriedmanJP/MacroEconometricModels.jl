@@ -82,6 +82,14 @@ NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
     NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
                   n_iter, nM, nQ, idio, data, converged, iterations, dates, nothing)
 
+NowcastDFM(X_sm::Matrix{T}, F::Matrix{T}, C::Matrix{T}, A::Matrix{T}, Q::Matrix{T},
+           R::Matrix{T}, Mx::Vector{T}, Wx::Vector{T}, Z_0::Vector{T}, V_0::Matrix{T},
+           r::Int, p::Int, blocks::Matrix{Int}, loglik::T, n_iter::Int, nM::Int,
+           nQ::Int, idio::Symbol, data::Matrix{T}, converged::Bool, iterations::Int,
+           dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0, r, p, blocks, loglik,
+                  n_iter, nM, nQ, idio, data, converged, iterations, dates, nothing)
+
 # =============================================================================
 # Large BVAR Nowcasting Result
 # =============================================================================
@@ -150,6 +158,13 @@ NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
     NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
                    nM, nQ, data, converged, theta_cross, prior, dates, nothing)
 
+NowcastBVAR(X_sm::Matrix{T}, beta::Matrix{T}, sigma::Matrix{T}, lambda::T, theta::T,
+            miu::T, alpha::T, lags::Int, loglik::T, nM::Int, nQ::Int, data::Matrix{T},
+            converged::Bool, theta_cross::T, prior::Symbol,
+            dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+                   nM, nQ, data, converged, theta_cross, prior, dates, nothing)
+
 # =============================================================================
 # Bridge Equation Nowcasting Result
 # =============================================================================
@@ -196,6 +211,13 @@ end
 NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
                  nM, nQ, lagM, lagQ, lagY, data,
                  dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                     nM, nQ, lagM, lagQ, lagY, data, dates, nothing)
+
+NowcastBridge(X_sm::Matrix{T}, Y_nowcast::Vector{T}, Y_individual::Matrix{T},
+              n_equations::Int, coefficients::Vector{Vector{T}},
+              nM::Int, nQ::Int, lagM::Int, lagQ::Int, lagY::Int, data::Matrix{T},
+              dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
     NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
                      nM, nQ, lagM, lagQ, lagY, data, dates, nothing)
 
@@ -313,6 +335,20 @@ NowcastForecast{T}(values, h, target_var, varnames) where {T<:AbstractFloat} =
     NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
 NowcastForecast{T}(values, h, target_var, varnames,
                    dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
+NowcastForecast(values::Vector{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
+NowcastForecast(values::Matrix{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, nothing, Other)
+NowcastForecast(values::Vector{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing},
+                dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
+NowcastForecast(values::Matrix{T}, h::Int, target_var::Union{Int,Nothing},
+                varnames::Union{Vector{String},Nothing},
+                dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
     NowcastForecast{T}(values, h, target_var, varnames, dates, Other)
 
 point_forecast(f::NowcastForecast) = f.values

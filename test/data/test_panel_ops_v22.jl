@@ -346,17 +346,40 @@ using Test
         row_c = findfirst((pd_c.cohort_id .== 2003) .& (pd_c.time_id .== 2005))
         @test pd_c.data[row_c, 1] ≈ mean(c2003_2005) atol=1e-13
 
-        # Weighted collapse (reliability-weights variance formula)
-        cs_w = collapse_panel(pd_unb; by=:group, stats=[:mean, :var, :std, :sum, :median, :iqr],
+        # Weighted collapse (reliability-weights variance formula + exact weighted quantiles + col weight)
+        cs_w = collapse_panel(pd_unb; by=:group,
+                              stats=[:mean, :var, :std, :sum, :min, :max, :p10, :median, :p90, :iqr, :count],
                               vars=[:x], weights=unb_w)
         idx1 = pd_unb.group_id .== 1
         v1, w1 = pd_unb.data[idx1, 1], unb_w[idx1]
         wmu = dot(w1, v1) / sum(w1)
         wvar = sum(w1 .* (v1 .- wmu) .^ 2) / (sum(w1) - sum(abs2, w1) / sum(w1))
-        @test cs_w.data[1, 1] ≈ wmu atol=1e-13
-        @test cs_w.data[1, 2] ≈ wvar atol=1e-13
-        @test cs_w.data[1, 3] ≈ sqrt(wvar) atol=1e-13
-        @test cs_w.data[1, 4] ≈ dot(w1, v1) atol=1e-13
+        @test cs_w.data[1, 1:6] ≈ [wmu, wvar, sqrt(wvar), dot(w1, v1), minimum(v1), maximum(v1)] atol=1e-13
+        @test cs_w.data[1, 11] == length(v1)
+        df_wq = DataFrame(id=[1, 1, 1, 1, 1, 2], t=[1, 2, 3, 4, 5, 1],
+                          x=[10.0, 20.0, 40.0, 999.0, NaN, 5.0],
+                          wt=[1.0, 3.0, 1.0, 0.0, 10.0, 2.0])
+        pd_wq = xtset(df_wq, :id, :t)
+        w_stats = [:mean, :sum, :min, :max, :var, :std, :p10, :median, :p90, :iqr, :count]
+        cs_wq = collapse_panel(pd_wq; by=:group, stats=w_stats, vars=[:x], weights=:wt)
+        cs_wq_v = collapse_panel(pd_wq; by=:group, stats=w_stats, vars=[:x], weights=pd_wq.data[:, 2])
+        @test isequal(cs_wq.data, cs_wq_v.data)
+        @test cs_wq.data[1, [1, 2, 3, 4, 7, 8, 9, 10, 11]] ≈
+              [22.0, 110.0, 10.0, 40.0, 10.0, 20.0, 40.0, 18.75, 3.0] atol=1e-12
+        @test isnan(cs_wq.data[2, 5]) && isnan(cs_wq.data[2, 6]) && cs_wq.data[2, 11] == 1.0
+
+        # by=:cohort preserves time_labels when populated
+        df_qc = copy(df_q)
+        df_qc.cohort = repeat([2001, 0, 2002]; inner=6)
+        pd_qc = xtset(df_qc, :entity, :date; frequency=Quarterly, cohort=:cohort)
+        pd_qcc = collapse_panel(pd_qc; by=:cohort, stats=[:mean], vars=[:gdp])
+        @test groups(pd_qcc) == ["never_treated", "2001", "2002"]
+        @test isbalanced(pd_qcc) && sort(unique(pd_qcc.time_labels)) == q_dates
+        for r in 1:nobs(pd_qcc)
+            @test pd_qcc.time_labels[r] == q_dates[pd_qcc.time_id[r]]
+            mask = (pd_qc.cohort_id .== pd_qcc.cohort_id[r]) .& (pd_qc.time_id .== pd_qcc.time_id[r])
+            @test pd_qcc.data[r, 1] ≈ mean(pd_qc.data[mask, 1]) atol=1e-13
+        end
     end
 
     # =========================================================================
@@ -463,6 +486,15 @@ using Test
         @test obs_labels(cs_q2) == ["DE", "JP", "US"]
         cs_q2_str = cross_section_at(pd_q, "2000Q2")
         @test cs_q2_str.data == cs_q2.data
+        @test cross_section_at(pd_stag, "2004"; vars=[:y]).data == cs_2004.data
+        pd_qs = xtset(DataFrame(entity=repeat(["DE", "JP"]; inner=2),
+                                q=repeat(["2000Q1", "2000Q2"], 2),
+                                gdp=[1.0, 2.0, 3.0, 4.0]), :entity, :q; frequency=Quarterly)
+        @test cross_section_at(pd_qs, Dates.Date(2000, 4, 1)).data[:, 1] == [2.0, 4.0]
+        @test cross_section_at(pd_qs, "2000Q2").data[:, 1] == [2.0, 4.0]
+        @test_throws ArgumentError cross_section_at(pd_q, Dates.Date(1999, 1, 1))
+        @test_throws ArgumentError cross_section_at(pd_qs, "2099Q1")
+        @test_throws ArgumentError cross_section_at(pd_stag, 2.5)
 
         pd_et = add_event_time(pd_stag)
         et_col = pd_et.data[:, end]
@@ -539,7 +571,7 @@ using Test
         pd_am_b = balance_panel(xtset(df_am, :id, :t); method=:dfm, r=1, p=1)
         @test all(isfinite, pd_am_b.data)
 
-        # NaN in column 1 does not corrupt column 2 in transform_within
+        # NaN isolation across :group, :time & :twoway (unweighted & weighted) + unique-id/time zero identities
         d_nan = copy(pd_unb.data)
         d_nan[1, 1] = NaN
         pd_nan = PanelData{Float64}(d_nan, copy(pd_unb.varnames), pd_unb.frequency,
@@ -547,10 +579,38 @@ using Test
                                     copy(pd_unb.time_id), nothing, copy(pd_unb.group_names),
                                     pd_unb.n_groups, pd_unb.n_vars, pd_unb.T_obs,
                                     pd_unb.balanced, "", Dict{String,String}(), Symbol[], nothing)
-        pd_nw = transform_within(pd_nan; effect=:twoway)
-        @test isnan(pd_nw.data[1, 1])
-        @test all(isfinite, pd_nw.data[:, 2])
-        @test pd_nw.data[:, 2] ≈ transform_within(pd_unb; effect=:twoway).data[:, 2] atol=1e-11
+        ok1 = 2:unb_n
+        for eff in (:group, :time, :twoway)
+            pw = transform_within(pd_nan; effect=eff)
+            @test isnan(pw.data[1, 1]) && all(isfinite, pw.data[:, 2])
+            @test pw.data[:, 2] ≈ transform_within(pd_unb; effect=eff).data[:, 2] atol=1e-11
+            pww = transform_within(pd_nan; effect=eff, weights=unb_w)
+            @test isnan(pww.data[1, 1]) && all(isfinite, pww.data[:, 2])
+            @test pww.data[:, 2] ≈ transform_within(pd_unb; effect=eff, weights=unb_w).data[:, 2] atol=1e-11
+            if eff in (:group, :twoway)
+                for g in 1:pd_unb.n_groups
+                    ig = filter(i -> pd_unb.group_id[i] == g, ok1)
+                    @test abs(mean(pw.data[ig, 1])) < 1e-11
+                    @test abs(dot(unb_w[ig], pww.data[ig, 1]) / sum(unb_w[ig])) < 1e-11
+                end
+            end
+            if eff in (:time, :twoway)
+                for t in unique(pd_unb.time_id)
+                    it = filter(i -> pd_unb.time_id[i] == t, ok1)
+                    @test abs(mean(pw.data[it, 1])) < 1e-11
+                    @test abs(dot(unb_w[it], pww.data[it, 1]) / sum(unb_w[it])) < 1e-11
+                end
+            end
+        end
+        pd_uniq = xtset(DataFrame(id=[1, 2, 3], t=[1, 2, 3], x=[10.0, 20.0, 30.0]), :id, :t)
+        @test transform_within(pd_uniq; effect=:twoway).data == zeros(3, 1)
+        pd_uniq_n = xtset(DataFrame(id=[1, 2, 3], t=[1, 2, 3], x=[10.0, NaN, 30.0]), :id, :t)
+        unw = transform_within(pd_uniq_n; effect=:twoway).data[:, 1]
+        @test unw[1] == 0.0 && isnan(unw[2]) && unw[3] == 0.0
+        pd_allnan = xtset(DataFrame(id=[1, 1, 2, 2], t=[1, 2, 1, 2], x=fill(NaN, 4)), :id, :t)
+        for eff in (:group, :time, :twoway)
+            @test all(isnan, transform_within(pd_allnan; effect=eff).data)
+        end
     end
 
     # =========================================================================
@@ -580,7 +640,9 @@ using Test
         @test_throws ArgumentError collapse_panel(pd_unb; by=:cohort)
         @test_throws ArgumentError collapse_panel(pd_unb; stats=Symbol[])
         @test_throws ArgumentError collapse_panel(pd_unb; stats=[:bogus])
+        @test_throws ArgumentError collapse_panel(pd_unb; stats=123)
         @test_throws ArgumentError collapse_panel(pd_unb; weights=ones(2))
+        @test_throws ArgumentError collapse_panel(pd_unb; weights=trues(unb_n))
         @test_throws DataValidationError collapse_panel(pd_unb; weights=-ones(unb_n))
         @test_throws DataValidationError collapse_panel(pd_unb; weights=zeros(unb_n))
 

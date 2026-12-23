@@ -31,7 +31,9 @@ pooled = model_average(members, probs; n_pool=1000, subset=nothing,
 
 ## Quick Start
 
-```@setup mb_cf
+Construct a three-model structural bank—a rational-expectations New Keynesian model (`RE-NK`), a cognitively discounted and sticky-expectations behavioral variant (`Behavioral-NK`), and a two-agent New Keynesian model with hand-to-mouth households (`TANK`)—match all three against the CTW-regularized US Romer and Romer (2004) empirical impulse responses from `load_example(:mp_shocks)` (`1969Q1–2007Q4`, impact responses of inflation and output gap inflated following [caravello_mckay_wolf2025](@citet)), and compare all three specifications by posterior model probabilities:
+
+```@example mb_cf
 using MacroEconometricModels, Random
 
 H_b = 16
@@ -85,11 +87,7 @@ nk_tank = @model BankTANK begin
         π = 0.0; y = 0.0; c_s = 0.0; c_h = 0.0; i = 0.0; d = 0.0
     end
 end
-```
 
-Construct a three-model structural bank—a rational-expectations New Keynesian model (`RE-NK`), a cognitively discounted and sticky-expectations behavioral variant (`Behavioral-NK`), and a two-agent New Keynesian model with hand-to-mouth households (`TANK`)—and match all three against the CTW-regularized US Romer and Romer (2004) empirical impulse responses from `load_example(:mp_shocks)` (`1969Q1–2007Q4`, impact responses of inflation and output gap inflated following [caravello_mckay_wolf2025](@citet)):
-
-```@example mb_cf
 menu_re(psi)   = policy_news_matrix(update_params(nk_re, :κ => psi[1]), :eps_i,
                                     [:infl => :π, :ygap => :y], [:rate => :i]; H=H_b)
 menu_beh(psi)  = apply_behavioral(menu_re(psi); m=0.65, theta=0.20)
@@ -102,11 +100,7 @@ m_re = estimate_irf_matching(menu_re, tgt_b, priors_b, [:kappa];
                              n_keep=240, thin=6, proposal_scale=5.66,
                              rng=Xoshiro(101))
 report(m_re)
-```
 
-Estimate the behavioral and two-agent bank members against the identical US empirical target and compare all three specifications by posterior model probabilities:
-
-```@example mb_cf
 m_beh = estimate_irf_matching(menu_beh, tgt_b, priors_b, [:kappa];
                               name="Behavioral-NK", H_news=3, n_adapt=160, burnin=80,
                               n_keep=240, thin=6, proposal_scale=5.66,

@@ -24,26 +24,17 @@ br   = test_brant(m_ol)
 
 ## Quick Start
 
-```@setup ord_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260508)
+Estimate an ordered logit model across four female labor-supply intensity brackets (`0`, `1–999`, `1000–1999`, and `2000+` annual hours) in the Mroz [mroz1987](@cite) dataset, and test the parallel-regression (proportional-odds) assumption across all three cumulative thresholds with [`test_brant`](@ref):
+
+```@example ord_ex
+using MacroEconometricModels, Random
 mroz = load_example(:mroz)
 supply = [h == 0 ? 1 : h < 1000 ? 2 : h < 2000 ? 3 : 4 for h in mroz[:, "hours"]]
 X_ord = hcat(mroz[:, "nwifeinc"], mroz[:, "educ"], mroz[:, "exper"], mroz[:, "kidslt6"])
 vn_ord = ["nwifeinc", "educ", "exper", "kidslt6"]
-```
-
-Estimate an ordered logit model across four female labor-supply intensity brackets (`0`, `1–999`, `1000–1999`, and `2000+` annual hours) in the Mroz [mroz1987](@cite) dataset:
-
-```@example ord_ex
 m_ol = estimate_ologit(supply, X_ord; cov_type=:hc1, varnames=vn_ord, depvar="supply")
-report(m_ol)
-```
-
-Test the parallel-regression (proportional-odds) assumption across all three cumulative thresholds with [`test_brant`](@ref):
-
-```@example ord_ex
 br = test_brant(m_ol)
+report(m_ol)
 report(br)
 ```
 
@@ -67,15 +58,13 @@ Because the same ``\beta`` shifts every threshold simultaneously, a positive ``\
 
 ### Ordered Probit Comparison
 
-Fit the companion ordered probit model on the same four labor-supply brackets in [mroz1987](@cite) and compute category-by-category average marginal effects via [`marginal_effects`](@ref):
+Fit the companion ordered probit model on the same four labor-supply brackets in [mroz1987](@cite) and compute category-by-category average marginal effects for the ordered logit fit via [`marginal_effects`](@ref):
 
 ```@example ord_ex
 m_op = estimate_oprobit(supply, X_ord; cov_type=:hc1, varnames=vn_ord, depvar="supply")
-report(m_op)
-```
-
-```@example ord_ex
 me_ol = marginal_effects(m_ol; conf_level=0.90)
+fig = plot_result(m_ol)
+report(m_op)
 report(me_ol)
 ```
 
@@ -93,11 +82,13 @@ Every row of `me_ol.effects` sums identically to zero across the four labor-supp
 Confirm clean parallel-regression recovery on a calibrated 4-category ordered logit data-generating process with true slopes ``\beta = (0.9, -0.7)`` and cutpoints ``(-1.0, 0.2, 1.4)``:
 
 ```@example ord_ex
+rng = Xoshiro(20260508)
 n_sim = 500
 X_sim = randn(rng, n_sim, 2)
 eta_sim = X_sim * [0.9, -0.7] .+ log.(rand(rng, n_sim) ./ (1.0 .- rand(rng, n_sim)))
 y_sim = [v <= -1.0 ? 1 : v <= 0.2 ? 2 : v <= 1.4 ? 3 : 4 for v in eta_sim]
 m_sim = estimate_ologit(y_sim, X_sim; varnames=["x1", "x2"], depvar="rating")
+report(m_sim)
 report(test_brant(m_sim))
 ```
 

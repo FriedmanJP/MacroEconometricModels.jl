@@ -24,15 +24,12 @@ O_smm = smm_data_covariance(data, contributions_fn; hac=true, bandwidth=0)
 
 ## Quick Start
 
-```@setup smm_est
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate the persistence ``\rho`` and innovation scale ``\sigma`` of demeaned quarterly US real GNP growth (`load_example(:gnp_hamilton)`: 135 observations, 1951Q2–1984Q4; [hamilton1989](@cite)) by two-step bounded SMM matching variance plus two autocovariances (`q = 3` moments for `k = 2` parameters), supplying `contributions_fn` for Bartlett-HAC optimal weighting, and test the overidentifying restriction:
 
+```@example smm_est
+using MacroEconometricModels, Random, Statistics
 gnp_ts = load_example(:gnp_hamilton)
 y_gnp = reshape(gnp_ts.data[:, 1] .- mean(gnp_ts.data[:, 1]), :, 1)
-
-frb_ts = load_example(:frb_daily)
-r_gbp = 100.0 .* diff(log.(frb_ts[:, "DEXUSUK"]))
-Y_fx = hcat(r_gbp .^ 2, abs.(r_gbp))
 
 function sim_ar1(theta, T_sim, burn; rng)
     rho, sigma = theta
@@ -42,11 +39,7 @@ function sim_ar1(theta, T_sim, burn; rng)
     end
     return reshape(y[(burn + 1):end], :, 1)
 end
-```
 
-Estimate the persistence ``\rho`` and innovation scale ``\sigma`` of demeaned quarterly US real GNP growth (`load_example(:gnp_hamilton)`: 135 observations, 1951Q2–1984Q4; [hamilton1989](@cite)) by two-step bounded SMM matching variance plus two autocovariances (`q = 3` moments for `k = 2` parameters), supplying `contributions_fn` for Bartlett-HAC optimal weighting, and test the overidentifying restriction:
-
-```@example smm_est
 pt_ar1 = ParameterTransform([-0.99, 0.05], [0.99, 5.0])
 m_smm = estimate_smm(
     sim_ar1,
@@ -125,6 +118,10 @@ Two-step HAC weighting downweights noisier higher-order autocovariances relative
 SMM shines for nonlinear latent-state processes whose likelihoods require particle filtering. Fit a discrete-time stochastic-volatility model ``r_t = \exp(h_t / 2)\varepsilon_t`` with ``h_t = \mu + \phi(h_{t-1} - \mu) + \sigma_\eta \eta_t`` to daily GBP/USD percentage log-returns (`DEXUSUK`, 1,742 trading days from 2019–2025) from the Federal Reserve Board H.10 release (`load_example(:frb_daily)`; [frb_h10_h15](@cite)):
 
 ```@example smm_est
+frb_ts = load_example(:frb_daily)
+r_gbp = 100.0 .* diff(log.(frb_ts[:, "DEXUSUK"]))
+Y_fx = hcat(r_gbp .^ 2, abs.(r_gbp))
+
 function sim_sv_smm(theta, T_sim, burn; rng)
     mu, phi, sig_eta = theta
     n_tot = T_sim + burn

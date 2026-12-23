@@ -47,7 +47,9 @@ hd   = historical_decomposition(prob; theta=pm.mode)
 
 ## Quick Start
 
-```@setup ss_lik
+Declare an orthogonal [`@observe`](@ref) measurement block linking US quarterly real GDP growth (`GDPC1`), annualized GDP-deflator inflation (`GDPCTPI`), and the effective federal funds rate (`FEDFUNDS`) over the Great Moderation (1984Q1–2007Q4, 96 quarters) to the three-shock An and Schorfheide (2007) New Keynesian [`Economy`](@ref), compute the exact `ForwardDiff` Laplace posterior mode via [`estimate_mode`](@ref), and extract latent states via [`smoother`](@ref):
+
+```@example ss_lik
 using MacroEconometricModels
 
 as_nk = @model AS2007NK begin
@@ -78,11 +80,7 @@ as_nk = @model AS2007NK begin
         :tech   => z[t] = rho_z * z[t - 1] + eps_z[t]
     end
     @steady_state begin
-        y = 0.0
-        pi = 0.0
-        R = 0.0
-        g = 0.0
-        z = 0.0
+        y = 0.0; pi = 0.0; R = 0.0; g = 0.0; z = 0.0
     end
 end
 
@@ -96,11 +94,7 @@ data_us = TimeSeriesData(Y_us;
                          varnames=["dy_obs", "pi_obs", "ffr_obs"],
                          dates=string.(qd_raw.dates[2:end]),
                          frequency=Quarterly)
-```
 
-Declare an orthogonal [`@observe`](@ref) measurement block linking US quarterly real GDP growth (`GDPC1`), annualized GDP-deflator inflation (`GDPCTPI`), and the effective federal funds rate (`FEDFUNDS`) over the Great Moderation (1984Q1–2007Q4, 96 quarters) to the three-shock An and Schorfheide (2007) New Keynesian [`Economy`](@ref), then compute the exact `ForwardDiff` Laplace posterior mode via [`estimate_mode`](@ref):
-
-```@example ss_lik
 obs_as = @observe AnSchorfheideObs begin
     @parameters begin
         gamma_q  = 0.80
@@ -128,11 +122,7 @@ end
 prob_as = EstimationProblem(as_nk, obs_as, data_us; priors=pr_as)
 pm_as = estimate_mode(prob_as)
 report(pm_as)
-```
 
-Evaluate the Rauch–Tung–Striebel Kalman smoother at the posterior mode to extract latent states, structural shocks, and the prediction-error log-likelihood:
-
-```@example ss_lik
 sm_as = smoother(prob_as; theta=pm_as.mode)
 report(sm_as)
 ```
@@ -233,6 +223,7 @@ Evaluating [`historical_decomposition`](@ref) at the posterior mode propagates t
 
 ```@example ss_lik
 hd_as = historical_decomposition(prob_as; theta=pm_as.mode)
+fig_hd = plot_result(hd_as)
 report(hd_as)
 ```
 

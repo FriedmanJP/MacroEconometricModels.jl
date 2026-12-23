@@ -18,8 +18,10 @@ m_qr = estimate_qreg(cs, depvar, indepvars, tau=0.5; intercept=true,
 
 ## Quick Start
 
-```@setup qreg_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate conditional log-wage quantiles at the 25th, 50th, and 75th percentiles on the Mroz [mroz1987](@cite) working-women sample (with schooling centered at 12 years and experience scaled in centered decades for numerical conditioning) using Powell sandwich standard errors, alongside median regression (`tau = 0.5`) with xy-pair bootstrap standard errors (`cov_type = :bootstrap`):
+
+```@example qreg_ex
+using MacroEconometricModels, Random, Statistics
 rng = Xoshiro(20260503)
 mroz = load_example(:mroz)
 mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
@@ -29,21 +31,11 @@ mroz_qr = CrossSectionData(
     hcat(mroz_w[:, "lwage"], educ_c, exper_c, exper_c .^ 2, mroz_w[:, "city"]);
     varnames=["lwage", "educ_c", "exper_dec", "exper_dec2", "city"],
 )
-```
-
-Estimate conditional log-wage quantiles at the 25th, 50th, and 75th percentiles on the Mroz [mroz1987](@cite) working-women sample (with schooling centered at 12 years and experience scaled in centered decades for numerical conditioning) using heteroskedasticity-robust Powell sandwich standard errors:
-
-```@example qreg_ex
 m_qr = estimate_qreg(mroz_qr, :lwage, [:educ_c, :exper_dec, :exper_dec2, :city],
                      [0.25, 0.50, 0.75]; cov_type=:sandwich)
-report(m_qr)
-```
-
-Estimate median regression (`tau = 0.5`) with xy-pair bootstrap standard errors (`cov_type = :bootstrap`):
-
-```@example qreg_ex
 m_med = estimate_qreg(mroz_qr, :lwage, [:educ_c, :exper_dec, :exper_dec2, :city], 0.5;
                       cov_type=:bootstrap, n_boot=200, rng=rng)
+report(m_qr)
 report(m_med)
 ```
 
@@ -87,6 +79,7 @@ m_q_iid = estimate_qreg(d_qr.y, d_qr.X, [0.25, 0.50, 0.75];
                         cov_type=:iid, varnames=["const", "x1"])
 m_q_sw  = estimate_qreg(d_qr.y, d_qr.X, [0.25, 0.50, 0.75];
                         cov_type=:sandwich, varnames=["const", "x1"])
+report(m_q_iid)
 report(m_q_sw)
 ```
 

@@ -2,13 +2,6 @@
 
 Structural decomposition analysis (SDA) attributes observed changes in sectoral gross output or embodied environmental stressors between two input-output tables to underlying shifts in production technology, final-demand volume, product mix, category composition, and direct emission intensity [dietzenbacher_los1998](@cite). This page documents the Dietzenbacher–Los two-polar additive and multiplicative decomposition engine (`sda`, `SDAResult`) applied to real 2017 → 2022 US post-pandemic structural change using the bundled US BEA 15-sector accounts (`:bea_io_2017` and `:bea_io_2022`) [bea_io2024](@cite).
 
-```@setup io_sda
-using MacroEconometricModels
-
-io17 = load_example(:bea_io_2017)
-io22 = load_example(:bea_io_2022)
-```
-
 ## Syntax
 
 ```julia
@@ -25,6 +18,10 @@ sr = sda(io0, io1; method=:multiplicative, factors=[:technology, :final_demand],
 Decompose nominal US gross-output growth between 2017 and 2022 into technology and final-demand effects:
 
 ```@example io_sda
+using MacroEconometricModels
+
+io17 = load_example(:bea_io_2017)
+io22 = load_example(:bea_io_2022)
 sr_base = sda(io17, io22)
 report(sr_base)
 ```

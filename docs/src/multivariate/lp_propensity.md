@@ -28,8 +28,11 @@ ir_dr = irf(dr_lp; conf_level=0.68)
 
 ## Quick Start
 
-```@setup lp_prop
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate dynamic average treatment effects of discrete Federal Reserve rate hikes (`1{Δffr_t > 0}`) on the US output gap and inflation [angrist_jorda_kuersteiner2018](@cite) via trimmed inverse propensity weighting with a logit policy-choice model:
+
+```@example lp_prop
+using MacroEconometricModels
+
 mp = load_example(:mp_shocks)
 mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr", "lpcom"]]
 mp_mat = to_matrix(mp_sub)
@@ -41,11 +44,7 @@ D_hike = dffr[2:end] .> 0.0
 # Predetermined policy-rule covariates disjoint from lagged [ygap, infl] controls
 X_cov = hcat(mp_mat[2:(end - 1), 3], dffr[1:(end - 1)], mp_mat[2:(end - 1), 4])
 var_names = ["ygap", "infl"]
-```
 
-Estimate dynamic average treatment effects of discrete Federal Reserve rate hikes (`1{Δffr_t > 0}`) on the US output gap and inflation [angrist_jorda_kuersteiner2018](@cite) via trimmed inverse propensity weighting with a logit policy-choice model:
-
-```@example lp_prop
 ps_lp = estimate_propensity_lp(Y_mp, D_hike, X_cov, 8;
                                ps_method=:logit, trimming=(0.05, 0.95),
                                lags=2, varnames=var_names)
@@ -99,11 +98,6 @@ dr_probit = estimate_doubly_robust_lp(Y_mp, D_hike, X_cov, 8;
                                       ps_method=:probit, trimming=(0.05, 0.95),
                                       lags=2, varnames=var_names)
 report(dr_probit)
-```
-
-Inspect the stored propensity configuration directly via `report(dr_probit.config)`:
-
-```@example lp_prop
 report(dr_probit.config)
 ```
 

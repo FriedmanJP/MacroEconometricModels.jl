@@ -16,8 +16,10 @@ m_tr = estimate_truncreg(cs, depvar, indepvars; intercept=true,
 
 ## Quick Start
 
-```@setup trunc_ex
-using MacroEconometricModels, LinearAlgebra, Statistics
+Estimate a left-truncated normal regression (`lower = 0.0`) on annual labor supply in thousands of hours (`hours_k = hours / 1000 > 0`) for the 428 working women in the Mroz [mroz1987](@cite) dataset (using centered decade/ten-thousand-dollar covariate scales for well-conditioned observed information), and compare against naive OLS on the same positive-hours subsample:
+
+```@example trunc_ex
+using MacroEconometricModels, Statistics
 mroz = load_example(:mroz)
 mroz_full = CrossSectionData(
     hcat(
@@ -32,19 +34,9 @@ mroz_full = CrossSectionData(
 )
 mroz_tr = keeprows(mroz_full, mroz_full[:, "hours_k"] .> 0.0)
 covs = [:nwifeinc_10k, :educ_c, :exper_dec, :age_dec, :kidslt6]
-```
-
-Estimate a left-truncated normal regression (`lower = 0.0`) on annual labor supply in thousands of hours (`hours_k = hours / 1000 > 0`) for the 428 working women in the Mroz [mroz1987](@cite) dataset, using centered decade/ten-thousand-dollar covariate scales for well-conditioned observed information:
-
-```@example trunc_ex
 m_tr = estimate_truncreg(mroz_tr, :hours_k, covs; lower=0.0)
-report(m_tr)
-```
-
-Compare against naive OLS on the same positive-hours subsample to inspect truncation attenuation:
-
-```@example trunc_ex
 m_ols = estimate_reg(mroz_tr, :hours_k, covs; cov_type=:hc1)
+report(m_tr)
 report(m_ols)
 ```
 

@@ -2,16 +2,6 @@
 
 [`TimeSeriesData`](@ref) stores univariate or multivariate observation-major time series together with element precision (`Float32` or `Float64`), sampling [`Frequency`](@ref), calendar dates, integer period indices, FRED transformation codes, variable descriptions, and bibliographic keys. It supports inclusive `Pair` calendar interval slicing, zero-copy views, immutable column ergonomics, frequency aggregation and econometric temporal disaggregation, mixed-frequency calendar alignment, and ragged-edge inspection.
 
-```@setup ts_cont
-using MacroEconometricModels, DataFrames, Dates, Random
-rng = Xoshiro(2026)
-
-md = load_example(:fred_md)
-qd = load_example(:fred_qd)
-frb = load_example(:frb_daily)
-macro_ts = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
-```
-
 ## Syntax
 
 ```julia
@@ -52,6 +42,8 @@ core = extract_balanced(ts; vars=nothing);   pad = pad_horizon(ts, 4)
 Slice the Great Moderation window directly on bundled **FRED-QD** dates using inclusive `Pair` syntax (zero type piracy on `Base.:(:)`), and report its summary statistics:
 
 ```@example ts_cont
+using MacroEconometricModels
+qd = load_example(:fred_qd)
 win_gm = qd["1985Q1" => "2007Q4", ["GDPC1", "GDPCTPI", "FEDFUNDS"]]
 report(describe_data(win_gm))
 ```
@@ -59,6 +51,7 @@ report(describe_data(win_gm))
 Transform the stationary block with `apply_tcode` and dispatch the container directly into `estimate_var`:
 
 ```@example ts_cont
+macro_ts = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
 macro_stat = apply_tcode(macro_ts)
 var_fit = estimate_var(macro_stat, 2)
 report(var_fit)
@@ -88,6 +81,7 @@ For fixed-ratio temporal disaggregation with ratio ``s`` (e.g., ``s = 3`` for qu
 Inclusive `Pair` endpoints accept quarters (`"1985Q1" => "2007Q4"`), months (`"2000-01" => "2019-12"`), half-years, years, ISO dates, `Dates.Date`, `Dates.DateTime`, or integer `time_index`. Immutable column helpers—`with_vars`, `keep_vars`, `drop_vars`, `rename_vars`, `subset_data`, and `drop_missing`—never mutate the source container:
 
 ```@example ts_cont
+frb = load_example(:frb_daily)
 rates = keep_vars(frb, ["DGS3MO", "DGS2", "DGS10"])
 rates = with_vars(rates, :term_spread => r -> r.DGS10 - r.DGS3MO)
 rates = subset_data(rates, "2022-01-01" => "2025-12-31")
@@ -105,6 +99,7 @@ report(describe_data(frb_q))
 ```
 
 ```@example ts_cont
+md = load_example(:fred_md)
 gdpc_win = qd["2000Q1" => "2019Q4", ["GDPC1"]]
 ind_win = md["2000-01" => "2019-12", ["INDPRO"]]
 gdpc_m = disaggregate_frequency(gdpc_win, Monthly; indicators=ind_win,
@@ -137,9 +132,10 @@ report(diagnose(qd_bal))
 
 `plot_result` dispatches directly on `TimeSeriesData` to render multivariate trajectory panels and pairwise correlation heatmaps:
 
-```julia
+```@example ts_cont
 plot_result(macro_stat)
 plot_result(macro_stat; view=:correlations)
+report(describe_data(macro_stat))
 ```
 
 ![Multivariate time series trajectories](../assets/plots/data_timeseries.svg)

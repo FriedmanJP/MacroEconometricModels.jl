@@ -2,31 +2,6 @@
 
 Valid inference in static and dynamic panel regressions depends on choosing between pooled OLS, random effects, and fixed effects, checking for cross-sectional dependence, serial correlation, and groupwise heteroskedasticity, and verifying moment validity in GMM estimators. This page documents static panel specification tests (`test_fixed_effects`, `test_breusch_pagan_lm`, `test_hausman`, `test_pesaran_cd`, `test_wooldridge_ar`, `test_modified_wald`) and dynamic panel GMM tests (`test_arellano_bond_ar`, `test_hansen_j`).
 
-```@setup panel_dependence_diagnostics
-using MacroEconometricModels, Statistics
-
-# Empirical Grunfeld (1958) corporate investment panel (10 firms x 20 years, 1935..1954)
-grun = load_example(:grunfeld)
-m_fe_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:fe)
-m_re_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
-
-# Balanced Penn World Table 10.01 OECD macro panel (38 countries x 29 years, 1995..2023)
-pwt = load_example(:pwt)
-pwt_sub = subset_data(pwt, 1995 => 2023; vars=["rgdpna", "rnna", "emp", "pop"])
-pwt_lvl = with_vars(pwt_sub,
-                    "ly" => log.(pwt_sub[:, "rgdpna"]),
-                    "lk" => log.(pwt_sub[:, "rnna"]),
-                    "le" => log.(pwt_sub[:, "emp"]))
-m_fe_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:fe)
-m_re_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:re)
-
-# Stationary annual log growth rates (38 OECD countries x 28 years, 1996..2023)
-pwt_g = compute_growth(pwt_sub; kind=:log, vars=["rgdpna", "rnna", "emp"], drop_na=true)
-m_ab = estimate_panel_reg(pwt_g, :rgdpna, [:rnna, :emp]; model=:ab, collapse=true, max_lag_endo=3)
-m_pvar = estimate_pvar(pwt_g, 1; dependent_vars=["rgdpna", "rnna"], collapse=true,
-                       max_lag_endo=3, steps=:two_step)
-```
-
 ## Syntax
 
 ```julia
@@ -47,19 +22,18 @@ r_hj   = test_hansen_j(model::PVARModel)
 
 ## Quick Start
 
-Test whether unobserved firm fixed effects are jointly significant in the Grunfeld (1958) investment panel [grunfeld1958](@cite) using `test_fixed_effects` and `test_breusch_pagan_lm`:
+Test whether unobserved firm fixed effects are jointly significant in the Grunfeld (1958) investment panel [grunfeld1958](@cite) using `test_fixed_effects` and `test_breusch_pagan_lm`, and compare fixed effects against random effects with `test_hausman`:
 
 ```@example panel_dependence_diagnostics
+using MacroEconometricModels
+
+# Empirical Grunfeld (1958) corporate investment panel (10 firms x 20 years, 1935..1954)
+grun = load_example(:grunfeld)
+m_fe_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:fe)
+m_re_grun = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
+
 report(test_fixed_effects(m_fe_grun))
-```
-
-```@example panel_dependence_diagnostics
 report(test_breusch_pagan_lm(m_re_grun))
-```
-
-Compare fixed effects against random effects on the Grunfeld panel with `test_hausman`:
-
-```@example panel_dependence_diagnostics
 report(test_hausman(m_fe_grun, m_re_grun))
 ```
 
@@ -119,14 +93,17 @@ The Wooldridge and Modified Wald diagnostics strongly detect both serial correla
 On the balanced 38-country Penn World Table 10.01 OECD panel (`:pwt` [feenstra_etal2015](@cite), 1995–2023), running `test_hausman`, `test_pesaran_cd`, and `test_wooldridge_ar` on a log-output production regression (`ly ~ lk + le`) illustrates correlated unobserved country effects, global business-cycle dependence, and persistent macro shocks. When `test_hausman` rejects random effects, either fixed effects or Mundlak correlated random effects (`model=:cre` via `add_mundlak_means`) is required:
 
 ```@example panel_dependence_diagnostics
+pwt = load_example(:pwt)
+pwt_sub = subset_data(pwt, 1995 => 2023; vars=["rgdpna", "rnna", "emp", "pop"])
+pwt_lvl = with_vars(pwt_sub,
+                    "ly" => log.(pwt_sub[:, "rgdpna"]),
+                    "lk" => log.(pwt_sub[:, "rnna"]),
+                    "le" => log.(pwt_sub[:, "emp"]))
+m_fe_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:fe)
+m_re_pwt = estimate_panel_reg(pwt_lvl, :ly, [:lk, :le]; model=:re)
+
 report(test_hausman(m_fe_pwt, m_re_pwt))
-```
-
-```@example panel_dependence_diagnostics
 report(test_pesaran_cd(m_fe_pwt))
-```
-
-```@example panel_dependence_diagnostics
 report(test_wooldridge_ar(m_fe_pwt))
 ```
 
@@ -135,16 +112,18 @@ report(test_wooldridge_ar(m_fe_pwt))
 In Arellano–Bond (`model=:ab`) and Blundell–Bond (`model=:bb`) dynamic panels [arellano_bond1991](@cite), lagged level instruments are valid only if idiosyncratic level errors ``\varepsilon_{it}`` are serially uncorrelated, which implies negative first-order autocorrelation (`order=1`) and zero second-order autocorrelation (`order=2`) in first-differenced residuals ``\Delta\varepsilon_{it}``:
 
 ```@example panel_dependence_diagnostics
-report(test_arellano_bond_ar(m_ab; order=1))
-```
+pwt_g = compute_growth(pwt_sub; kind=:log, vars=["rgdpna", "rnna", "emp"], drop_na=true)
+m_ab = estimate_panel_reg(pwt_g, :rgdpna, [:rnna, :emp]; model=:ab, collapse=true, max_lag_endo=3)
 
-```@example panel_dependence_diagnostics
+report(test_arellano_bond_ar(m_ab; order=1))
 report(test_arellano_bond_ar(m_ab; order=2))
 ```
 
 For multivariate dynamic Panel VARs ([Dynamic Panel VAR](@ref panel_var)), `test_hansen_j` [hansen1982](@cite) tests the joint validity of all overidentifying GMM moment conditions:
 
 ```@example panel_dependence_diagnostics
+m_pvar = estimate_pvar(pwt_g, 1; dependent_vars=["rgdpna", "rnna"], collapse=true,
+                       max_lag_endo=3, steps=:two_step)
 report(test_hansen_j(m_pvar))
 ```
 

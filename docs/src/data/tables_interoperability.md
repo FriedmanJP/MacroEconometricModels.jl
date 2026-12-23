@@ -2,20 +2,6 @@
 
 Every data container ([`TimeSeriesData`](@ref), [`PanelData`](@ref), [`CrossSectionData`](@ref), [`IOData`](@ref)), diagnostic and summary table ([`DataSummary`](@ref), [`DataDiagnostic`](@ref), [`RaggedEdgeSummary`](@ref), [`OutlierDiagnostic`](@ref), [`MissingDiagnostic`](@ref)), pooled multiple-imputation model ([`MIPooledModel`](@ref)), fitted coefficient table (`ModelCoefTable`), and dynamic array result (`ImpulseResponse`, `FEVD`, `HistoricalDecomposition`, forecasts) implements the `Tables.jl` source interface (`istable`, `columnaccess`, `rowaccess`, `schema`, `columns`, `rows`). Containers round-trip losslessly with `DataFrame` and export cleanly to RFC-4180 CSV via pure-`Base` [`write_csv`](@ref).
 
-```@setup tbl_interop
-using MacroEconometricModels, DataFrames, Dates, Random
-const Tables = MacroEconometricModels.Tables
-rng = Xoshiro(2026)
-
-md = load_example(:fred_md)
-qd = load_example(:fred_qd)
-macro_ts = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
-grunfeld = load_example(:grunfeld)
-ddcg = load_example(:ddcg)
-counties = load_example(:us_counties)
-mroz = load_example(:mroz)
-```
-
 ## Syntax
 
 ```julia
@@ -44,6 +30,9 @@ write_csv(x, path)                 # write any Tables.jl source to RFC-4180 CSV
 Materialize a dated `TimeSeriesData` container directly as a `DataFrame` via `Tables.jl` and inspect its leading five quarters:
 
 ```@example tbl_interop
+using MacroEconometricModels, DataFrames
+qd = load_example(:fred_qd)
+macro_ts = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
 df_macro = DataFrame(macro_ts)
 first(df_macro, 5)
 ```
@@ -75,6 +64,7 @@ where:
 
 ```@example tbl_interop
 ts_rt = TimeSeriesData(df_macro; frequency=Quarterly)
+counties = load_example(:us_counties)
 tags = ["C_" * lpad(string(i), 3, '0') for i in 1:nobs(counties)]
 cs_w = with_weights(with_obs_labels(counties, tags), counties[:, :population])
 df_cw = DataFrame(cs_w)
@@ -91,15 +81,18 @@ DataFrame(inspect_ragged_edge(qd[:, ["GDPC1", "PAYEMS", "INDPRO", "UNRATE", "HOU
 ```
 
 ```@example tbl_interop
+md = load_example(:fred_md)
 md_core = extract_balanced(md[:, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
 DataFrame(detect_outliers(apply_tcode(md_core); method=:iqr, threshold=10.0))
 ```
 
 ```@example tbl_interop
+ddcg = load_example(:ddcg)
 DataFrame(diagnose_missing(ddcg))
 ```
 
 ```@example tbl_interop
+mroz = load_example(:mroz)
 mi_mroz = impute_multiple(mroz; M=5, method=:mice, max_cycles=4, seed=2026)
 pooled = pool_mi(mi_mroz) do d
     estimate_reg(d, :lwage, [:educ, :exper, :expersq])
@@ -118,9 +111,9 @@ first(long_table(ir), 6)
 ```
 
 ```@example tbl_interop
-csv_path = tempname() * ".csv"
-write_csv(pooled, csv_path)
-rm(csv_path; force=true)
+mktempdir() do dir
+    write_csv(pooled, joinpath(dir, "pooled.csv"))
+end
 report(pooled)
 ```
 

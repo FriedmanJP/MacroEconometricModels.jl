@@ -23,19 +23,15 @@ fc = forecast(m_dcc, h)
 
 ## Quick Start
 
-```@setup mgarch_dcc
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202636)
+Estimate Bollerslev's Constant Conditional Correlation `CCC-GARCH(1,1)` model on the trivariate monthly exchange-rate return panel (JPY/USD, USD/GBP, CHF/USD from `FRED-MD`, 1974–2018):
 
-# Post-Bretton Woods monthly FX log-returns (JPY/USD, USD/GBP, CHF/USD) from FRED-MD
+```@example mgarch_dcc
+using MacroEconometricModels
+
 md = load_example(:fred_md)
 fx_raw = md.data[181:720, [87, 88, 86]]   # EXJPUSx, EXUSUKx, EXSZUSx (1974-2018)
 Y_fx = 100.0 .* diff(log.(fx_raw); dims=1)
-```
 
-Estimate Bollerslev's Constant Conditional Correlation `CCC-GARCH(1,1)` model on the trivariate monthly exchange-rate return panel:
-
-```@example mgarch_dcc
 m_ccc = estimate_ccc(Y_fx)
 report(m_ccc)
 ```

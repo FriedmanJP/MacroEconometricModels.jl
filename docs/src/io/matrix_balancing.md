@@ -2,34 +2,6 @@
 
 Biproportional scaling updates historical input-output transaction matrices to match newly published sectoral row and column margins while minimizing information distortion relative to the prior structure [bacharach1970](@cite), [junius_oosterhaven2003](@cite). This page documents classical non-negative RAS (`ras`), sign-preserving Generalized RAS (`gras`), the `RASResult` container, and accounting repair of unbalanced `IOData` tables (`io_balance`), demonstrated by updating the 2017 US BEA 15-sector accounts to 2022 published margins including naturally signed private inventory changes [bea_io2024](@cite).
 
-```@setup io_ras
-using MacroEconometricModels
-
-io17 = load_example(:bea_io_2017)
-io22 = load_example(:bea_io_2022)
-
-# Target 2022 intermediate-flow margins implied by BEA published accounts
-u22 = vec(sum(io22.Z; dims=2))
-v22 = vec(sum(io22.Z; dims=1))
-
-# Real 15 x 17 signed matrices combining intermediate flows Z with PCE and Change in Private Inventories
-M17_signed = hcat(io17.Z, io17.Y[:, [1, 3]])
-M22_signed = hcat(io22.Z, io22.Y[:, [1, 3]])
-u_signed22 = vec(sum(M22_signed; dims=2))
-v_signed22 = vec(sum(M22_signed; dims=1))
-
-# Unbalanced vintage-mismatch table pairing 2017 Z with 2022 Y, va, and gross output x
-io_vintage = IOData(copy(io17.Z), copy(io22.Y), copy(io22.x);
-                    va=copy(io22.va), sectors=copy(io22.sectors),
-                    regions=copy(io22.regions), fd_cats=copy(io22.fd_cats),
-                    va_cats=copy(io22.va_cats), unit=io22.unit,
-                    year=2022, source="BEA 2017 prior / 2022 margins", check=false)
-for (name, ext) in io22.extensions
-    add_extension!(io_vintage, name, ext.F;
-                   stressors=ext.stressors, unit=ext.unit, F_Y=ext.F_Y)
-end
-```
-
 ## Syntax
 
 ```julia
@@ -48,6 +20,12 @@ io_b = io_balance(io; method=:ras, tol=1e-10, max_iter=1000)
 Update the 2017 US BEA ``15 \times 15`` intermediate-flow matrix `io17.Z` to match published 2022 row and column totals with classical `ras`:
 
 ```@example io_ras
+using MacroEconometricModels
+
+io17 = load_example(:bea_io_2017)
+io22 = load_example(:bea_io_2022)
+u22 = vec(sum(io22.Z; dims=2))
+v22 = vec(sum(io22.Z; dims=1))
 res_ras = ras(io17.Z, u22, v22; tol=1e-7)
 report(res_ras)
 ```
@@ -55,6 +33,10 @@ report(res_ras)
 Balance the signed ``15 \times 17`` BEA matrix combining `io17.Z`, `PCE`, and naturally signed `Change in Private Inventories` to 2022 margins with `gras`:
 
 ```@example io_ras
+M17_signed = hcat(io17.Z, io17.Y[:, [1, 3]])
+M22_signed = hcat(io22.Z, io22.Y[:, [1, 3]])
+u_signed22 = vec(sum(M22_signed; dims=2))
+v_signed22 = vec(sum(M22_signed; dims=1))
 res_gras = gras(M17_signed, u_signed22, v_signed22; tol=1e-7)
 report(res_gras)
 ```
@@ -62,6 +44,15 @@ report(res_gras)
 Repair the vintage-mismatch `IOData` table (`io17.Z` paired with 2022 `Y`, `va`, and `x`) directly via `io_balance`:
 
 ```@example io_ras
+io_vintage = IOData(copy(io17.Z), copy(io22.Y), copy(io22.x);
+                    va=copy(io22.va), sectors=copy(io22.sectors),
+                    regions=copy(io22.regions), fd_cats=copy(io22.fd_cats),
+                    va_cats=copy(io22.va_cats), unit=io22.unit,
+                    year=2022, source="BEA 2017 prior / 2022 margins", check=false)
+for (name, ext) in io22.extensions
+    add_extension!(io_vintage, name, ext.F;
+                   stressors=ext.stressors, unit=ext.unit, F_Y=ext.F_Y)
+end
 io_fixed = io_balance(io_vintage; method=:ras, tol=1e-7)
 report(io_fixed)
 ```

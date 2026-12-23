@@ -20,16 +20,13 @@ ar_ci = anderson_rubin_ci(m_iv; conf_level=DEFAULT_CI_MICRO, n_grid=1001,
 
 ## Quick Start
 
-```@setup iv_reg
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260502)
-mroz = load_example(:mroz)
-mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
-```
-
 Estimate the return to schooling in the Mroz [mroz1987](@cite) working-women sample by 2SLS using parents' schooling (`motheduc`, `fatheduc`) as excluded instruments for endogenous education (`educ`):
 
 ```@example iv_reg
+using MacroEconometricModels, Random
+rng = Xoshiro(20260502)
+mroz = load_example(:mroz)
+mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
 m_2sls = estimate_iv(mroz_w, :lwage, [:exper, :expersq], [:educ],
                      [:motheduc, :fatheduc]; cov_type=:hc1)
 report(m_2sls)
@@ -72,6 +69,7 @@ Compare LIML against 2SLS and Fuller on the same wage specification:
 ```@example iv_reg
 m_liml = estimate_iv(mroz_w, :lwage, [:exper, :expersq], [:educ],
                      [:motheduc, :fatheduc]; method=:liml, cov_type=:hc1)
+fig_iv = plot_result(m_2sls)
 report(m_liml)
 ```
 
@@ -86,11 +84,9 @@ When instruments are weak (first-stage ``F < 10`` [staiger_stock1997](@cite)), c
 
 ```@example iv_reg
 ar_test = test_anderson_rubin(m_2sls, 0.06)
-report(ar_test)
-```
-
-```@example iv_reg
 ar_ci = anderson_rubin_ci(m_2sls; conf_level=0.90, n_grid=251)
+fig_ar = plot_result(ar_ci)
+report(ar_test)
 report(ar_ci)
 ```
 
@@ -110,6 +106,7 @@ m_mod_2sls = estimate_iv(d_mod.y, d_mod.X, d_mod.Z; endogenous=[2],
                          method=:tsls, cov_type=:hc1,
                          varnames=["const", "x_endog"])
 m_mod_ar = anderson_rubin_ci(m_mod_2sls; conf_level=0.90, n_grid=251)
+report(m_mod_2sls)
 report(m_mod_ar)
 ```
 

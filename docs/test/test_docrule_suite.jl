@@ -333,31 +333,61 @@ function run_tier2_tests(audit_mode::Bool=false)
             @test isempty(missing_where_v2)
         end
 
-        @testset "2.3 Single Named Sandbox Group & Output Hygiene (R8)" begin
+        @testset "2.3 First-Block Preparation, Named Sandbox & Output Hygiene (R8)" begin
             multigroups = Tuple{String,Vector{String}}[]
+            setup_blocks = Tuple{String,Int}[]
+            unnamed_examples = Tuple{String,Int}[]
+            missing_first_import = Tuple{String,Int}[]
+            dup_using_mem = Tuple{String,Int}[]
+            hidden_code = Tuple{String,Int,String}[]
+            verbose_pairs = Tuple{String,Int,String}[]
             println_in_example = Tuple{String,Int,String}[]
             report_in_static_v2 = Tuple{String,Int,String}[]
 
             for rel in disk_pages
+                is_ref = page_type(rel) === :reference
                 lines = readlines(joinpath(SRCDOCS, rel))
                 blocks = parse_code_blocks(lines)
                 groups = String[]
+                ex_blocks = CodeBlock[]
                 for b in blocks
                     if b.kind === :setup || b.kind === :example
                         push!(groups, isempty(b.name) ? "<anon>" : b.name)
                     end
-                    if b.kind === :example
+                    if !is_ref && b.kind === :setup
+                        push!(setup_blocks, (rel, b.startline))
+                    elseif b.kind === :example
+                        push!(ex_blocks, b)
+                        !is_ref && isempty(b.name) && push!(unnamed_examples, (rel, b.startline))
                         for (ln, l) in b.lines
+                            if !is_ref && occursin(r"#\s*hide\s*$", l) && !startswith(strip(l), "#")
+                                push!(hidden_code, (rel, ln, l))
+                            end
+                            if !is_ref && occursin(r"\bPair\{|\bPair\[", l) && !occursin(r"#\s*lint:\s*ignore\b", l)
+                                push!(verbose_pairs, (rel, ln, l))
+                            end
                             if occursin(r"\bprintln\s*\(", l) && !occursin(r"#\s*lint:\s*ignore", l)
                                 push!(println_in_example, (rel, ln, l))
                             end
                         end
-                    elseif b.kind === :julia && !(rel in _PENDING_NARRATIVE_REWRITE_PAGES)
+                    elseif b.kind === :julia && !is_ref
                         for (ln, l) in b.lines
-                            if occursin(r"\breport\s*\(", l) && !occursin(r"#\s*lint:\s*ignore", l)
+                            if !(rel in _PENDING_NARRATIVE_REWRITE_PAGES) &&
+                               occursin(r"\breport\s*\(", l) && !occursin(r"#\s*lint:\s*ignore", l)
                                 push!(report_in_static_v2, (rel, ln, l))
                             end
+                            if occursin(r"\bPair\{|\bPair\[", l) && !occursin(r"#\s*lint:\s*ignore\b", l)
+                                push!(verbose_pairs, (rel, ln, l))
+                            end
                         end
+                    end
+                end
+                if !is_ref && !isempty(ex_blocks)
+                    !_has_package_import(ex_blocks[1]; require_mem=true) &&
+                        push!(missing_first_import, (rel, ex_blocks[1].startline))
+                    for bk in ex_blocks[2:end]
+                        has_dup, dup_ln = _has_redundant_using_mem(bk)
+                        has_dup && push!(dup_using_mem, (rel, dup_ln))
                     end
                 end
                 ug = unique(groups)
@@ -365,10 +395,17 @@ function run_tier2_tests(audit_mode::Bool=false)
             end
 
             @test isempty(multigroups)
+            @test isempty(setup_blocks)
+            @test isempty(unnamed_examples)
+            @test isempty(missing_first_import)
+            @test isempty(dup_using_mem)
+            @test isempty(hidden_code)
+            @test isempty(verbose_pairs)
             @test isempty(println_in_example)
             @test isempty(report_in_static_v2)
 
-            # Negative unit tests for [AMPERSAND_BAN], [NO_TUPLE_DUMP], and [EXAMPLE_WARN]
+            # Negative & boundary unit tests for [AMPERSAND_BAN], [NO_TUPLE_DUMP],
+            # [EXAMPLE_WARN], [NO_SETUP_BLOCK], [FIRST_BLOCK_PREP], [VERBOSE_PAIR], and R3 caps
             mktempdir() do tmpd
                 bad_make = joinpath(tmpd, "make.jl")
                 write(bad_make, "makedocs(pages = [\"VAR & BVAR\" => \"multivariate/var.md\"])\n")
@@ -389,6 +426,127 @@ function run_tier2_tests(audit_mode::Bool=false)
                                          Dict{String,Set{String}}(), false)
                 @test any(v -> v.rule == "AMPERSAND_BAN", Vb)
                 @test count(v -> v.rule == "NO_TUPLE_DUMP", Vb) >= 2
+
+                # [NO_SETUP_BLOCK], [FIRST_BLOCK_PREP], [VERBOSE_PAIR]
+                fb_bad_lines = [
+                    "# Sample (@id sample)",
+                    "```@setup s1",
+                    "using MacroEconometricModels",
+                    "```",
+                    "```@example grp",
+                    "# using MacroEconometricModels",
+                    "s = \"using MacroEconometricModels\"",
+                    "using Random",
+                    "x = 1 # hide",
+                    "meta = Pair{Symbol,Any}[:a => 1]",
+                    "```",
+                    "```@example",
+                    "using MacroEconometricModels",
+                    "```",
+                    "```julia",
+                    "p = Pair[:k => 1]",
+                    "p_ok = Pair[:k => 1] # lint: ignore",
+                    "```",
+                    "| Field | Type |",
+                    "|---|---|",
+                    "| `files` | `Vector{Pair{String,String}}` |",
+                ]
+                Vfb = Violation[]
+                check_markdown_v2_strict!(Vfb, "multivariate/sample.md", fb_bad_lines,
+                                          parse_code_blocks(fb_bad_lines))
+                @test count(v -> v.rule == "NO_SETUP_BLOCK", Vfb) == 1
+                # (1) first block lacks MacroEconometricModels import, (2) # hide on code line,
+                # (3) unnamed @example, (4) subsequent block repeats using MacroEconometricModels
+                @test count(v -> v.rule == "FIRST_BLOCK_PREP", Vfb) == 4
+                @test count(v -> v.rule == "VERBOSE_PAIR", Vfb) == 2
+
+                fb_ok_lines = [
+                    "# Sample (@id sample)",
+                    "```@example grp",
+                    "# comment # hide",
+                    "using MacroEconometricModels, Random",
+                    "opts = [:k => 1]",
+                    "```",
+                    "```@example grp",
+                    "import MacroEconometricModels: report",
+                    "opts2 = [:m => 2]",
+                    "```",
+                ]
+                Vok = Violation[]
+                check_markdown_v2_strict!(Vok, "multivariate/sample.md", fb_ok_lines,
+                                          parse_code_blocks(fb_ok_lines))
+                @test !any(v -> v.rule in ("NO_SETUP_BLOCK", "FIRST_BLOCK_PREP", "VERBOSE_PAIR"), Vok)
+
+                # Reference pages skip narrative setup/first-block/Pair gates
+                Vref = Violation[]
+                check_markdown_v2_strict!(Vref, "api/core.md", fb_bad_lines,
+                                          parse_code_blocks(fb_bad_lines))
+                @test isempty(Vref)
+
+                # [PLOT_CALL] prefix parity & non-trailing PlotOutput guard (R10)
+                pc_bad_lines = [
+                    "# Sample (@id sample)",
+                    "```@example grp",
+                    "using MacroEconometricModels",
+                    "report(m)",
+                    "```",
+                    "![IRF](../assets/plots/irf_freq.svg)",
+                    "![IRF dark](../assets/plots/irf_freq_dark.svg)",
+                    "```@example grp",
+                    "fig = plot_result(m)",
+                    "```",
+                    "![FEVD](../assets/plots/fevd_freq.svg)",
+                    "![FEVD dark](../assets/plots/fevd_freq_dark.svg)",
+                ]
+                Vpc_bad = Violation[]
+                check_markdown_v2_strict!(Vpc_bad, "multivariate/sample.md", pc_bad_lines,
+                                          parse_code_blocks(pc_bad_lines))
+                # (1) irf_freq.svg has 0 plot_result calls before it,
+                # (2) block 2 trails on plot_result(m),
+                # (3) fevd_freq.svg has only 1 plot_result call before figure #2
+                @test count(v -> v.rule == "PLOT_CALL", Vpc_bad) == 3
+
+                pc_ok_lines = [
+                    "# Sample (@id sample)",
+                    "```@example grp",
+                    "using MacroEconometricModels",
+                    "fig1 = plot_result(m)",
+                    "report(m)",
+                    "```",
+                    "![IRF](../assets/plots/irf_freq.svg)",
+                    "![IRF dark](../assets/plots/irf_freq_dark.svg)",
+                    "```@example grp",
+                    "fig2 = plot_result(fv)",
+                    "report(fv)",
+                    "```",
+                    "![FEVD](../assets/plots/fevd_freq.svg)",
+                    "![FEVD dark](../assets/plots/fevd_freq_dark.svg)",
+                ]
+                Vpc_ok = Violation[]
+                check_markdown_v2_strict!(Vpc_ok, "multivariate/sample.md", pc_ok_lines,
+                                          parse_code_blocks(pc_ok_lines))
+                @test !any(v -> v.rule == "PLOT_CALL", Vpc_ok)
+
+                # R3 ceilings: Landing 600, Method 2400, Guide/Grammar 2800, prose 450, @example 220
+                function _check_r3(rel::String, ls::Vector{String})
+                    V_r3 = Violation[]
+                    check_markdown_v2_strict!(V_r3, rel, ls, parse_code_blocks(ls))
+                    return V_r3
+                end
+                @test !any(v -> v.rule == "LINE_CAP", _check_r3("index.md", fill("", 600)))
+                @test any(v -> v.rule == "LINE_CAP", _check_r3("index.md", fill("", 601)))
+                @test !any(v -> v.rule == "LINE_CAP", _check_r3("multivariate/var.md", fill("", 2400)))
+                @test any(v -> v.rule == "LINE_CAP", _check_r3("multivariate/var.md", fill("", 2401)))
+                @test !any(v -> v.rule == "LINE_CAP", _check_r3("notation.md", fill("", 2800)))
+                @test any(v -> v.rule == "LINE_CAP", _check_r3("notation.md", fill("", 2801)))
+                @test !any(v -> v.rule == "LINE_CAP", _check_r3("structural/dsl_overview.md", fill("", 2800)))
+                @test any(v -> v.rule == "LINE_CAP", _check_r3("structural/dsl_overview.md", fill("", 2801)))
+                @test !any(v -> v.rule == "PROSE_BUDGET", _check_r3("notation.md", fill("Prose line.", 450)))
+                @test any(v -> v.rule == "PROSE_BUDGET", _check_r3("notation.md", fill("Prose line.", 451)))
+                ex220 = vcat(["```@example grp", "using MacroEconometricModels"], fill("x = 1", 219), ["```"])
+                ex221 = vcat(["```@example grp", "using MacroEconometricModels"], fill("x = 1", 220), ["```"])
+                @test !any(v -> v.rule == "EXAMPLE_BLOCK_CAP", _check_r3("multivariate/var.md", ex220))
+                @test any(v -> v.rule == "EXAMPLE_BLOCK_CAP", _check_r3("multivariate/var.md", ex221))
 
                 bad_html_dir = joinpath(tmpd, "build")
                 mkpath(bad_html_dir)

@@ -17,22 +17,18 @@ Each entry in `eqs` is a tuple `(y_j, X_j)` or `(y_j, X_j, varnames_j)` sharing 
 
 ## Quick Start
 
-```@setup sys_ex
-using MacroEconometricModels, LinearAlgebra, Statistics
+Estimate the classic two-firm Grunfeld [grunfeld1958](@cite) investment system (General Electric and Westinghouse, 1935–1954) by two-step SUR ([`estimate_sur`](@ref)):
+
+```@example sys_ex
+using MacroEconometricModels
 pd_g = load_example(:grunfeld)
 ge = group_data(pd_g, "General Electric")
 wh = group_data(pd_g, "Westinghouse")
-gm = group_data(pd_g, "General Motors")
-us = group_data(pd_g, "US Steel")
 X_ge = hcat(ones(20), ge.data[:, 2], ge.data[:, 3])
 X_wh = hcat(ones(20), wh.data[:, 2], wh.data[:, 3])
 eqs_g = [(ge.data[:, 1], X_ge, ["const", "value", "capital"]),
          (wh.data[:, 1], X_wh, ["const", "value", "capital"])]
-```
 
-Estimate the classic two-firm Grunfeld [grunfeld1958](@cite) investment system (General Electric and Westinghouse, 1935–1954) by two-step SUR ([`estimate_sur`](@ref)):
-
-```@example sys_ex
 m_sur = estimate_sur(eqs_g; eqnames=["GE", "Westinghouse"])
 report(m_sur)
 ```
@@ -84,6 +80,8 @@ report(m_sur_r)
 Imposing equal market-value slopes pools information across both firms while updating the restricted covariance matrix ``\hat{A}_R = \hat{A} - \hat{A} R' (R \hat{A} R')^{-1} R \hat{A}``. Expanding to a four-firm industrial investment system adds General Motors and US Steel:
 
 ```@example sys_ex
+gm = group_data(pd_g, "General Motors")
+us = group_data(pd_g, "US Steel")
 X_gm = hcat(ones(20), gm.data[:, 2], gm.data[:, 3])
 X_us = hcat(ones(20), us.data[:, 2], us.data[:, 3])
 eqs_g4 = vcat(eqs_g, [(gm.data[:, 1], X_gm, ["const", "value", "capital"]),

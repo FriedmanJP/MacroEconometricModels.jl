@@ -2,8 +2,37 @@
 
 Spectral projection solves nonlinear dynamic stochastic general equilibrium models globally across a bounded state domain using multivariate Chebyshev polynomial collocation. **MacroEconometricModels.jl** implements both full tensor-product Chebyshev grids and isotropic, anisotropic, and dimension-adaptive Gerstner–Griebel Smolyak sparse grids (`collocation_solver`, `Projection`), integrated against Gauss–Hermite or monomial quadrature and evaluated via exact out-of-sample Euler-equation residuals (`max_euler_error`).
 
-```@setup spec_proj
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+## Syntax
+
+```julia
+# Global Chebyshev tensor and Smolyak collocation
+proj = solve(econ::Economy; method=:projection, degree=5, grid=:auto, smolyak_mu=3,
+             adaptive=false, euler_tol=1e-6, kwargs...)
+proj = solve(econ::Economy, Projection(; degree=5, max_iter=500, tol=1e-8); kwargs...)
+proj = collocation_solver(econ::Economy; ss=nothing, degree=5, grid=:auto,
+                          smolyak_mu=3, quadrature=:auto, n_quad=5, scale=3.0,
+                          tol=1e-8, max_iter=100, next_state=:nonlinear,
+                          threaded=true, verbose=false, initial_coeffs=nothing,
+                          adaptive=false, euler_tol=1e-6, max_nodes=1000,
+                          max_refinements=10, n_euler_test=200,
+                          allow_indeterminate=false, rng=Random.default_rng(),
+                          seed=nothing)
+
+# Policy evaluation, physical collocation nodes, and Euler accuracy
+y_x  = evaluate_policy(proj::ProjectionSolution, x_state)
+pts  = physical_nodes(proj::ProjectionSolution)
+err  = max_euler_error(proj::ProjectionSolution; n_test=1000,
+                       rng=Random.default_rng(), seed=nothing)
+gir  = irf(proj::ProjectionSolution, horizon; n_draws=200, shock_size=1.0)
+sim  = simulate(proj::ProjectionSolution, T_periods; rng=Random.default_rng())
+```
+
+## Quick Start
+
+Solve the three-state Greenwood–Hercowitz–Huffman real business cycle economy globally on an isotropic Smolyak sparse grid (`smolyak_mu=2`, 25 nodes versus 64 on a degree-3 tensor grid), and compare against a full three-dimensional tensor Chebyshev grid (`degree=2`, 27 nodes) at the same quadrature rule:
+
+```@example spec_proj
+using MacroEconometricModels, Random
 rng = Xoshiro(2026)
 
 ghh_rbc = @model GHHRBC3State begin
@@ -46,45 +75,10 @@ ghh_rbc = @model GHHRBC3State begin
         c = y - δ * k - g
     end
 end
-```
 
-## Syntax
-
-```julia
-# Global Chebyshev tensor and Smolyak collocation
-proj = solve(econ::Economy; method=:projection, degree=5, grid=:auto, smolyak_mu=3,
-             adaptive=false, euler_tol=1e-6, kwargs...)
-proj = solve(econ::Economy, Projection(; degree=5, max_iter=500, tol=1e-8); kwargs...)
-proj = collocation_solver(econ::Economy; ss=nothing, degree=5, grid=:auto,
-                          smolyak_mu=3, quadrature=:auto, n_quad=5, scale=3.0,
-                          tol=1e-8, max_iter=100, next_state=:nonlinear,
-                          threaded=true, verbose=false, initial_coeffs=nothing,
-                          adaptive=false, euler_tol=1e-6, max_nodes=1000,
-                          max_refinements=10, n_euler_test=200,
-                          allow_indeterminate=false, rng=Random.default_rng(),
-                          seed=nothing)
-
-# Policy evaluation, physical collocation nodes, and Euler accuracy
-y_x  = evaluate_policy(proj::ProjectionSolution, x_state)
-pts  = physical_nodes(proj::ProjectionSolution)
-err  = max_euler_error(proj::ProjectionSolution; n_test=1000,
-                       rng=Random.default_rng(), seed=nothing)
-gir  = irf(proj::ProjectionSolution, horizon; n_draws=200, shock_size=1.0)
-sim  = simulate(proj::ProjectionSolution, T_periods; rng=Random.default_rng())
-```
-
-## Quick Start
-
-Solve the three-state Greenwood–Hercowitz–Huffman real business cycle economy globally on an isotropic Smolyak sparse grid (`smolyak_mu=2`, 25 nodes versus 64 on a degree-3 tensor grid):
-
-```@example spec_proj
 proj_smol = collocation_solver(ghh_rbc; grid=:smolyak, smolyak_mu=2, n_quad=3)
 report(proj_smol)
-```
 
-Compare against a full three-dimensional tensor Chebyshev grid (`degree=2`, 27 nodes) at the same quadrature rule:
-
-```@example spec_proj
 proj_tens = collocation_solver(ghh_rbc; grid=:tensor, degree=2, n_quad=3)
 report(proj_tens)
 ```

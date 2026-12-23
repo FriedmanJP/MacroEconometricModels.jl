@@ -36,8 +36,11 @@ oid_t  = test_overidentification(model, result; restrictions=nothing, n_boot=999
 
 ## Quick Start
 
-```@setup svar_ng_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Identify independent heavy-tailed structural shocks on a US monthly monetary VAR (`INDPRO` growth, `CPIAUCSL` inflation acceleration, and `FEDFUNDS` changes from `FRED-MD` [mccracken_ng2016](@cite)) via Student-``t`` maximum likelihood [lanne_meitz_saikkonen2017](@cite):
+
+```@example svar_ng_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260415)
 md = load_example(:fred_md)
 ng_vars = ["INDPRO", "CPIAUCSL", "FEDFUNDS"]
@@ -46,11 +49,6 @@ md_ng = extract_balanced(apply_tcode(md[:, ng_vars])["1984-01" => "2007-12", :])
 Y_ng = copy(to_matrix(md_ng))
 Y_ng[:, 1:2] .*= 100.0
 var_ng = estimate_var(Y_ng, 2; varnames=ng_vars, dates=string.(md_ng.dates))
-```
-
-Identify independent heavy-tailed structural shocks on a US monthly monetary VAR (`INDPRO` growth, `CPIAUCSL` inflation acceleration, and `FEDFUNDS` changes from `FRED-MD` [mccracken_ng2016](@cite)) via Student-``t`` maximum likelihood [lanne_meitz_saikkonen2017](@cite):
-
-```@example svar_ng_page
 ml_res = identify_nongaussian_ml(var_ng; distribution=:student_t,
                                  n_starts=3, max_iter=500, rng=rng)
 report(ml_res)
@@ -88,6 +86,8 @@ Minimizing pairwise empirical distance covariance (`identify_dcov`) recovers ind
 
 ```@example svar_ng_page
 dcov_res = identify_dcov(var_ng; max_iter=200)
+ng_irf = irf(var_ng, 20; method=:fastica, rng=Xoshiro(428))
+fig = plot_result(ng_irf)
 report(dcov_res)
 ```
 

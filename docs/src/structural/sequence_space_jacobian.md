@@ -2,11 +2,6 @@
 
 Sequence-space perturbation computes exact first-order general-equilibrium aggregate dynamics of heterogeneous-agent economies with arbitrary block DAGs in milliseconds by exploiting the fake-news algorithm [auclert_etal2021](@cite). **MacroEconometricModels.jl** solves multi-block `@agent` and `@block` `Economy` DAGs via `solve(econ, SSJ(...))`, `economy_ssj_jacobian`, and `combine_blocks`, building a Ho–Kalman minimal state-space realization (`SSJEconomySolution`) for `irf`, `fevd`, and `simulate` alongside full nonlinear MIT-shock shooting (`transition`).
 
-```@setup ssj_ge
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -29,9 +24,10 @@ mod = combine_blocks(blocks::AbstractSSJBlock...; name=:ssj_model, ss_tol=1e-6)
 
 ## Quick Start
 
-Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) in `@agent` and `@block`, solve its stationary equilibrium, and compute the first-order sequence-space solution:
+Declare a calibrated incomplete-markets production economy [aiyagari1994, krusell_smith1998](@cite) in `@agent` and `@block`, solve its stationary equilibrium, compute the first-order sequence-space solution, and display the general-equilibrium impulse responses of aggregate capital, output, consumption, and factor prices to a total factor productivity shock:
 
 ```@example ssj_ge
+using MacroEconometricModels
 hh_ks = @agent SSJKSHousehold begin
     @time discrete infinite
     @inputs r, w
@@ -81,23 +77,12 @@ end
 
 econ_ks = Economy(firms_ks, hh_ks, mkt_ks;
     name=:ks_ssj,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.0, 80.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.0, 80.0),
+    shock_rho=0.95, shock_sigma=0.007)
 ss_ks = steady_state(econ_ks; tol=1e-9, max_iter=80)
 sol_ssj = solve(econ_ks, SSJ(; T_horizon=40, n_reduced=8); ss=ss_ks)
 report(sol_ssj)
-```
-
-Compute and display the general-equilibrium impulse responses of aggregate capital, output, consumption, and factor prices to a total factor productivity shock:
-
-```@example ssj_ge
 ir_ssj = irf(sol_ssj, 12)
 report(ir_ssj)
 ```
@@ -130,7 +115,7 @@ where:
 
 ### Sticky-Wage Monetary-Fiscal HANK
 
-Build a transparent one-asset Heterogeneous-Agent New Keynesian (HANK) economy following [auclert_etal2021](@citet) with nominal wage rigidity, an active Taylor monetary policy rule, a Fisher real-rate relation, a balanced-budget government issuing real liquid bonds ``\bar{B} = 2.5`` financed by lump-sum taxes ``\tau_t = G_t + r_t \bar{B}``, and three aggregate shocks (nominal monetary policy ``\varepsilon^m_t``, government spending ``G_t``, and productivity ``Z_t``). First declare the household `@agent` block and pin down the exact steady-state real interest rate ``r^*`` clearing the liquid bond market at ``Y = 1``, ``G = 0.20``:
+Build a transparent one-asset Heterogeneous-Agent New Keynesian (HANK) economy following [auclert_etal2021](@citet) with nominal wage rigidity, an active Taylor monetary policy rule, a Fisher real-rate relation, a balanced-budget government issuing real liquid bonds ``\bar{B} = 2.5`` financed by lump-sum taxes ``\tau_t = G_t + r_t \bar{B}``, and three aggregate shocks (nominal monetary policy ``\varepsilon^m_t``, government spending ``G_t``, and productivity ``Z_t``). Pin down the exact steady-state real interest rate ``r^*`` clearing the liquid bond market at ``Y = 1, G = 0.20``, close the sticky-wage policy and Phillips-curve blocks around `(r_star, chi_star)`, solve the two-unknown (`Y`, `pi`), three-shock (`eps_m`, `G`, `Z`) sequence-space general equilibrium, and compute the impulse responses across all nine endogenous observables:
 
 ```@example ssj_ge
 hh_hank = @agent ABRSHousehold begin
@@ -182,22 +167,13 @@ end
 
 econ_init = Economy(tax_init, hh_hank, mkt_init;
     name=:hank_bond_init,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:r],
-        :ge_targets   => [:bond_res],
-        :ge_shocks    => [:G],
-        :ge_exogenous => Dict(:G => 0.20),
-        :ge_bounds    => (-0.02, 0.0195),
-    ])
+    unknowns=[:r], targets=[:bond_res], ge_shocks=[:G],
+    exogenous=(G=0.20,), bounds=(-0.02, 0.0195))
 ss_init = steady_state(econ_init; tol=1e-9, max_iter=80)
 r_star = ss_init[:r]
 chi_star = 1.0 / (1.2 * ss_init[:C])
 report(ss_init)
-```
 
-Now close the sticky-wage New Keynesian policy, fiscal, and Phillips-curve blocks around `(r_star, chi_star)` and solve the full two-unknown (`Y`, `pi`), three-shock (`eps_m`, `G`, `Z`) sequence-space general equilibrium:
-
-```@example ssj_ge
 hank_policy = @block HankPolicy begin
     @inputs Y, pi, G, eps_m, Z
     @outputs i_nom, r, N, tau, w
@@ -236,23 +212,13 @@ end
 
 econ_hank = Economy(hank_policy, hh_hank, hank_clear;
     name=:abrs_hank,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:Y, :pi],
-        :ge_targets   => [:bond_mkt, :nkpc_res],
-        :ge_shocks    => [:eps_m, :G, :Z],
-        :ge_exogenous => Dict(:eps_m => 0.0, :G => 0.20, :Z => 1.0),
-        :ge_guess     => [1.0, 0.0],
-        :shock_rho    => 0.75,
-        :shock_sigma  => 0.0025,
-    ])
+    unknowns=[:Y, :pi], targets=[:bond_mkt, :nkpc_res],
+    ge_shocks=[:eps_m, :G, :Z],
+    exogenous=(eps_m=0.0, G=0.20, Z=1.0),
+    initial_guess=[1.0, 0.0], shock_rho=0.75, shock_sigma=0.0025)
 ss_hank = steady_state(econ_hank; tol=1e-8, max_iter=60)
 sol_hank = solve(econ_hank, SSJ(; T_horizon=60, n_reduced=12); ss=ss_hank)
 report(sol_hank)
-```
-
-Compute the impulse responses across all nine endogenous observables (`Y`, `pi`, `i_nom`, `r`, `N`, `tau`, `w`, `A`, `C`) and inspect the monetary-policy tightening (`eps_m`), fiscal-spending (`G`), and productivity (`Z`) transmission channels:
-
-```@example ssj_ge
 ir_hank = irf(sol_hank, 16)
 report(ir_hank)
 ```
@@ -271,7 +237,7 @@ report(tr_ks)
 
 ### Multi-Population Economy Closure
 
-Because `Economy` validates and composes arbitrary mixtures of heterogeneous populations (`HasFakeNewsSSJ`, `HasMitSSJ`) and aggregate `@block`s (`HasFlatResiduals`), researchers can close multi-population models—combining distinct `@agent` household, firm, and financial intermediary blocks—by declaring vector `:ge_unknowns`, `:ge_targets`, and `:ge_shocks` and invoking the identical `steady_state` and `solve(mixed_econ, SSJ(...))` pipeline. Furthermore, `with_information` wraps any block to apply information frictions (`StickyInformation`, `CognitiveDiscounting`, `Shannon`) to ``\mathcal{J}^{o,i}`` **before** general-equilibrium inversion [auclert_rognlie_straub2020](@cite).
+Because `Economy` validates and composes arbitrary mixtures of heterogeneous populations (`HasFakeNewsSSJ`, `HasMitSSJ`) and aggregate `@block`s (`HasFlatResiduals`), researchers can close multi-population models—combining distinct `@agent` household, firm, and financial intermediary blocks—by declaring vector `unknowns`, `targets`, and `ge_shocks` and invoking the identical `steady_state` and `solve(mixed_econ, SSJ(...))` pipeline. Furthermore, `with_information` wraps any block to apply information frictions (`StickyInformation`, `CognitiveDiscounting`, `Shannon`) to ``\mathcal{J}^{o,i}`` **before** general-equilibrium inversion [auclert_rognlie_straub2020](@cite).
 
 ## Options
 
@@ -312,7 +278,7 @@ To integrate seamlessly with `irf`, `fevd`, `simulate`, and Kalman likelihood es
 
 ### Error Diagnostics
 
-- **`SpecificationError`**: raised when calling `solve(econ, SSJ())` on a block lacking `HasFakeNewsSSJ`, `HasMitSSJ`, and `HasFlatResiduals`, when the block DAG contains a cycle or duplicate output producer, or when `:ge_unknowns` / `:ge_targets` / `:ge_shocks` metadata are missing.
+- **`SpecificationError`**: raised when calling `solve(econ, SSJ())` on a block lacking `HasFakeNewsSSJ`, `HasMitSSJ`, and `HasFlatResiduals`, when the block DAG contains a cycle or duplicate output producer, or when `unknowns` / `targets` / `ge_shocks` (or legacy `:ge_*` metadata) are missing.
 - **`SingularSystemError`**: raised if the market-clearing Jacobian ``H_U`` is singular (for example, an indeterminate fiscal or monetary closure).
 - **`ArgumentError`**: raised for non-positive `T_horizon`, `n_reduced`, or `horizon`, or mismatched element types across `combine_blocks`.
 

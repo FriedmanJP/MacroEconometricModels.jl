@@ -2,21 +2,6 @@
 
 Long-memory and multi-component conditional heteroskedasticity models capture volatility shocks that decay far more slowly than the exponential rate of standard GARCH recursions. This page documents integrated GARCH (`estimate_igarch`), permanent-transitory component GARCH (`estimate_cgarch`, `component_variances`), fractionally integrated GARCH (`estimate_figarch`), fractionally integrated exponential GARCH (`estimate_fiegarch`), and multi-step simulation forecasting (`forecast`).
 
-```@setup lmgarch
-using MacroEconometricModels, Random, Statistics
-
-# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
-frb = load_example(:frb_daily)
-r_dts = dates(frb)[2:end]
-r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))   # USD/EUR daily log returns (%)
-
-# Pre-pandemic monthly US industrial production growth (%), 1959M02–2019M12
-md     = load_example(:fred_md)
-ip_sub = md["1959M01" => "2019M12", ["INDPRO"]]
-r_ip   = 100.0 .* diff(log.(ip_sub[:, 1]))
-ip_dts = dates(ip_sub)[2:end]
-```
-
 ## Syntax
 
 ```julia
@@ -45,6 +30,12 @@ All four estimators also accept a single-column `TimeSeriesData` container direc
 Following the daily exchange-rate volatility application of [baillie_bollerslev_mikkelsen1996](@citet), estimate a unit-persistence `IGARCH(1,1)` model on USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite):
 
 ```@example lmgarch
+using MacroEconometricModels, Random
+
+frb = load_example(:frb_daily)
+r_dts = dates(frb)[2:end]
+r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
+
 m_ig = estimate_igarch(r_eur, 1, 1; max_iter=500, dates=r_dts)
 report(m_ig)
 ```
@@ -146,30 +137,25 @@ report(fc_ig)
 When negative shocks raise persistent volatility differently from positive shocks of equal size, `estimate_fiegarch` avoids the Baillie–Bollerslev–Mikkelsen positivity inequalities required by FIGARCH while estimating both fractional memory ``d \in (0, 0.5)`` and the sign parameter ``\theta``. On pre-pandemic monthly US industrial production growth (`1959M02–2019M12`) from FRED-MD [mccracken_ng2016](@cite), estimation recovers an interior covariance-stationary fractional order capturing persistent recessionary volatility:
 
 ```@example lmgarch
+md = load_example(:fred_md)
+ip_sub = md["1959M01" => "2019M12", ["INDPRO"]]
+r_ip = 100.0 .* diff(log.(ip_sub[:, 1]))
+ip_dts = dates(ip_sub)[2:end]
+
 m_fie = estimate_fiegarch(r_ip, 1, 1; d0=0.25, trunc_lag=60, max_iter=500, dates=ip_dts)
 report(m_fie)
 ```
 
 ### Multi-Step Long-Memory Forecasting
 
-Forecasting a fitted `FIGARCHModel` iterates the truncated ARCH(``\infty``) recursion forward across simulated Gaussian shock paths, propagating the realized squared-residual tail through the hyperbolic ``\lambda_i`` weights:
+Forecasting a fitted `FIGARCHModel` iterates the truncated ARCH(``\infty``) recursion forward across simulated Gaussian shock paths, propagating the realized squared-residual tail through the hyperbolic ``\lambda_i`` weights. Residual sign-bias diagnostics [engle_ng1993](@cite) and parameter-stability tests [nyblom1989](@cite) apply directly to all four fitted model types, and `plot_result` renders the conditional variance forecast fan alongside the in-sample history:
 
 ```@example lmgarch
 fc_fi = forecast(m_fi, 8; n_sim=500, rng=Xoshiro(43))
-report(fc_fi)
-```
-
-Residual sign-bias diagnostics [engle_ng1993](@cite) and parameter-stability tests [nyblom1989](@cite) apply directly to all four fitted model types:
-
-```@example lmgarch
 sb_fi = test_sign_bias(m_fi)
+fig = plot_result(fc_fi; history=m_fi.conditional_variance)
+report(fc_fi)
 report(sb_fi)
-```
-
-Visualizing a multi-step conditional variance forecast fan alongside the in-sample history:
-
-```julia
-plot_result(fc_fi; history=m_fi.conditional_variance)
 ```
 
 ![Conditional variance forecast fan with history](../assets/plots/forecast_volatility.svg)

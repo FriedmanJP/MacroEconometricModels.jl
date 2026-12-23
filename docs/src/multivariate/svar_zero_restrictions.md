@@ -24,17 +24,15 @@ svar   = estimate_svar(model, pat; n_starts=5, max_iter=400,
 
 ## Quick Start
 
-```@setup svar_zero_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate an overidentified Amisano–Giannini AB-model structural VAR on the quarterly US monetary block (`ygap`, `infl`, `ffr`) from [mckay_wolf2023](@citet) where the federal funds rate reacts contemporaneously to inflation while output gap responds with a one-quarter lag, and inspect the structural estimates and likelihood-ratio overidentification test:
+
+```@example svar_zero_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260410)
 mp = load_example(:mp_shocks)
 us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 var_fit = estimate_var(us_mp, 2)
-```
-
-Estimate an overidentified Amisano–Giannini AB-model structural VAR on the quarterly US monetary block (`ygap`, `infl`, `ffr`) from [mckay_wolf2023](@citet) where the federal funds rate reacts contemporaneously to inflation while output gap responds with a one-quarter lag, and inspect the structural estimates and likelihood-ratio overidentification test:
-
-```@example svar_zero_page
 A_pat = [1.0 0.0 0.0;
          NaN 1.0 0.0;
          0.0 NaN 1.0]
@@ -109,6 +107,7 @@ var_bq = estimate_var(bq_data, 4)
 svar_bq = estimate_svar(var_bq, blanchard_quah_pattern(2);
                         shock_names=["Supply", "Demand"])
 ir_bq = irf(svar_bq, 16)
+fig = plot_result(ir_bq)
 report(ir_bq)
 ```
 

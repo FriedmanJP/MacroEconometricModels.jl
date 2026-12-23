@@ -2,9 +2,40 @@
 
 First-order perturbation approximates the equilibrium policy functions of a nonlinear rational-expectations `Economy` around its deterministic steady state as a linear Gaussian state-space law of motion. **MacroEconometricModels.jl** pairs exact single-pass automatic-differentiation linearization (`linearize`) with three canonical linear rational-expectations solvers (`:gensys`, `:blanchard_kahn`, `:klein`), Implicit Function Theorem steady-state sensitivities (`steady_state_sensitivity`), post-solution innovation accounting (`irf`, `fevd`, `historical_decomposition`, `simulate`), and multi-threaded parameter determinacy sweeps (`determinacy_region`).
 
-```@setup pert1
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
+## Syntax
+
+```julia
+# Steady state, exact IFT sensitivities, and AD linearization
+ss  = steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
+                   constraints=nothing, algorithm=nothing, validate=true, tol=1e-10)
+S_θ = steady_state_sensitivity(econ::Economy, ss=steady_state(econ))
+ld  = linearize(econ::Economy; ss=nothing)
+
+# First-order rational-expectations solvers
+sol = solve(econ::Economy; method=:auto, order=1, ss=nothing, kwargs...)
+sol = solve(econ::Economy, Perturbation(; order=1, method=:gensys); ss=nothing, kwargs...)
+res = gensys(Gamma0, Gamma1, C, Psi, Pi; div=1.0 + 1e-8, cluster_tol=1e-6, rank_rtol=1e-8)
+sol = blanchard_kahn(ld::LinearDSGE, econ::Economy; div=1.0 + 1e-8, cluster_tol=1e-6, sparse=:auto)
+sol = klein(ld::LinearDSGE, econ::Economy; div=1.0 + 1e-8, cluster_tol=1e-6, sparse=:auto)
+
+# Post-solution dynamics and determinacy sweeps
+ir  = irf(sol::DSGESolution, horizon; shock_size=1.0)
+fv  = fevd(sol::DSGESolution, horizon)
+hd  = historical_decomposition(sol::DSGESolution, data, observables;
+                               states=:observables, measurement_error=nothing)
+sim = simulate(sol::DSGESolution, T_periods; shock_draws=nothing, seed=nothing,
+               rng=Random.default_rng())
+dm  = determinacy_region(econ::Economy; params, grids, div=1.0 + 1e-8,
+                         method=:gensys, threaded=true, verbose=false,
+                         parallel=:threads, workers=nothing)
+```
+
+## Quick Start
+
+Solve the transparent medium-scale New Keynesian `Economy` (capital accumulation, external habit formation, investment adjustment costs, Rotemberg sticky prices, and four structural shocks) to first order via Sims's `:gensys` solver, then inspect its equilibrium summary, impulse responses, and multi-shock forecast error variance decomposition across technology (`ε_a`), demand (`ε_d`), cost-push markup (`ε_p`), and monetary policy (`ε_r`) innovations:
+
+```@example pert1
+using MacroEconometricModels, Statistics
 
 nk_ms = @model MediumScaleNK begin
     @parameters begin
@@ -72,53 +103,13 @@ nk_ms = @model MediumScaleNK begin
         dY = 0.0; pi_net = 0.0; R_net = 0.0
     end
 end
-```
 
-## Syntax
-
-```julia
-# Steady state, exact IFT sensitivities, and AD linearization
-ss  = steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
-                   constraints=nothing, algorithm=nothing, validate=true, tol=1e-10)
-S_θ = steady_state_sensitivity(econ::Economy, ss=steady_state(econ))
-ld  = linearize(econ::Economy; ss=nothing)
-
-# First-order rational-expectations solvers
-sol = solve(econ::Economy; method=:auto, order=1, ss=nothing, kwargs...)
-sol = solve(econ::Economy, Perturbation(; order=1, method=:gensys); ss=nothing, kwargs...)
-res = gensys(Gamma0, Gamma1, C, Psi, Pi; div=1.0 + 1e-8, cluster_tol=1e-6, rank_rtol=1e-8)
-sol = blanchard_kahn(ld::LinearDSGE, econ::Economy; div=1.0 + 1e-8, cluster_tol=1e-6, sparse=:auto)
-sol = klein(ld::LinearDSGE, econ::Economy; div=1.0 + 1e-8, cluster_tol=1e-6, sparse=:auto)
-
-# Post-solution dynamics and determinacy sweeps
-ir  = irf(sol::DSGESolution, horizon; shock_size=1.0)
-fv  = fevd(sol::DSGESolution, horizon)
-hd  = historical_decomposition(sol::DSGESolution, data, observables;
-                               states=:observables, measurement_error=nothing)
-sim = simulate(sol::DSGESolution, T_periods; shock_draws=nothing, seed=nothing,
-               rng=Random.default_rng())
-dm  = determinacy_region(econ::Economy; params, grids, div=1.0 + 1e-8,
-                         method=:gensys, threaded=true, verbose=false,
-                         parallel=:threads, workers=nothing)
-```
-
-## Quick Start
-
-Solve the transparent medium-scale New Keynesian `Economy` (capital accumulation, external habit formation, investment adjustment costs, Rotemberg sticky prices, and four structural shocks) to first order via Sims's `:gensys` solver and display its equilibrium summary:
-
-```@example pert1
 sol = solve(nk_ms; method=:gensys)
 report(sol)
-```
 
-Inspect the model-implied impulse responses and multi-shock forecast error variance decomposition across technology (`ε_a`), demand (`ε_d`), cost-push markup (`ε_p`), and monetary policy (`ε_r`) innovations:
-
-```@example pert1
 ir_nk = irf(sol, 12)
 report(ir_nk)
-```
 
-```@example pert1
 fv_nk = fevd(sol, 20)
 report(fv_nk)
 ```
@@ -150,7 +141,7 @@ where:
 - ``C_{\text{sol}} \in \mathbb{R}^{n}`` is the equilibrium constant drift vector,
 - ``\Sigma_y \in \mathbb{R}^{n \times n}`` is the unconditional model covariance matrix solved via the discrete Lyapunov equation and exposed as `sol.Sigma`.
 
-In the medium-scale New Keynesian benchmark [christiano_eichenbaum_evans2005, smets_wouters2007](@cite) defined in `@setup`, every structural friction appears explicitly in `@equations`: external habit ``h_{\text{hab}} = 0.60``, quadratic investment adjustment cost ``\kappa_i = 4.0``, Rotemberg price rigidity ``\phi_p = 60.0``, interest-rate smoothing ``\rho_i = 0.75``, and four distinct structural shocks (`ε_a`, `ε_d`, `ε_p`, `ε_r`).
+In the medium-scale New Keynesian benchmark [christiano_eichenbaum_evans2005, smets_wouters2007](@cite) defined in `## Quick Start`, every structural friction appears explicitly in `@equations`: external habit ``h_{\text{hab}} = 0.60``, quadratic investment adjustment cost ``\kappa_i = 4.0``, Rotemberg price rigidity ``\phi_p = 60.0``, interest-rate smoothing ``\rho_i = 0.75``, and four distinct structural shocks (`ε_a`, `ε_d`, `ε_p`, `ε_r`).
 
 ## Empirical Usage
 
@@ -162,19 +153,14 @@ Evaluate the validated steady state, inspect the linearized canonical system mat
 ss_nk = steady_state(nk_ms)
 ld_nk = linearize(nk_ms; ss=ss_nk)
 report(ld_nk)
-```
 
-```@example pert1
 sol_k = solve(nk_ms; ss=ss_nk, method=:klein)
+fig_irf = plot_result(ir_nk)
+fig_fevd = plot_result(fv_nk)
 report(sol_k)
 ```
 
 All three linear rational-expectations solvers (`:gensys`, `:klein`, and `:blanchard_kahn`) recover identical transition matrices ``G_1`` and shock loadings to machine precision on determinate economies, while `steady_state_sensitivity(nk_ms, ss_nk)` computes exact analytical parameter derivatives ``\partial \bar{y} / \partial \theta`` via the Implicit Function Theorem without finite differences. Larger pre-packaged specifications remain available as convenience library builders such as `Presets.smets_wouters_2007()`.
-
-```julia
-plot_result(irf(sol, 40))
-plot_result(fevd(sol, 40))
-```
 
 ![DSGE first-order impulse responses](../assets/plots/dsge_irf.svg)
 ![DSGE first-order impulse responses (dark)](../assets/plots/dsge_irf_dark.svg)
@@ -195,6 +181,7 @@ obs_mat = hcat(dy .- mean(dy), dpi .- mean(dpi), rn .- mean(rn))
 qd_obs = TimeSeriesData(obs_mat; varnames=["dY", "pi_net", "R_net"],
                         frequency=Quarterly, dates=qd.dates[2:end])
 hd_us = historical_decomposition(sol, qd_obs, [:dY, :pi_net, :R_net])
+fig_hd = plot_result(hd_us)
 report(hd_us)
 ```
 

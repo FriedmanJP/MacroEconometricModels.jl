@@ -2,17 +2,6 @@
 
 Bayesian stochastic volatility models (`estimate_sv`) treat log-conditional variance as an unobserved autoregressive latent state driven by its own innovation process, decoupling volatility shocks from past return realizations. This page documents Gaussian, leverage-augmented, and Student-``t`` stochastic volatility estimation via the Kim–Shephard–Chib Gibbs sampler alongside posterior predictive variance forecasting (`forecast`).
 
-```@setup svgrp
-using MacroEconometricModels, Random, Statistics
-
-# Pre-pandemic quarterly US GDP deflator inflation changes, 1960Q3–2019Q4 (FRED-QD GDPCTPI)
-qd = load_example(:fred_qd)
-qd_p = qd["1960Q1" => "2019Q4", ["GDPCTPI"]]
-pi_q = 400.0 .* diff(log.(qd_p[:, 1]))    # Annualized q/q inflation (%, 239 obs.)
-dpi  = diff(pi_q)                          # Inflation changes (238 obs.)
-dpi_dts = dates(qd_p)[3:end]
-```
-
 ## Syntax
 
 ```julia
@@ -33,17 +22,20 @@ sb = test_sign_bias(sv)
 
 ## Quick Start
 
-Estimate a canonical Gaussian stochastic volatility model on pre-pandemic postwar US quarterly GDP deflator inflation changes (`1960Q3–2019Q4`) from FRED-QD [mccracken_ng2020](@cite)—a zero-mean innovation proxy capturing the Great Inflation volatility surge and the Great Moderation—and print the posterior parameter summary:
+Estimate a canonical Gaussian stochastic volatility model on pre-pandemic postwar US quarterly GDP deflator inflation changes (`1960Q3–2019Q4`) from FRED-QD [mccracken_ng2020](@cite)—a zero-mean innovation proxy capturing the Great Inflation volatility surge and the Great Moderation—and generate a six-step-ahead posterior predictive conditional variance forecast with 68% credible intervals:
 
 ```@example svgrp
+using MacroEconometricModels, Random
+
+qd = load_example(:fred_qd)
+qd_p = qd["1960Q1" => "2019Q4", ["GDPCTPI"]]
+pi_q = 400.0 .* diff(log.(qd_p[:, 1]))
+dpi = diff(pi_q)
+dpi_dts = dates(qd_p)[3:end]
+
 sv_norm = estimate_sv(dpi; n_draws=26000, burnin=3000, dates=dpi_dts, rng=Xoshiro(101))
-report(sv_norm)
-```
-
-Generate a six-step-ahead posterior predictive conditional variance forecast with 68% credible intervals:
-
-```@example svgrp
 fc_sv = forecast(sv_norm, 6; rng=Xoshiro(102))
+report(sv_norm)
 report(fc_sv)
 ```
 
@@ -82,21 +74,13 @@ Comparing `sv_norm` and `sv_t` shows how Student-``t`` innovations absorb isolat
 
 ### Residual Diagnostics
 
-The `conf_level` keyword of `report` adjusts the displayed parameter credible intervals on demand without re-running MCMC, and `test_sign_bias` [engle_ng1993](@cite) evaluates standardized residuals ``y_t / \sqrt{\bar{\sigma}_t^2}`` for unmodeled asymmetric news effects:
-
-```@example svgrp
-report(sv_norm; conf_level=0.90)
-```
+The `conf_level` keyword of `report` adjusts the displayed parameter credible intervals on demand without re-running MCMC, `test_sign_bias` [engle_ng1993](@cite) evaluates standardized residuals ``y_t / \sqrt{\bar{\sigma}_t^2}`` for unmodeled asymmetric news effects, and `plot_result` renders the smoothed posterior mean volatility path with credible band:
 
 ```@example svgrp
 sb_sv = test_sign_bias(sv_norm)
+fig = plot_result(sv_norm)
+report(sv_norm; conf_level=0.90)
 report(sb_sv)
-```
-
-Visualizing the smoothed posterior mean volatility path and credible band:
-
-```julia
-plot_result(sv_norm)
 ```
 
 ![Stochastic volatility posterior mean and credible band](../assets/plots/model_sv.svg)

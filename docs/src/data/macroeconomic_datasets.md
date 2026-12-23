@@ -2,21 +2,6 @@
 
 Eight curated macroeconomic time-series benchmark datasets ship directly inside **MacroEconometricModels.jl** and load offline via [`load_example`](@ref): the US federal public-domain monthly **FRED-MD** (`:fred_md`) and quarterly **FRED-QD** (`:fred_qd`) databases, the daily Federal Reserve Board FX and Treasury yield panel (`:frb_daily`), the US federal not-seasonally-adjusted monthly retail/housing (`:us_nsa`) and quarterly real GDP (`:us_nsa_q`) benchmarks, the US monetary policy shock panel (`:mp_shocks`), Danish money demand (`:denmark`), US real GNP growth (`:gnp_hamilton`), and annual Nile River flow (`:nile`). Every call returns a [`TimeSeriesData`](@ref) container pre-populated with variable names, frequency, calendar dates, transformation codes, descriptions, and bibliographic keys.
 
-```@setup macro_data
-using MacroEconometricModels, Random
-rng = Xoshiro(2026)
-
-md = load_example(:fred_md)
-qd = load_example(:fred_qd)
-frb = load_example(:frb_daily)
-nsa_m = load_example(:us_nsa)
-nsa_q = load_example(:us_nsa; frequency=:quarterly)
-mp = load_example(:mp_shocks)
-den = load_example(:denmark)
-gnp = load_example(:gnp_hamilton)
-nile = load_example(:nile)
-```
-
 ## Syntax
 
 ```julia
@@ -42,12 +27,15 @@ refs(md; format=get_display_backend())
 Load the monthly **FRED-MD** database, slice four flagship indicators, and report their level summary statistics:
 
 ```@example macro_data
+using MacroEconometricModels
+md = load_example(:fred_md)
 report(describe_data(dropna(md[:, ["INDPRO", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])))
 ```
 
 Inspect the daily Federal Reserve Board H.10 foreign-exchange and H.15 Treasury yield benchmark (`:frb_daily` [frb_h10_h15](@cite)):
 
 ```@example macro_data
+frb = load_example(:frb_daily)
 report(describe_data(frb))
 ```
 
@@ -87,6 +75,7 @@ where:
 Both `:fred_md` (`114` monthly series) and `:fred_qd` (`226` quarterly series) are restricted strictly to US federal public-domain releases published by BEA, BLS, Census Bureau, DOL, the Federal Reserve Board, US Treasury, and FHFA (17 U.S.C. § 105). Commercial third-party indices are excluded to maintain clean redistribution compliance (`DATA_LICENSES.md`). Here we transform the core **FRED-QD** macro block with its codebook stationarity codes:
 
 ```@example macro_data
+qd = load_example(:fred_qd)
 qd_core = apply_tcode(dropna(qd[:, ["GDPC1", "PCECC96", "GPDIC1", "GDPCTPI", "FEDFUNDS"]]))
 report(describe_data(qd_core))
 ```
@@ -105,10 +94,12 @@ report(describe_data(fx_ret))
 The `:us_nsa` archive ships hole-free US Census Bureau monthly not-seasonally-adjusted retail trade sales (`RSXFSN`) and housing starts (`HOUSTNSA`) at `frequency=:monthly` (default), plus BEA NIPA Table 8.1.6 quarterly not-seasonally-adjusted real GDP (`ND000334Q`) via `frequency=:quarterly` or alias `:us_nsa_q` [census_bea_nsa](@cite), supporting X-13ARIMA-SEATS [findley1998](@cite), SARIMA, and HEGY seasonal unit-root analysis:
 
 ```@example macro_data
+nsa_m = load_example(:us_nsa)
 report(describe_data(nsa_m))
 ```
 
 ```@example macro_data
+nsa_q = load_example(:us_nsa; frequency=:quarterly)
 report(describe_data(nsa_q))
 ```
 
@@ -117,6 +108,7 @@ report(describe_data(nsa_q))
 The `:mp_shocks` benchmark ships the quarterly US macroeconomic block (`ygap`, `infl`, `ffr`, `lpcom`) alongside four published structural shock series (`rr` Romer–Romer narrative, `mp1` Gertler–Karadi high-frequency surprise, `ad` Aruoba–Drechsel narrative, and `bzk_ist` Ben Zeev–Khan investment-specific technology news [mckay_wolf2023](@cite)). Because zero is a valid policy shock, periods outside each shock's published span remain `NaN`:
 
 ```@example macro_data
+mp = load_example(:mp_shocks)
 mp_rr = dropna(mp[:, ["ygap", "infl", "ffr", "lpcom", "rr"]])
 report(describe_data(mp_rr))
 ```
@@ -126,14 +118,17 @@ report(describe_data(mp_rr))
 The Danish money-demand panel (`:denmark` [johansen_juselius1990](@cite)), Hamilton's real GNP growth series (`:gnp_hamilton` [hamilton1989](@cite)), and the annual Nile River flow series (`:nile` [durbin_koopman2012](@cite)) provide compact benchmarks for cointegrated VECM, Markov-switching AR, and state-space estimation:
 
 ```@example macro_data
+den = load_example(:denmark)
 report(describe_data(den))
 ```
 
 ```@example macro_data
+gnp = load_example(:gnp_hamilton)
 report(describe_data(gnp))
 ```
 
 ```@example macro_data
+nile = load_example(:nile)
 report(describe_data(nile))
 ```
 

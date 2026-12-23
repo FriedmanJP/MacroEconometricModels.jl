@@ -36,7 +36,9 @@ fc_p = forecast(fit_smc, 12; n_draws=200, rng=rng)
 
 ## Quick Start
 
-```@setup smc_est
+Estimate the three-shock An and Schorfheide (2007) New Keynesian posterior on real US quarterly data (1984Q1–2007Q4, `GDPC1` growth, `GDPCTPI` inflation, and `FEDFUNDS`) via adaptive tempered Sequential Monte Carlo (`SMC`), then propagate posterior parameter uncertainty directly into structural impulse response credible bands via `irf(fit_smc, H)`:
+
+```@example smc_est
 using MacroEconometricModels, Random, Statistics
 
 as_smc = @model AS2007SMCNK begin
@@ -109,18 +111,9 @@ pr_as = @priors begin
 end
 
 prob_as = EstimationProblem(as_smc, obs_as, data_us; priors=pr_as)
-```
-
-Estimate the three-shock An and Schorfheide (2007) New Keynesian posterior on real US quarterly data (1984Q1–2007Q4, `GDPC1` growth, `GDPCTPI` inflation, and `FEDFUNDS`) via adaptive tempered Sequential Monte Carlo (`SMC`):
-
-```@example smc_est
 fit_smc = estimate(prob_as, SMC(; n_smc=150, n_mh_steps=1); rng=Xoshiro(101))
 report(fit_smc)
-```
 
-Propagate posterior parameter uncertainty directly into structural impulse response credible bands via `irf(fit_smc, H)`:
-
-```@example smc_est
 ir_smc = irf(fit_smc, 12; n_draws=60, rng=Xoshiro(202))
 report(ir_smc)
 ```
@@ -195,9 +188,12 @@ pr_alt = @priors begin
 end
 
 prob_alt = EstimationProblem(as_nosmooth, obs_as, data_us; priors=pr_alt)
-fit_alt = estimate(prob_alt, SMC(; n_smc=150, n_mh_steps=1); rng=Xoshiro(102))
+fit_alt  = estimate(prob_alt, SMC(; n_smc=150, n_mh_steps=1); rng=Xoshiro(102))
+log_bf   = bayes_factor(fit_smc, fit_alt)
+report((log_ml_inertial=fit_smc.log_marginal_likelihood,
+        log_ml_non_inertial=fit_alt.log_marginal_likelihood,
+        log_bayes_factor=log_bf))
 report(fit_alt)
-log_bf = bayes_factor(fit_smc, fit_alt)
 ```
 
 The large positive log Bayes factor (`log_bf = log p(Y | inertial) - log p(Y | non-inertial)`) provides decisive Kass and Raftery (1995) evidence in favor of interest-rate smoothing in postwar US monetary policy [an_schorfheide2007](@cite).
@@ -208,6 +204,8 @@ Comparing marginal prior and posterior densities via [`prior_posterior_overlap`]
 
 ```@example smc_est
 ppo_as = prior_posterior_overlap(fit_smc; n_grid=40)
+fig_ppo = plot_result(ppo_as)
+fig_birf = plot_result(ir_smc)
 report(ppo_as)
 ```
 
@@ -222,11 +220,7 @@ report(ppo_as)
 For unimodal regular posteriors, `RWMH(; proposal=:mode)` initializes the random-walk proposal covariance directly from the `ForwardDiff` inverse Hessian at the Laplace posterior mode (`estimate_mode`), accelerating burn-in relative to uncalibrated random walks. Setting `adapt_interval > burnin` preserves that Laplace inverse-Hessian proposal throughout sampling; here we anchor the non-policy block at the SMC posterior mean and sample the three monetary-policy parameters (`psi1`, `rho_r`, `sig_r`):
 
 ```@example smc_est
-as_post = update_params(
-    as_smc,
-    Pair{Symbol,Float64}[fit_smc.param_names[i] => mean(fit_smc.theta_draws[:, i])
-                         for i in eachindex(fit_smc.param_names)]...,
-)
+as_post = update_params(as_smc, Dict(fit_smc.param_names .=> vec(mean(fit_smc.theta_draws; dims=1))))
 pr_rwmh = @priors begin
     psi1  ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
     rho_r ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
@@ -236,6 +230,7 @@ prob_rwmh = EstimationProblem(as_post, obs_as, data_us; priors=pr_rwmh)
 fit_rwmh = estimate(prob_rwmh, RWMH(; n_draws=3000, burnin=200, n_chains=2,
                                       adapt_interval=500, proposal=:mode);
                     rng=Xoshiro(303))
+fig_trace = plot_result(fit_rwmh; view=:trace)
 report(fit_rwmh)
 ```
 

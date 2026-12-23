@@ -2,16 +2,6 @@
 
 Asymmetric conditional heteroskedasticity models capture the leverage effect—the empirical regularity that negative return shocks increase future volatility more sharply than positive shocks of equal magnitude. This page documents exponential GARCH ([`estimate_egarch`](@ref)), Glosten-Jagannathan-Runkle threshold GARCH ([`estimate_gjr_garch`](@ref)), asymmetric power ARCH ([`estimate_aparch`](@ref)), news impact curve evaluation ([`news_impact_curve`](@ref)), and sign-bias testing ([`test_sign_bias`](@ref)).
 
-```@setup asym_garch
-using MacroEconometricModels, Random, Statistics
-
-# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
-frb = load_example(:frb_daily)
-r_dts = dates(frb)[2:end]
-r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))   # USD/GBP daily log returns (%)
-r_chf = 100.0 .* diff(log.(frb[:, "DEXSZUS"]))   # CHF/USD daily log returns (%)
-```
-
 ## Syntax
 
 ```julia
@@ -34,16 +24,19 @@ All three estimators accept real `AbstractVector` inputs or single-column [`Time
 
 ## Quick Start
 
-Estimate a `GJR-GARCH(1, 1)` model on daily USD/GBP spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) and inspect the leverage coefficient ``\hat{\gamma}_1`` alongside Bollerslev-Wooldridge QML standard errors:
+Estimate a `GJR-GARCH(1, 1)` model and an exponential `EGARCH(1, 1)` model on daily USD/GBP spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) to inspect the leverage coefficient ``\hat{\gamma}_1`` (positive in GJR-GARCH, negative in EGARCH when sterling depreciations lift volatility) alongside Bollerslev-Wooldridge QML standard errors:
 
 ```@example asym_garch
+using MacroEconometricModels, Random
+
+# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
+frb = load_example(:frb_daily)
+r_dts = dates(frb)[2:end]
+r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))   # USD/GBP daily log returns (%)
+
 m_gjr = estimate_gjr_garch(r_gbp, 1, 1; dates=r_dts)
 report(m_gjr)
-```
 
-Estimate an exponential `EGARCH(1, 1)` model on the same USD/GBP return series, where negative ``\hat{\gamma}_1 < 0`` indicates higher conditional volatility following sterling depreciations:
-
-```@example asym_garch
 m_eg = estimate_egarch(r_gbp, 1, 1; dates=r_dts)
 report(m_eg)
 ```
@@ -73,6 +66,7 @@ where:
 Combining leverage with heavy-tailed conditional shocks via `dist=:student_t` (or `dist=:ged`) prevents extreme safe-haven FX moves from distorting the asymmetry slope. Here we fit a Student-``t`` `GJR-GARCH(1, 1)` to daily CHF/USD returns:
 
 ```@example asym_garch
+r_chf = 100.0 .* diff(log.(frb[:, "DEXSZUS"]))   # CHF/USD daily log returns (%)
 m_gjr_t = estimate_gjr_garch(r_chf, 1, 1; dist=:student_t, dates=r_dts)
 report(m_gjr_t)
 ```
@@ -93,6 +87,7 @@ Engle and Ng [engle_ng1993](@cite) visualize leverage asymmetry through the news
 ```@example asym_garch
 nic_gjr = news_impact_curve(m_gjr; range=(-3.0, 3.0), n_points=100)
 sb_gjr  = test_sign_bias(m_gjr)
+fig = plot_result(m_gjr; view=:news_impact)
 report(sb_gjr)
 ```
 

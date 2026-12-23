@@ -2,17 +2,6 @@
 
 **MacroEconometricModels.jl** provides an end-to-end missing-data workflow: taxonomy diagnostics ([`diagnose_missing`](@ref)), Little's (1988) global MCAR test ([`test_mcar`](@ref)), a unified four-family single-imputation interface ([`impute_data`](@ref) returning [`ImputationResult`](@ref)), the Durbin–Koopman (2002) state-space simulation smoother ([`kalman_simulation_smoother`](@ref)), thread-deterministic multiple imputation ([`impute_multiple`](@ref)), universal Rubin–Barnard–Rubin inference pooling ([`pool_mi`](@ref)), and Li–Raghunathan–Rubin joint Wald testing ([`test_wald_mi`](@ref)). Classic helpers [`diagnose`](@ref), [`fix`](@ref), [`dropna`](@ref), [`balance_series`](@ref), and [`balance_panel`](@ref) remain available.
 
-```@setup miss_imp
-using MacroEconometricModels, DataFrames, Statistics, Random
-rng = Xoshiro(2026)
-
-md = load_example(:fred_md)
-ddcg = load_example(:ddcg)
-mroz = load_example(:mroz)
-nile = load_example(:nile)
-md_blk = md[end-119:end, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS", "HOUST"]]
-```
-
 ## Syntax
 
 ```julia
@@ -48,12 +37,15 @@ pb = balance_panel(pd; method=:dfm, scope=:global, r=3, p=2)
 Decompose missing observations on the **Acemoglu et al. (2019)** democracy-and-growth panel (`:ddcg` [acemoglu_naidu_restrepo_robinson2019](@cite)) into leading, interior, max-gap, trailing, and pattern classifications:
 
 ```@example miss_imp
+using MacroEconometricModels, Statistics
+ddcg = load_example(:ddcg)
 report(diagnose_missing(ddcg))
 ```
 
 Test whether missing wages in **Mroz (1987)** [mroz1987](@cite) are Missing Completely at Random using Little's (1988) multivariate chi-squared test [little1988](@cite):
 
 ```@example miss_imp
+mroz = load_example(:mroz)
 report(test_mcar(mroz[:, [:lwage, :educ, :exper, :age, :kidslt6]]))
 ```
 
@@ -101,6 +93,8 @@ where:
 Recent **FRED-MD** releases exhibit interior gaps (`CPIAUCSL` and `UNRATE` in October 2025) alongside trailing ragged edges (`HOUST` in November–December 2025). Setting `return_result=true` returns an [`ImputationResult`](@ref) preserving exact observed cells and imputation masks across `:dfm` and `:em_pca`:
 
 ```@example miss_imp
+md = load_example(:fred_md)
+md_blk = md[end-119:end, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS", "HOUST"]]
 res_dfm = impute_data(md_blk; method=:dfm, r=2, fill_edges=true, return_result=true)
 report(res_dfm)
 ```
@@ -134,6 +128,7 @@ report(res_mc)
 `kalman_simulation_smoother` draws exact posterior state and completed-observation trajectories from any fitted `StateSpaceModel` (or `NowcastDFM`) via the Durbin–Koopman mean-correction recursion [durbin_koopman2002](@cite), [durbin_koopman2012](@cite) with antithetic variance reduction:
 
 ```@example miss_imp
+nile = load_example(:nile)
 nile_gap = copy(to_vector(nile, :Nile))
 nile_gap[40:42] .= NaN
 ssm_nile = estimate_local_level(nile_gap)

@@ -30,9 +30,10 @@ ir_s = irf(sdfm, horizon; space=:panel, ci_method=:none, n_boot=200, conf_level=
 
 ## Quick Start
 
-```@setup fac_dyn
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202628)
+Fit a two-step Dynamic Factor Model (`r = 2` factors, `p = 2` VAR lags) on the 12-series `FRED-MD` monthly macro panel (1999–2018):
+
+```@example fac_dyn
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 panel_cols = [
@@ -41,11 +42,7 @@ panel_cols = [
 ]
 md_sub = apply_tcode(md[481:720, panel_cols])
 X_md = md_sub.data[3:end, :]
-```
 
-Fit a two-step Dynamic Factor Model (`r = 2` factors, `p = 2` VAR lags) on the 12-series `FRED-MD` monthly macro panel (1999–2018):
-
-```@example fac_dyn
 dfm_2s = estimate_dynamic_factors(X_md, 2, 2; method=:two_step)
 report(dfm_2s)
 ```
@@ -97,10 +94,11 @@ sdfm = estimate_structural_dfm(X_md, 2; r=2, p=2, H=12,
                                varnames=panel_cols,
                                shock_names=["real", "nominal"])
 report(sdfm)
-```
 
-```@example fac_dyn
 ir_panel = irf(sdfm, 12; space=:panel)
+fig_irf = plot_result(sdfm; view=:irf, ncols=4)
+fig_panel_irf = plot_result(ir_panel; shock=1, ncols=4)
+fig_impact = plot_result(sdfm; view=:impact)
 report(ir_panel)
 ```
 

@@ -19,8 +19,10 @@ fc     = forecast(m_bvar, h; target_var=nothing)
 
 ## Quick Start
 
-```@setup nc_bvar
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a mixed-frequency Large BVAR with empirical-Bayes GLP conjugate prior optimization across 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned via [`align_data`](@ref), and extract the current-quarter nowcast and next-quarter forecast from the smoothed companion state:
+
+```@example nc_bvar
+using MacroEconometricModels
 
 md = load_example(:fred_md)
 qd = load_example(:fred_qd)
@@ -35,20 +37,12 @@ Y_mf[:, [1, 2, 3, 5, 6]] .*= 1200.0
 Y_mf[:, 7] .*= 400.0
 Y_mf[end, 7] = NaN      # 2019Q4 real GDP not yet published
 Y_mf[end, 5:6] .= NaN   # Dec 2019 RPI and RETAILx publication lag
-```
 
-Estimate a mixed-frequency Large BVAR with empirical-Bayes GLP conjugate prior optimization across 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned via [`align_data`](@ref):
-
-```@example nc_bvar
 m_bvar = estimate_nowcast_bvar(Y_mf, 6, 1; lags=2, prior=:conjugate,
                                max_iter=1000, tol=1e-4,
                                varnames=panel_ts.varnames, dates=panel_ts.dates)
 report(m_bvar)
-```
 
-Extract the current-quarter nowcast and next-quarter forecast from the smoothed companion state:
-
-```@example nc_bvar
 nc_bvar = nowcast(m_bvar)
 report(nc_bvar)
 ```
@@ -91,9 +85,6 @@ m_lit = estimate_nowcast_bvar(Y_mf, 6, 1;
                               max_iter=2000, tol=1e-4,
                               varnames=panel_ts.varnames, dates=panel_ts.dates)
 report(m_lit)
-```
-
-```@example nc_bvar
 report(nowcast(m_lit))
 ```
 

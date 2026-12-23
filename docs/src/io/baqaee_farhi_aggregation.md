@@ -2,27 +2,6 @@
 
 Standard-form nested-CES production networks generalize Hulten's first-order aggregation theorem to second-order macroeconomic curvature and factor-price incidence under arbitrary input elasticities of substitution [baqaee_farhi_2019](@cite), [atalay_2017](@cite). This page documents Domar weights (`domar_weights`), nested-CES `ProductionNetwork` calibration (`production_network`), local second-order aggregation (`baqaee_farhi`, `BFLocal`), distributional incidence matrices (`bf_elasticities`, `BFElasticities`), and matrix-free directional curvature (`bf_quadratic`) on the 15-sector US Bureau of Economic Analysis (BEA) 2022 input-output accounts (`:bea_io`, Public Domain) [bea_io2024](@cite).
 
-```@setup io_bf_agg
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202608)
-
-io = load_example(:bea_io)
-
-# Authentic two-factor split: Labor (Compensation) vs Capital (GOS + Net Prod. Taxes)
-va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
-io_mf = IOData(io.Z, io.Y, va_mf;
-               sectors=io.sectors, regions=io.regions,
-               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
-               unit=io.unit, year=io.year, source=io.source)
-
-# Calibrated 15-sector US networks: Cobb-Douglas, complements, substitutes, two-nest
-net_cd   = production_network(io; theta=1.0, sigma=1.0)
-net_comp = production_network(io; theta=0.5, sigma=0.9)
-net_sub  = production_network(io; theta=2.0, sigma=0.9)
-net_two  = production_network(io_mf; nests=:two, theta=0.1, epsilon=0.5,
-                              eta=0.8, sigma=0.9, factors=:va_cats)
-```
-
 ## Syntax
 
 ```julia
@@ -42,6 +21,10 @@ q   = bf_quadratic(net, v)
 Calibrate a gross-complements nested-CES `ProductionNetwork` (`theta = 0.5, sigma = 0.9`) from the 15-sector US BEA table (`load_example(:bea_io)`) and inspect its layout and base Domar weights:
 
 ```@example io_bf_agg
+using MacroEconometricModels, DataFrames, LinearAlgebra
+
+io = load_example(:bea_io)
+net_comp = production_network(io; theta=0.5, sigma=0.9)
 report(net_comp)
 ```
 
@@ -55,6 +38,13 @@ report(loc_comp)
 Evaluate general-equilibrium wage and sectoral price incidence on the two-nest, two-factor US network (`Labor` and `Capital`):
 
 ```@example io_bf_agg
+va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
+io_mf = IOData(io.Z, io.Y, va_mf;
+               sectors=io.sectors, regions=io.regions,
+               fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
+               unit=io.unit, year=io.year, source=io.source)
+net_two = production_network(io_mf; nests=:two, theta=0.1, epsilon=0.5,
+                             eta=0.8, sigma=0.9, factors=:va_cats)
 el_two = bf_elasticities(net_two)
 report(el_two)
 ```
@@ -91,24 +81,25 @@ where:
 Across the 2022 US BEA network, Domar weights sum to `1.7931`, led by `Finance & Real Estate` (`0.3317`), `Manufacturing` (`0.2754`), and `Professional Services` (`0.2052`). Evaluating `baqaee_farhi` across `net_cd`, `net_comp`, and `net_sub` shows how input substitutability flips the sign of aggregate macroeconomic curvature:
 
 ```@example io_bf_agg
-loc_cd  = baqaee_farhi(net_cd)
-loc_sub = baqaee_farhi(net_sub)
+loc_cd  = baqaee_farhi(production_network(io; theta=1.0, sigma=1.0))
+loc_sub = baqaee_farhi(production_network(io; theta=2.0, sigma=0.9))
 # Indices: 3 = Utilities, 5 = Manufacturing, 10 = Finance & Real Estate
-DataFrame(Regime = ["Cobb-Douglas (θ=1.0, σ=1.0)",
-                    "Gross Complements (θ=0.5, σ=0.9)",
-                    "Gross Substitutes (θ=2.0, σ=0.9)"],
-          H_Mfg = round.([loc_cd.second_order[5, 5],
+fig_local = plot_result(loc_comp)
+report(DataFrame(Regime = ["Cobb-Douglas (θ=1.0, σ=1.0)",
+                           "Gross Complements (θ=0.5, σ=0.9)",
+                           "Gross Substitutes (θ=2.0, σ=0.9)"],
+                 H_Mfg = [loc_cd.second_order[5, 5],
                           loc_comp.second_order[5, 5],
-                          loc_sub.second_order[5, 5]]; digits=4),
-          H_FIRE = round.([loc_cd.second_order[10, 10],
+                          loc_sub.second_order[5, 5]],
+                 H_FIRE = [loc_cd.second_order[10, 10],
                            loc_comp.second_order[10, 10],
-                           loc_sub.second_order[10, 10]]; digits=4),
-          H_Util = round.([loc_cd.second_order[3, 3],
+                           loc_sub.second_order[10, 10]],
+                 H_Util = [loc_cd.second_order[3, 3],
                            loc_comp.second_order[3, 3],
-                           loc_sub.second_order[3, 3]]; digits=4),
-          Trace_H = round.([tr(loc_cd.second_order),
+                           loc_sub.second_order[3, 3]],
+                 Trace_H = [tr(loc_cd.second_order),
                             tr(loc_comp.second_order),
-                            tr(loc_sub.second_order)]; digits=4))
+                            tr(loc_sub.second_order)]))
 ```
 
 ![Illustrative Hulten first-order Domar elasticities schematic](../assets/plots/bf_local.svg)
@@ -127,10 +118,11 @@ report(loc_two)
 
 ```@example io_bf_agg
 top5 = [10, 5, 11, 15, 12]
-DataFrame(Sector = io.sectors[top5],
-          Domar = round.(loc_two.first_order[top5]; digits=4),
-          dlog_wL = round.(el_two.dlogw_dlogA[1, top5]; digits=4),
-          dlog_wK = round.(el_two.dlogw_dlogA[2, top5]; digits=4))
+fig_el = plot_result(el_two)
+report(DataFrame(Sector = io.sectors[top5],
+                 Domar = loc_two.first_order[top5],
+                 dlog_wL = el_two.dlogw_dlogA[1, top5],
+                 dlog_wK = el_two.dlogw_dlogA[2, top5]))
 ```
 
 ![Illustrative general-equilibrium sectoral price incidence matrix schematic](../assets/plots/bf_elasticities.svg)
@@ -149,9 +141,10 @@ v_shock[9] =  0.10   # Information
 v_shock[3] = -0.10   # Utilities
 q_mf = bf_quadratic(net_two, v_shock)
 q_dense = dot(v_shock, loc_two.second_order * v_shock)
-DataFrame(Metric = ["Matrix-free bf_quadratic", "Dense v' H v", "Absolute discrepancy"],
-          Value = [round(q_mf; digits=6), round(q_dense; digits=6),
-                   round(abs(q_mf - q_dense); digits=14)])
+report(DataFrame(Metric = ["Matrix-free bf_quadratic", "Dense v' H v", "Absolute discrepancy"],
+                 Value = [string(round(q_mf; digits=6)),
+                          string(round(q_dense; digits=6)),
+                          string(round(abs(q_mf - q_dense); sigdigits=3))]))
 ```
 
 ## Options

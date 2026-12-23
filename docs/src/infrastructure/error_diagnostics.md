@@ -2,26 +2,6 @@
 
 Typed diagnostic exceptions, concurrency-safe package-local logging, precision-generic convergence tolerances, and GPL-3.0-only license notices provide a predictable error-handling contract across every estimator and solver in **MacroEconometricModels.jl** [greene2018](@cite), [golub_vanloan2013](@cite). This page documents the `MacroModelError` exception hierarchy, scoped logging controls (`get_log_level`, `set_log_level`, `with_log_level`), tolerance defaults (`default_abstol`, `default_reltol`), and license notices (`warranty`, `conditions`).
 
-```@setup inf_diag
-using MacroEconometricModels, DataFrames, LinearAlgebra, Logging, Random
-rng = Xoshiro(202620)
-
-# Empirical Grunfeld panel augmented with an exact collinear regressor for SingularSystemError demo
-grun = load_example(:grunfeld)
-n_obs = size(grun.data, 1)
-X_col = hcat(ones(n_obs), grun.data[:, 2], grun.data[:, 3], 2.0 .* grun.data[:, 2])
-y_col = grun.data[:, 1]
-
-# Empirical Danish money-demand matrix with an injected NaN for DataValidationError demo
-den = load_example(:denmark)
-Y_nan = copy(den.data[:, 1:2])
-Y_nan[5, 1] = NaN
-
-# Under-identified IV design (zero instrument column) for IdentificationError demo
-X_iv = hcat(ones(n_obs), grun.data[:, 2])
-Z_zero = hcat(ones(n_obs), zeros(n_obs))
-```
-
 ## Syntax
 
 ```julia
@@ -52,6 +32,20 @@ conditions(io::IO=stdout) -> Nothing
 Catch typed `MacroModelError` failures programmatically and inspect their structured diagnostic fields instead of parsing free-text error strings:
 
 ```@example inf_diag
+using MacroEconometricModels, DataFrames
+
+grun = load_example(:grunfeld)
+n_obs = size(grun.data, 1)
+X_col = hcat(ones(n_obs), grun.data[:, 2], grun.data[:, 3], 2.0 .* grun.data[:, 2])
+y_col = grun.data[:, 1]
+
+den = load_example(:denmark)
+Y_nan = copy(den.data[:, 1:2])
+Y_nan[5, 1] = NaN
+
+X_iv = hcat(ones(n_obs), grun.data[:, 2])
+Z_zero = hcat(ones(n_obs), zeros(n_obs))
+
 err_col = try
     estimate_reg(y_col, X_col; varnames=["const", "value", "capital", "value_dup"],
                  collinearity=:error)
@@ -71,11 +65,11 @@ err_iv = try
 catch e
     e
 end
-DataFrame(Failure = ["Collinear regressor", "NaN in VAR panel", "Rank-deficient IV"],
-          Exception_Type = [string(typeof(err_col)), string(typeof(err_nan)), string(typeof(err_iv))],
-          Structured_Field = ["collinear_vars = $(err_col.collinear_vars)",
-                              "n_missing = $(err_nan.n_missing)",
-                              "rank = $(err_iv.rank) / $(err_iv.required_rank)"])
+report(DataFrame(Failure = ["Collinear regressor", "NaN in VAR panel", "Rank-deficient IV"],
+                 Exception_Type = [string(typeof(err_col)), string(typeof(err_nan)), string(typeof(err_iv))],
+                 Structured_Field = ["collinear_vars = $(err_col.collinear_vars)",
+                                     "n_missing = $(err_nan.n_missing)",
+                                     "rank = $(err_iv.rank) / $(err_iv.required_rank)"]))
 ```
 
 Control package log verbosity safely inside a task-scoped block without touching `Logging.global_logger()`:
@@ -86,20 +80,20 @@ lvl_before = get_log_level()
 lvl_inside = with_log_level(:error) do
     get_log_level()
 end
-DataFrame(Stage = ["Before scope", "Inside with_log_level(:error)", "After scope restored"],
-          Active_Level = [string(lvl_before), string(lvl_inside), string(get_log_level())])
+report(DataFrame(Stage = ["Before scope", "Inside with_log_level(:error)", "After scope restored"],
+                 Active_Level = [string(lvl_before), string(lvl_inside), string(get_log_level())]))
 ```
 
 Query precision-generic absolute and relative solver tolerances across floating-point precisions:
 
 ```@example inf_diag
-DataFrame(Type = ["Float64", "Float32", "BigFloat (256-bit)"],
-          default_abstol = [string(default_abstol(Float64)),
-                            string(round(default_abstol(Float32); sigdigits=3)),
-                            string(round(Float64(default_abstol(BigFloat)); sigdigits=3))],
-          default_reltol = [string(round(default_reltol(Float64); sigdigits=3)),
-                            string(round(default_reltol(Float32); sigdigits=3)),
-                            string(round(Float64(default_reltol(BigFloat)); sigdigits=3))])
+report(DataFrame(Type = ["Float64", "Float32", "BigFloat (256-bit)"],
+                 default_abstol = [string(default_abstol(Float64)),
+                                   string(round(default_abstol(Float32); sigdigits=3)),
+                                   string(round(Float64(default_abstol(BigFloat)); sigdigits=3))],
+                 default_reltol = [string(round(default_reltol(Float64); sigdigits=3)),
+                                   string(round(default_reltol(Float32); sigdigits=3)),
+                                   string(round(Float64(default_reltol(BigFloat)); sigdigits=3))]))
 ```
 
 ## Model Specification
@@ -125,9 +119,9 @@ Subtypes of `MacroModelError` partition cleanly into **per-draw recoverable nume
 subtypes_list = [DataValidationError, SpecificationError, StochasticSingularityError,
                  SerializationError, ConvergenceError, SingularSystemError,
                  IdentificationError, DSGESolveError]
-DataFrame(Exception = string.(subtypes_list),
-          Subtypes_MacroModelError = [T <: MacroModelError for T in subtypes_list],
-          Draw_Recoverable = [false, false, false, false, true, true, true, true])
+report(DataFrame(Exception = string.(subtypes_list),
+                 Subtypes_MacroModelError = [T <: MacroModelError for T in subtypes_list],
+                 Draw_Recoverable = [false, false, false, false, true, true, true, true]))
 ```
 
 ### Package-Local Scoped Logging Levels
@@ -149,12 +143,12 @@ All diagnostic messages route through Julia's `Logging` stdlib governed by a pac
 w_txt = sprint(warranty)
 c_txt = sprint(conditions)
 col_msg = sprint(showerror, err_col)
-DataFrame(Check = ["warranty() includes Section 15",
-                   "conditions() includes Section 4",
-                   "SingularSystemError formats collinear_vars"],
-          Verified = [occursin("15. Disclaimer of Warranty", w_txt),
-                      occursin("4. Conveying Verbatim Copies", c_txt),
-                      occursin("collinear=value_dup", col_msg)])
+report(DataFrame(Check = ["warranty() includes Section 15",
+                          "conditions() includes Section 4",
+                          "SingularSystemError formats collinear_vars"],
+                 Verified = [occursin("15. Disclaimer of Warranty", w_txt),
+                             occursin("4. Conveying Verbatim Copies", c_txt),
+                             occursin("collinear=value_dup", col_msg)]))
 ```
 
 ## Options

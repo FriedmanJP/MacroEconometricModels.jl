@@ -24,8 +24,10 @@ diff  = test_regime_difference(st_lp; h=nothing)
 
 ## Quick Start
 
-```@setup lp_state
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate expansion- and recession-regime responses of the quarterly US output gap, inflation, and federal funds rate to a federal funds rate innovation using a fixed logistic curvature ``\gamma = 1.5`` centered at zero slack, and inspect the calibrated smooth-transition weighting function ``F(z_{t-1})``:
+
+```@example lp_state
+using MacroEconometricModels, Statistics
 
 mp = load_example(:mp_shocks)
 mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr"]]
@@ -34,24 +36,11 @@ var_names = ["ygap", "infl", "ffr"]
 # Standardized output gap acts as the business-cycle state variable
 z_gap = (Y_us[:, 1] .- mean(Y_us[:, 1])) ./ std(Y_us[:, 1])
 
-# Balanced full sample (1969Q1 to 2015Q3, T = 187) for NLLS transition estimation
-mp_bal = extract_balanced(mp[:, ["ygap", "infl", "ffr"]])
-Y_bal = to_matrix(mp_bal)
-z_bal = (Y_bal[:, 1] .- mean(Y_bal[:, 1])) ./ std(Y_bal[:, 1])
-```
-
-Estimate expansion- and recession-regime responses of the quarterly US output gap, inflation, and federal funds rate to a federal funds rate innovation using a fixed logistic curvature ``\gamma = 1.5`` centered at zero slack:
-
-```@example lp_state
 st_us = estimate_state_lp(Y_us, 3, z_gap, 8;
                           gamma=1.5, threshold=0.0, lags=2,
                           varnames=var_names)
+fig_state_lp = plot_result(st_us)
 report(st_us)
-```
-
-Inspect the calibrated smooth-transition weighting function ``F(z_{t-1})``:
-
-```@example lp_state
 report(st_us.state)
 ```
 
@@ -90,6 +79,11 @@ In empirical macroeconomics, researchers frequently calibrate ``\gamma`` (for in
 When the transition sharpness ``\gamma`` or regime cutoff ``c`` is unknown a priori, leaving `gamma=:estimate` and `threshold=:estimate` invokes nonlinear least squares ([`estimate_transition_params`](@ref)) to minimize the horizon-zero residual sum of squares before estimating the horizon-by-horizon interacted projections on the postwar US monetary panel:
 
 ```@example lp_state
+# Balanced full sample (1969Q1 to 2015Q3, T = 187) for NLLS transition estimation
+mp_bal = extract_balanced(mp[:, var_names])
+Y_bal = to_matrix(mp_bal)
+z_bal = (Y_bal[:, 1] .- mean(Y_bal[:, 1])) ./ std(Y_bal[:, 1])
+
 st_nlls = estimate_state_lp(Y_bal, 3, z_bal, 8;
                             gamma=:estimate, threshold=:estimate, lags=1,
                             varnames=var_names)
@@ -106,6 +100,7 @@ Extracting individual regime paths via `irf(st_nlls; regime=:both)` returns expa
 st_med = estimate_state_lp(Y_us, 3, z_gap, 8;
                            gamma=3.0, threshold=:median, lags=2,
                            varnames=var_names)
+report(st_med)
 report(st_med.state)
 ```
 

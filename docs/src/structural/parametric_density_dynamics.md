@@ -2,11 +2,6 @@
 
 Tracking the full cross-sectional wealth distribution dynamically along aggregate business cycles enables direct analysis of wealth inequality, distributional impulse responses, and approximate aggregation accuracy [krusell_smith1998, reiter2009, winberry2018](@cite). **MacroEconometricModels.jl** implements three complementary state-space distribution methods directly over `@agent` and `@block` `Economy` specifications: Reiter's SVD projection over Young histograms (`Reiter(; distribution=:young)`), Winberry's smooth exponential-family parametric density compression (`Reiter(; distribution=:winberry)`, `estimate_winberry`, `fit_parametric_density`), and Krusell–Smith perceived-law-of-motion simulation audited by the Den Haan multi-step forecast accuracy test (`KrusellSmith`, `test_den_haan`).
 
-```@setup param_dist
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -41,6 +36,7 @@ dh    = test_den_haan(sol_r::HADSGESolution; T_sim=2000, burnin=200, T_fit=4000,
 Fit a Winberry exponential-family density to centered wealth moments over ``[0, 120]`` via globally convergent Newton optimization on the strictly convex log-normalizer:
 
 ```@example param_dist
+using MacroEconometricModels, Random
 pd = fit_parametric_density([12.0, 36.0, 40.0]; bounds=(0.0, 120.0), n_quad=5)
 report(pd)
 ```
@@ -97,15 +93,9 @@ end
 
 econ_wb = Economy(firms_wb, hh_wb, mkt_wb;
     name=:winberry_aiyagari,
-    metadata=Pair{Symbol,Any}[
-        :ge_unknowns  => [:K],
-        :ge_targets   => [:asset_mkt],
-        :ge_shocks    => [:Z],
-        :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.5, 16.0),
-        :shock_rho    => 0.95,
-        :shock_sigma  => 0.007,
-    ])
+    unknowns=[:K], targets=[:asset_mkt], ge_shocks=[:Z],
+    exogenous=(Z=1.0,), bounds=(5.5, 16.0),
+    shock_rho=0.95, shock_sigma=0.007)
 ss_wb = steady_state(econ_wb; tol=1e-9, max_iter=80)
 fam = estimate_winberry(ss_wb; n_moments=2, n_quad=4)
 report(fam)
@@ -145,26 +135,16 @@ Solve the `@agent` economy using Reiter's SVD projection (`Reiter(; n_reduced=10
 ```@example param_dist
 sol_r = solve(econ_wb, Reiter(; n_reduced=10, distribution=:young); ss=ss_wb)
 report(sol_r)
-```
-
-```@example param_dist
 ir_r = irf(sol_r, 10)
 report(ir_r)
-```
-
-```@example param_dist
 ineq = inequality_irf(sol_r, 16)
 ineq_ts = TimeSeriesData(
     hcat(ineq[:gini], ineq[:p10], ineq[:p50], ineq[:p90]);
     varnames=["gini", "p10", "p50", "p90"],
     desc="Wealth inequality impulse responses to TFP shock")
+fig_dist = plot_result(sol_r; horizon=16, n_bins=50)
+fig_ineq = plot_result(sol_r; view=:inequality, horizon=16)
 report(ineq_ts)
-```
-
-```julia
-dirf = distribution_irf(sol_r, 16)
-plot_result(dirf)
-plot_result(ineq)
 ```
 
 ![Cross-sectional distribution dynamics after a TFP shock](../assets/plots/ha_distribution_dynamics.svg)
@@ -187,6 +167,7 @@ report(sol_w)
 For global aggregate-risk accuracy checks, `solve(econ, KrusellSmith(...))` iterates the perceived law of motion against non-stochastic cross-sectional simulation, and `test_den_haan` evaluates the maximum and mean percentage forecast errors over an unanchored horizon (dispatching directly on both `KrusellSmithSolution` and `HADSGESolution`):
 
 ```@example param_dist
+rng = Xoshiro(2026)
 dh_r = test_den_haan(sol_r; T_sim=400, burnin=80, T_fit=500, rng=rng)
 report(dh_r)
 ```

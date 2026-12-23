@@ -41,7 +41,9 @@ rw   = robust_weights(seq_builder, theta_grid)
 
 ## Quick Start
 
-```@setup opp_cf
+Evaluate the 2009Q2 Great Recession US macroeconomic gap forecast (`ygap = -2.79%`, `infl = -0.67%`, federal funds rate `0.18%` in `load_example(:mp_shocks)`) against the empirical Romer and Romer (2004) narrative monetary causal effect (`ce_rr`) [romer_romer2004, wieland_yang2020, barnichon_mesters2023](@cite), then enforce the effective zero lower bound (`zlb_constraint(; floor=0.0)`) via [`constrained_opp`](@ref):
+
+```@example opp_cf
 using MacroEconometricModels, Random
 
 rng = Xoshiro(202612)
@@ -66,19 +68,11 @@ end
 loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25], beta=0.99)
 fc_09 = fcs_seq[4]
 p_ann = fill(0.18, H)
-```
 
-Evaluate the 2009Q2 Great Recession US macroeconomic gap forecast (`ygap = -2.79%`, `infl = -0.67%`, federal funds rate `0.18%` in `load_example(:mp_shocks)`) against the empirical Romer and Romer (2004) narrative monetary causal effect (`ce_rr`) [romer_romer2004, wieland_yang2020, barnichon_mesters2023](@cite):
-
-```@example opp_cf
 r_est = estimate_opp(fc_09, ce_rr, loss; instrument_path=[:rate => p_ann],
                      n_sim=150, rng=Xoshiro(2026))
 report(r_est)
-```
 
-Enforce the effective zero lower bound (`zlb_constraint(; floor=0.0)`) on the recommended federal-funds-rate path during the 2009Q2 trough via [`constrained_opp`](@ref):
-
-```@example opp_cf
 out_zlb = constrained_opp(fc_09, ce_rr, loss, [zlb_constraint(; floor=0.0)];
                           instrument_path=[:rate => p_ann])
 report(out_zlb)
@@ -130,13 +124,12 @@ Running [`opp_sequence`](@ref) across the six consecutive expanding-window US de
 ```@example opp_cf
 sq = opp_sequence(fcs_seq, ce_rr, loss; dates=dates_seq, n_sim=80, rng=Xoshiro(303))
 report(sq)
-```
 
-```@example opp_cf
 seqs = opp_sensitivity(fcs_seq, ce_rr, H; lambda_grid=[0.25, 0.5, 1.5],
                        build_loss=l -> policy_loss([:infl, :ygap], H;
                                                    lambda=[1.0, l], beta=0.99),
                        dates=dates_seq)
+fig_opp = plot_result(sq; view=:fan)
 report(seqs[end])
 ```
 

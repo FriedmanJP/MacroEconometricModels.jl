@@ -17,9 +17,10 @@ m = estimate_panel_reg(pd, depvar, indepvars;
 
 ## Quick Start
 
-```@setup dyn_panel
-using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
+Estimate a two-step Blundell–Bond System GMM regression on annual real GDP per capita growth (`dy`, in percentage points since `y` is ``100 \times \ln(\text{GDP per capita})``) from the balanced 1998–2006 window of the Acemoglu, Naidu, Restrepo, and Robinson (2019) democracy–GDP panel (`load_example(:ddcg)`; `173` countries, `T = 9`; [acemoglu_naidu_restrepo_robinson2019](@cite)) with collapsed GMM instruments (`collapse=true`):
 
+```@example dyn_panel
+using MacroEconometricModels, DataFrames
 ddcg = load_example(:ddcg)
 pd_ddcg = let df_raw = DataFrame(id=ddcg.group_id, year=ddcg.time_id,
                                  y=ddcg.data[:, findfirst(==("y"), ddcg.varnames)],
@@ -38,11 +39,7 @@ pd_ddcg = let df_raw = DataFrame(id=ddcg.group_id, year=ddcg.time_id,
     end
     xtset(DataFrame(id=ids, year=yrs, dy=dys, dem=dems), :id, :year)
 end
-```
 
-Estimate a two-step Blundell–Bond System GMM regression on annual real GDP per capita growth (`dy`, in percentage points since `y` is ``100 \times \ln(\text{GDP per capita})``) from the balanced 1998–2006 window of the Acemoglu, Naidu, Restrepo, and Robinson (2019) democracy–GDP panel (`load_example(:ddcg)`; `173` countries, `T = 9`; [acemoglu_naidu_restrepo_robinson2019](@cite)) with collapsed GMM instruments (`collapse=true`):
-
-```@example dyn_panel
 m_bb = estimate_panel_reg(pd_ddcg, :dy, [:dem];
                           model=:bb, collapse=true, max_lag_endo=4)
 report(m_bb)

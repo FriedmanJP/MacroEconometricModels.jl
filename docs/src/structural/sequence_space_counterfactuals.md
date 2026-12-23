@@ -45,7 +45,9 @@ fs   = forecast_sufficiency(sol, observables; H=40)
 
 ## Quick Start
 
-```@setup seq_cf
+Assemble the square ``H \times H`` policy-news menu from the annualized-unit New Keynesian [`Economy`](@ref) using `policy_news_matrix`, then compute an exact rate-peg counterfactual (`rate_peg_rule`) to a demand shock:
+
+```@example seq_cf
 using MacroEconometricModels, Random
 
 H = 16
@@ -80,16 +82,10 @@ nk = @model CounterfactualNK begin
 end
 sol_nk = solve(nk)
 base = baseline_path(sol_nk, :eps_d, [:infl => :π, :ygap => :y], [:rate => :i]; H=H)
-```
 
-Assemble the square ``H \times H`` policy-news menu from the annualized-unit New Keynesian [`Economy`](@ref) using `policy_news_matrix`, then compute an exact rate-peg counterfactual (`rate_peg_rule`) to a demand shock:
-
-```@example seq_cf
 ce = policy_news_matrix(nk, :eps_i, [:infl => :π, :ygap => :y], [:rate => :i]; H=H)
 report(ce)
-```
 
-```@example seq_cf
 pc = counterfactual_rule(base, ce, rate_peg_rule(H))
 report(pc)
 ```
@@ -132,6 +128,7 @@ Comparing the rate-peg counterfactual (`pc`, Quick Start) against optimal commit
 ```@example seq_cf
 loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25], beta=0.99)
 po = optimal_policy(base, ce, loss)
+fig_cf = plot_result(pc)
 report(po)
 ```
 
@@ -152,6 +149,7 @@ rule_hawk = taylor_rule(H_mom; rho=0.0, phi_pi=2.5, phi_y=0.0,
 cm = counterfactual_moments(wold_us, ce_mom, rule_hawk;
                             outcomes=[:infl => "infl", :ygap => "ygap"],
                             instruments=[:rate => "ffr"], warn_invertibility=false)
+fig_cm = plot_result(cm)
 report(cm)
 ```
 
@@ -179,9 +177,7 @@ Two diagnostics evaluate expectation-regime robustness. [`test_modesty`](@ref) c
 md = test_modesty(pc, m_var; threshold=2.0,
                   var_map=[:infl => "infl", :ygap => "ygap", :rate => "ffr"])
 report(md)
-```
 
-```@example seq_cf
 lw = lucas_wedge_decomposition(base, ce, rate_peg_rule(H))
 report(lw)
 ```
@@ -193,15 +189,15 @@ report(lw)
 ```@example seq_cf
 sd = spanning_diagnostic(base, ce_emp, ce, loss)
 report(sd)
+
+fs = forecast_sufficiency(sol_nk, [:π, :y]; H=12)
+fig_span = plot_result(sd)
+fig_suff = plot_result(fs)
+report(fs)
 ```
 
 ![Empirical versus model-extrapolated counterfactual spanning diagnostic](../assets/plots/cf_spanning.svg)
 ![Empirical versus model-extrapolated counterfactual spanning diagnostic (dark)](../assets/plots/cf_spanning_dark.svg)
-
-```@example seq_cf
-fs = forecast_sufficiency(sol_nk, [:π, :y]; H=12)
-report(fs)
-```
 
 ![Wold versus full-information forecast-error variance ratios](../assets/plots/cf_sufficiency.svg)
 ![Wold versus full-information forecast-error variance ratios (dark)](../assets/plots/cf_sufficiency_dark.svg)

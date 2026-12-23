@@ -46,14 +46,11 @@ Low-level programmatic helpers (`MultiBlockRIProblem`, `solve_mw_attention`, and
 
 ## Quick Start
 
-```@setup eq_ri
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202602)
-```
-
-Declare the benchmark two-block [mackowiak_wiederholt2009](@citet) economy in `@model` with shared firm capacity (`kap = 2.0` bits), and solve under strategic complementarity (`strategic_complementarity = 0.60`):
+Declare the benchmark two-block [mackowiak_wiederholt2009](@citet) economy in `@model` with shared firm capacity (`kap = 2.0` bits), solve under strategic complementarity (`strategic_complementarity = 0.60`), and re-solve under partial equilibrium (`strategic_complementarity = 0.0`) to isolate the equilibrium attention reallocation effect:
 
 ```@example eq_ri
+using MacroEconometricModels, Random
+
 mw2 = @model MW2009 begin
     @parameters rho_agg = 0.90 sig_agg = 0.03 rho_idio = 0.50 sig_idio = 0.05 beta = 0.99 kap = 2.0
     @variables q, z
@@ -75,11 +72,7 @@ mw2 = @model MW2009 begin
 end
 sol_mw = solve(mw2; strategic_complementarity=0.60, horizon=12, tol=1e-6)
 report(sol_mw)
-```
 
-Re-solve the identical `Economy` under partial equilibrium (`strategic_complementarity = 0.0`) to isolate the equilibrium attention reallocation effect:
-
-```@example eq_ri
 sol_pe = solve(mw2; strategic_complementarity=0.0, horizon=12, tol=1e-6)
 report(sol_pe)
 ```
@@ -155,20 +148,19 @@ end
 sol_3 = solve(mmw3; strategic_complementarity=[0.55, 0.25, 0.0],
               horizon=12, tol=1e-5)
 report(sol_3)
-```
 
-All three blocks receive strictly positive attention in order of increasing volatility and decreasing strategic complementarity (`:idio > :sec > :agg > 0`), so `MultiBlockRISolution` yields non-degenerate multi-shock impulse responses and forecast-error variance decompositions across every block:
-
-```@example eq_ri
 fv_3 = fevd(sol_3, 10; observables=:actions)
 report(fv_3)
 ```
+
+All three blocks receive strictly positive attention in order of increasing volatility and decreasing strategic complementarity (`:idio > :sec > :agg > 0`), so `MultiBlockRISolution` yields non-degenerate multi-shock impulse responses and forecast-error variance decompositions across every block.
 
 ### Coibion-Gorodnichenko Consensus Rigidity Test
 
 [`implied_cg_slope`](@ref) evaluates the exact population forecast-revision slope ``\beta_{\text{CG}}(h)`` for any block of a `MultiBlockRISolution` (or `SimsKalmanSolution`), while [`test_coibion_gorodnichenko`](@ref) runs the Newey–West HAC regression on realized outcomes and consensus forecasts:
 
 ```@example eq_ri
+rng = Xoshiro(202602)
 beta_agg = implied_cg_slope(sol_mw; block=:agg, horizon=1)
 G_agg = 1.0 / (1.0 + beta_agg)
 T_cg = 200

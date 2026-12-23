@@ -2,9 +2,34 @@
 
 Piecewise-linear perturbation solves rational-expectations models subject to occasionally binding inequality constraints—such as the effective lower bound on nominal interest rates, credit caps, or irreversible investment—by stitching together first-order linear decision rules across unconstrained and binding regimes [guerrieri_iacoviello2015](@cite). **MacroEconometricModels.jl** lowers declarative `@constraints` complementarity conditions directly into the OccBin backward recursion (`occbin_solve`, `irf`, `occbin_irf`), supporting one or two simultaneous constraints, cycle-damping retrenchment (`curb_retrench`), and automatic horizon extension.
 
-```@setup occbin_pg
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
+## Syntax
+
+```julia
+# Declarative @constraints complementarity workflow on Economy
+ob   = occbin_solve(econ::Economy, shock_path; ss=nothing,
+                    n_periods=size(shock_path, 1), max_iter=100,
+                    curb_retrench=false, anticipated=false)
+oirf = irf(ob::OccBinSolution, horizon; shock=1, shock_size=1.0,
+           max_iter=100, curb_retrench=false, anticipated=false)
+
+# Explicit OccBinConstraint and alternative-regime overloads
+ob   = occbin_solve(econ::Economy, constraint::OccBinConstraint;
+                    shock_path=..., n_periods=size(shock_path, 1), max_iter=100,
+                    curb_retrench=false, anticipated=false)
+ob   = occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint;
+                    shock_path=..., n_periods=size(shock_path, 1), max_iter=100,
+                    curb_retrench=false, anticipated=false)
+oirf = occbin_irf(econ::Economy, constraint, shock, horizon;
+                  shock_size=1.0, max_iter=100, curb_retrench=false,
+                  anticipated=false)
+```
+
+## Quick Start
+
+Simulate a contractionary demand shock (`-2.0` standard deviations) pushing the New Keynesian policy rate to the effective lower bound `:zlb => (i_nom[t] >= i_min) ⟂ :taylor`, and compute the corresponding linear versus piecewise-linear impulse response comparison over 25 quarters:
+
+```@example occbin_pg
+using MacroEconometricModels
 
 nk_zlb = @model OccBinNKZLB begin
     @parameters begin
@@ -35,44 +60,12 @@ nk_zlb = @model OccBinNKZLB begin
         :zlb => (i_nom[t] >= i_min) ⟂ :taylor
     end
 end
-```
 
-## Syntax
-
-```julia
-# Declarative @constraints complementarity workflow on Economy
-ob   = occbin_solve(econ::Economy, shock_path; ss=nothing,
-                    n_periods=size(shock_path, 1), max_iter=100,
-                    curb_retrench=false, anticipated=false)
-oirf = irf(ob::OccBinSolution, horizon; shock=1, shock_size=1.0,
-           max_iter=100, curb_retrench=false, anticipated=false)
-
-# Explicit OccBinConstraint and alternative-regime overloads
-ob   = occbin_solve(econ::Economy, constraint::OccBinConstraint;
-                    shock_path=..., n_periods=size(shock_path, 1), max_iter=100,
-                    curb_retrench=false, anticipated=false)
-ob   = occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint;
-                    shock_path=..., n_periods=size(shock_path, 1), max_iter=100,
-                    curb_retrench=false, anticipated=false)
-oirf = occbin_irf(econ::Economy, constraint, shock, horizon;
-                  shock_size=1.0, max_iter=100, curb_retrench=false,
-                  anticipated=false)
-```
-
-## Quick Start
-
-Simulate a contractionary demand shock (`-2.0` standard deviations) pushing the New Keynesian policy rate to the effective lower bound `:zlb => (i_nom[t] >= i_min) ⟂ :taylor`:
-
-```@example occbin_pg
 sh_zlb = zeros(60, 2)
 sh_zlb[1, 1] = -2.0
 ob_zlb = occbin_solve(nk_zlb, sh_zlb)
 report(ob_zlb)
-```
 
-Compute the corresponding linear versus piecewise-linear impulse response comparison over 25 quarters:
-
-```@example occbin_pg
 oirf_neg = irf(ob_zlb, 25; shock=:ε_d, shock_size=-2.0)
 report(oirf_neg)
 ```
@@ -109,12 +102,9 @@ Because the effective lower bound binds strictly on the downside, contractionary
 
 ```@example occbin_pg
 oirf_pos = irf(ob_zlb, 25; shock=:ε_d, shock_size=2.0)
+fig_sol = plot_result(ob_zlb)
+fig_irf = plot_result(oirf_neg)
 report(oirf_pos)
-```
-
-```julia
-plot_result(ob_zlb)
-plot_result(oirf_neg)
 ```
 
 ![OccBin piecewise-linear solution path](../assets/plots/occbin_solution.svg)
@@ -131,6 +121,7 @@ In normal times, monetary tightening leans against government spending shocks vi
 sh_g_norm = zeros(60, 2)
 sh_g_norm[1, 2] = 0.5
 ob_norm = occbin_solve(nk_zlb, sh_g_norm)
+report(ob_norm)
 
 sh_dg = zeros(60, 2)
 sh_dg[1, 1] = -2.0
@@ -139,12 +130,7 @@ ob_dg = occbin_solve(nk_zlb, sh_dg)
 report(ob_dg)
 ```
 
-Comparing the incremental output response per unit of government spending confirms the state-dependent multiplier: normal-times impact stimulus lies near `0.54`, whereas the impact multiplier at the effective lower bound exceeds `2.2`:
-
-```@example occbin_pg
-(ob_dg.piecewise_path[1, 1] - ob_zlb.piecewise_path[1, 1]) /
-    (ob_dg.piecewise_path[1, 6] - ob_zlb.piecewise_path[1, 6])
-```
+Comparing the incremental output response per unit of government spending (`(ob_dg.piecewise_path[1, 1] - ob_zlb.piecewise_path[1, 1]) / (ob_dg.piecewise_path[1, 6] - ob_zlb.piecewise_path[1, 6])`) confirms the state-dependent multiplier: normal-times impact stimulus lies near `0.54`, whereas the impact multiplier at the effective lower bound exceeds `2.2`.
 
 ### Two Simultaneous Constraints
 

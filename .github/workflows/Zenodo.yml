@@ -95,11 +95,11 @@ jobs:
               # 2. Strip badge image links (Zenodo's bleach sanitizer strips <img>, leaving empty <a>)
               md = re.sub(r'(?m)^\s*(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+\n?', "", md)
 
-              # 3. Strip GitHub-only "## Star History" and "## Quick Start" sections from Zenodo HTML
-              #    (GitHub's <a ...><picture> widgets, collapsed <details> workflows, and <picture>
-              #    figures would otherwise leak raw markdown/code dumps where bleach strips tags)
+              # 3. Strip the entire "## Quick Start" section from the Zenodo description HTML
+              #    (GitHub's collapsed <details> workflows and <picture> figures would otherwise
+              #    expand into long raw code/console dumps on Zenodo where bleach strips both tags)
               md = re.sub(
-                  r'(?ms)^##\s+(?:Quick\s+Start|Star\s+History)\b[^\n]*\n.*?(?=^##\s+|\Z)',
+                  r'(?ms)^##\s+Quick\s+Start\b[^\n]*\n.*?(?=^##\s+|\Z)',
                   "",
                   md,
               )

@@ -2,24 +2,6 @@
 
 Every fitted model, test result, data container, and econometric method symbol in **MacroEconometricModels.jl** carries programmatic academic citations accessible at runtime through `refs` [sims1980](@cite), [johansen1991](@cite). This page documents instance and symbol dispatch for `refs`, variant-aware citation resolution across estimation options, and the four canonical output formats (`:text`, `:latex`, `:bibtex`, and `:html`).
 
-```@setup inf_refs
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202615)
-
-# Empirical Danish money-demand dataset for VAR + Johansen cointegration citations
-den = load_example(:denmark)
-joh = test_johansen(den[:, ["LRM", "LRY", "IBO", "IDE"]], 2)
-
-# Stationary US monetary panel for VAR(2) instance citations
-mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-var_m = estimate_var(mp, 2)
-
-# Grunfeld panel for method-sensitive panel regression citations (FE vs RE)
-grun = load_example(:grunfeld)
-fe_m = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:fe)
-re_m = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
-```
-
 ## Syntax
 
 ```julia
@@ -40,12 +22,18 @@ refs(io::IO, keys::Vector{Symbol}; format=get_display_backend())
 Emit AEA-formatted plain-text references directly from a fitted `VARModel`:
 
 ```@example inf_refs
+using MacroEconometricModels, DataFrames
+
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+var_m = estimate_var(mp, 2)
 refs(var_m; format=:text)
 ```
 
 Print BibTeX entries for the Johansen cointegration test result ready to paste into a `.bib` file:
 
 ```@example inf_refs
+den = load_example(:denmark)
+joh = test_johansen(den[:, ["LRM", "LRY", "IBO", "IDE"]], 2)
 refs(joh; format=:bibtex)
 ```
 
@@ -75,6 +63,8 @@ where:
 Model instances inspect their own fitted configuration before resolving references. Comparing `refs(fe_m)` against `refs(re_m)` on the Grunfeld investment panel shows that random-effects estimation automatically appends the correlated random-effects literature alongside the baseline panel references:
 
 ```@example inf_refs
+grun = load_example(:grunfeld)
+re_m = estimate_panel_reg(grun, :invest, [:value, :capital]; model=:re)
 refs(re_m; format=:text)
 ```
 
@@ -93,13 +83,13 @@ txt_out = sprint(io -> refs(io, var_m; format=:text))
 tex_out = sprint(io -> refs(io, var_m; format=:latex))
 bib_out = sprint(io -> refs(io, var_m; format=:bibtex))
 htm_out = sprint(io -> refs(io, var_m; format=:html))
-DataFrame(Format = [":text", ":latex", ":bibtex", ":html"],
-          Marker_Found = [occursin("DOI:", txt_out),
-                          occursin("\\bibitem{", tex_out),
-                          occursin("@article{", bib_out) || occursin("@book{", bib_out),
-                          occursin("<em>", htm_out)],
-          Bytes = [ncodeunits(txt_out), ncodeunits(tex_out),
-                   ncodeunits(bib_out), ncodeunits(htm_out)])
+report(DataFrame(Format = [":text", ":latex", ":bibtex", ":html"],
+                 Marker_Found = [occursin("DOI:", txt_out),
+                                 occursin("\\bibitem{", tex_out),
+                                 occursin("@article{", bib_out) || occursin("@book{", bib_out),
+                                 occursin("<em>", htm_out)],
+                 Bytes = [ncodeunits(txt_out), ncodeunits(tex_out),
+                          ncodeunits(bib_out), ncodeunits(htm_out)]))
 ```
 
 ### Dataset Source Citations

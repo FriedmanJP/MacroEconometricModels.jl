@@ -4537,7 +4537,7 @@ function smoother(prob::EstimationProblem; theta::AbstractVector{<:Real}=prob.th
     _, sol, comp = _solve_problem_at_theta(prob, theta)
     data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
     sm = _dsge_smoother_core(comp.state_space, Matrix{Float64}(data_eff))
-    sm_dts = isempty(prob.dates) ? nothing : prob.dates
+    sm_dts = (prob.dates === nothing || isempty(prob.dates)) ? nothing : prob.dates
     sm = _attach_dates(sm, _coerce_model_dates(sm_dts; len=size(data_eff, 2)))
     if sol isa SimsKalmanSolution
         n_x = size(sol.problem.A, 1)

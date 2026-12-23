@@ -23,8 +23,11 @@ si     = test_sufficient_information(model, X_panel; r_max=4, p_f=4)
 
 ## Quick Start
 
-```@setup svarma_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Estimate a strong non-Gaussian SVARMA(1, 1) model via two-step instrumental-variable GMM (`method=:gmm`) on quarterly US nonfarm business labor productivity (`OPHNFB`) and real GDP (`GDPC1`) growth from `FRED-QD` [lippi_reichlin1994, mccracken_ng2020](@cite):
+
+```@example svarma_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260417)
 qd = load_example(:fred_qd)
 # Lippi-Reichlin labor productivity and real GDP growth (1960Q1 to 2019Q4, T = 240)
@@ -32,20 +35,6 @@ prod_vars = ["OPHNFB", "GDPC1"]
 prod_ts = extract_balanced(apply_tcode(qd[:, prod_vars])["1960Q1" => "2019Q4", :])
 Y_prod = 400.0 .* to_matrix(prod_ts)
 
-# Broader FRED-QD macro panel aligned to mp_shocks (1969Q1 to 2007Q4, T = 156)
-mp = load_example(:mp_shocks)
-mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr"]]
-var_mp = estimate_var(mp_sub, 2)
-info_vars = [
-    "PCECC96", "GPDIC1", "INDPRO", "PAYEMS", "UNRATE", "HOUST",
-    "CPIAUCSL", "PCECTPI", "GS1", "GS10", "T5YFFM", "M2REAL",
-]
-X_info = to_matrix(apply_tcode(qd[:, info_vars])["1969Q1" => "2007Q4", :])
-```
-
-Estimate a strong non-Gaussian SVARMA(1, 1) model via two-step instrumental-variable GMM (`method=:gmm`) on quarterly US nonfarm business labor productivity (`OPHNFB`) and real GDP (`GDPC1`) growth from `FRED-QD` [lippi_reichlin1994, mccracken_ng2020](@cite):
-
-```@example svarma_page
 svarma_gmm = estimate_svarma(Y_prod, 1, 1; method=:gmm, max_iter=200,
                              varnames=["Productivity", "Output"],
                              shock_names=["Technology", "Demand"], rng=rng)
@@ -79,7 +68,7 @@ where:
 
 ### Pseudo-Maximum Likelihood Across Blaschke Regimes
 
-With `method=:pml` (default), `estimate_svarma` initializes from the two-step 2SLS-GMM estimator, enumerates second-order-equivalent Blaschke root configurations via `blaschke_representations`, and maximizes the GMR Student-``t`` pseudo-log-likelihood across basins to select the unique root regime supported by higher-order shock dynamics:
+With `method=:pml` (default), `estimate_svarma` initializes from the two-step 2SLS-GMM estimator, enumerates second-order-equivalent Blaschke root configurations via `blaschke_representations`, and maximizes the GMR Student-``t`` pseudo-log-likelihood across basins to select the unique root regime supported by higher-order shock dynamics. Passing the fitted `SVARMAModel` to `irf` traces out structural impulse responses under the estimated fundamental or non-fundamental MA polynomial:
 
 ```@example svarma_page
 svarma_pml = estimate_svarma(Y_prod, 1, 1; method=:pml,
@@ -88,11 +77,7 @@ svarma_pml = estimate_svarma(Y_prod, 1, 1; method=:pml,
                              varnames=["Productivity", "Output"],
                              shock_names=["Technology", "Demand"], rng=rng)
 report(svarma_pml)
-```
 
-Passing the fitted `SVARMAModel` to `irf` traces out structural impulse responses under the estimated fundamental or non-fundamental MA polynomial:
-
-```@example svarma_page
 ir_ma = irf(svarma_pml, 12)
 report(ir_ma)
 ```
@@ -112,6 +97,15 @@ report(ft_res)
 Complementing the higher-moment test, `test_sufficient_information` implements the [forni_gambetti2014](@citet) orthogonality test checking whether principal components extracted from a 12-series `FRED-QD` macroeconomic panel Granger-cause the residuals of a three-variable US monetary VAR (`ygap`, `infl`, `ffr`, 1969Q1–2007Q4):
 
 ```@example svarma_page
+mp = load_example(:mp_shocks)
+mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr"]]
+var_mp = estimate_var(mp_sub, 2)
+# Broader FRED-QD macro panel aligned to mp_shocks (1969Q1 to 2007Q4, T = 156)
+info_vars = [
+    "PCECC96", "GPDIC1", "INDPRO", "PAYEMS", "UNRATE", "HOUST",
+    "CPIAUCSL", "PCECTPI", "GS1", "GS10", "T5YFFM", "M2REAL",
+]
+X_info = to_matrix(apply_tcode(qd[:, info_vars])["1969Q1" => "2007Q4", :])
 si_res = test_sufficient_information(var_mp, X_info; r_max=3, p_f=2)
 report(si_res)
 ```

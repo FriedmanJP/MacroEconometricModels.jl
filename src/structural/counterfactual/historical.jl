@@ -601,18 +601,18 @@ function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
         sims = Array{T,3}(undef, n_d, n_v, nd_tot)
         keep = fill(false, nd_tot)
         _parallel_for(nd_tot) do d
-            lrng = Random.Xoshiro(draw_seeds[d])
-            d_ce = nd_ce == 0 ? 0 : (nd_ce == nd_tot ? d : rand(lrng, 1:nd_ce))
+            local_rng = Random.Xoshiro(draw_seeds[d])
+            d_ce = nd_ce == 0 ? 0 : (nd_ce == nd_tot ? d : rand(local_rng, 1:nd_ce))
             ce_d = d_ce == 0 ? ce_eff :
                    PolicyCausalEffects{T}(ce_eff.outcomes, ce_eff.instruments,
                                           [Matrix{T}(@view(ce_eff.Theta_x_draws[i][:, :, d_ce])) for i in eachindex(ce_eff.outcomes)],
                                           [Matrix{T}(@view(ce_eff.Theta_z_draws[k][:, :, d_ce])) for k in eachindex(ce_eff.instruments)],
                                           nothing, nothing, H, ce_eff.shock_labels, ce_eff.source)
             B_d = if nd_bvar > 0
-                d_b = nd_bvar == nd_tot ? d : rand(lrng, 1:nd_bvar)
+                d_b = nd_bvar == nd_tot ? d : rand(local_rng, 1:nd_bvar)
                 Matrix{T}(@view((m::BVARPosterior{T}).B_draws[d_b, :, :]))
             elseif nd_boot > 0
-                d_b = nd_boot == nd_tot ? d : rand(lrng, 1:nd_boot)
+                d_b = nd_boot == nd_tot ? d : rand(local_rng, 1:nd_boot)
                 B_boot_draws[d_b]
             else
                 B_pt

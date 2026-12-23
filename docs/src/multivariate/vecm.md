@@ -26,16 +26,14 @@ fc    = forecast(vecm, h; ci_method=:none, n_boot=500, conf_level=0.68,
 
 ## Quick Start
 
-```@setup vecm_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260407)
-den = load_example(:denmark)
-den_md = den[:, ["LRM", "LRY", "IBO", "IDE"]]
-```
-
 Estimate a 2-lag Johansen VECM with cointegrating rank ``r = 1`` on the canonical Danish money-demand dataset (`LRM`, `LRY`, `IBO`, `IDE`, 1974Q1–1987Q3) of [johansen_juselius1990](@citet) and inspect the cointegrating vector and adjustment loadings:
 
 ```@example vecm_page
+using MacroEconometricModels, Random
+
+rng = Xoshiro(20260407)
+den = load_example(:denmark)
+den_md = den[:, ["LRM", "LRY", "IBO", "IDE"]]
 vecm_fit = estimate_vecm(den_md, 2; rank=1, deterministic=:constant)
 report(vecm_fit)
 ```
@@ -72,9 +70,7 @@ Johansen likelihood-ratio tests evaluate linear hypotheses on the cointegrating 
 ```@example vecm_page
 we_lry = test_weak_exogeneity(vecm_fit, "LRY")
 report(we_lry)
-```
 
-```@example vecm_page
 # Test unit income elasticity: beta_LRM + beta_LRY = 0 (LRM - LRY stationary with spreads)
 H_unit = [1.0 0.0 0.0; -1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
 br_unit = test_beta_restriction(vecm_fit, H_unit)
@@ -101,6 +97,9 @@ Forecasting directly from `VECMModel` iterates the error-correction recursion in
 ```@example vecm_page
 fc_vecm = forecast(vecm_fit, 8; ci_method=:bootstrap, n_boot=100,
                    conf_level=0.68, rng=rng)
+fv_vecm = fevd(vecm_fit, 20)
+fig_fc = plot_result(fc_vecm)
+fig_fevd = plot_result(fv_vecm)
 report(fc_vecm)
 ```
 

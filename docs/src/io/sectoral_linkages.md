@@ -2,12 +2,6 @@
 
 Structural linkage metrics identify economically central industries, bottleneck suppliers, and granular concentration risk in inter-industry production networks [rasmussen1956](@cite), [hirschman1958](@cite), [gabaix2011](@cite). This page documents Rasmussen backward and forward dispersion indices (`io_linkages`, `key_sectors`), the Dietzenbacher–Lahr hypothetical extraction taxonomy (`hypothetical_extraction`), and network topology diagnostics including Domar weights, Herfindahl concentration, and average propagation lengths (`io_network_stats`) on the bundled 15-sector US Bureau of Economic Analysis (BEA) 2022 accounts [bea_io2024](@cite).
 
-```@setup io_link
-using MacroEconometricModels
-
-io = load_example(:bea_io)
-```
-
 ## Syntax
 
 ```julia
@@ -28,6 +22,9 @@ ns = io_network_stats(io)
 Classify all 15 US BEA industries (`load_example(:bea_io)`) into Rasmussen linkage quadrants:
 
 ```@example io_link
+using MacroEconometricModels
+
+io = load_example(:bea_io)
 lk = io_linkages(io; forward=:ghosh)
 report(lk)
 ```
@@ -43,6 +40,7 @@ Compute Domar weights, Herfindahl concentration, upstreamness, downstreamness, a
 
 ```@example io_link
 ns = io_network_stats(io)
+fig_link = plot_result(lk)
 report(ns)
 ```
 
@@ -103,6 +101,7 @@ report(ex_fwd)
 
 ```@example io_link
 ex_part = hypothetical_extraction(io, "Utilities"; mode=:partial, share=0.5)
+fig_net = plot_result(ns)
 report(ex_part)
 ```
 

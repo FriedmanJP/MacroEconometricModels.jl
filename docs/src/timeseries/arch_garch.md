@@ -2,16 +2,6 @@
 
 Autoregressive conditional heteroskedasticity (ARCH) and generalized ARCH (GARCH) models capture volatility clustering, time-varying return variance, and fat-tailed conditional shock distributions in financial and macroeconomic return series. This page documents [`estimate_arch`](@ref), [`estimate_garch`](@ref), multi-step variance forecasting ([`forecast`](@ref)), news impact evaluation ([`news_impact_curve`](@ref)), and volatility adequacy diagnostics ([`test_sign_bias`](@ref), [`test_nyblom`](@ref), [`test_arch_lm`](@ref), [`test_ljung_box_squared`](@ref)).
 
-```@setup std_garch
-using MacroEconometricModels, Random, Statistics
-
-# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
-frb = load_example(:frb_daily)
-r_dts = dates(frb)[2:end]
-r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))   # USD/EUR daily log returns (%)
-r_jpy = 100.0 .* diff(log.(frb[:, "DEXJPUS"]))   # JPY/USD daily log returns (%)
-```
-
 ## Syntax
 
 ```julia
@@ -39,16 +29,19 @@ Both [`estimate_arch`](@ref) and [`estimate_garch`](@ref) accept any real `Abstr
 
 ## Quick Start
 
-Estimate a Gaussian `GARCH(1, 1)` model on daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) and display its parameter table, Bollerslev-Wooldridge QML standard errors, persistence, and half-life:
+Estimate a Gaussian `GARCH(1, 1)` model on daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite), display its parameter table and Bollerslev-Wooldridge QML standard errors, and generate a 10-step-ahead conditional variance forecast fan using reproducible Monte Carlo paths:
 
 ```@example std_garch
+using MacroEconometricModels, Random
+
+# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
+frb = load_example(:frb_daily)
+r_dts = dates(frb)[2:end]
+r_eur = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))   # USD/EUR daily log returns (%)
+
 g11 = estimate_garch(r_eur, 1, 1; dates=r_dts)
 report(g11)
-```
 
-Generate a 10-step-ahead conditional variance forecast fan using reproducible Monte Carlo paths:
-
-```@example std_garch
 fc_g11 = forecast(g11, 10; n_sim=1000, rng=Xoshiro(102))
 report(fc_g11)
 ```
@@ -78,6 +71,7 @@ Fitting an `ARCH(1)` specification via [`estimate_arch`](@ref) on daily USD/EUR 
 
 ```@example std_garch
 m_arch = estimate_arch(r_eur, 1; dates=r_dts)
+fig_garch = plot_result(g11)
 report(m_arch)
 ```
 
@@ -89,7 +83,9 @@ report(m_arch)
 Major exchange-rate returns routinely exhibit excess kurtosis even after accounting for GARCH clustering—the daily JPY/USD series in `:frb_daily` displays sharp carry-trade unwinds and intervention episodes. Fitting [`estimate_garch`](@ref) with `dist=:student_t` on `r_jpy` estimates the degrees-of-freedom parameter ``\nu`` jointly with ``(\mu, \omega, \alpha, \beta)``:
 
 ```@example std_garch
+r_jpy = 100.0 .* diff(log.(frb[:, "DEXJPUS"]))   # JPY/USD daily log returns (%)
 g11_t = estimate_garch(r_jpy, 1, 1; dist=:student_t, dates=r_dts)
+fig_fc = plot_result(fc_g11; history=g11.conditional_variance)
 report(g11_t)
 ```
 
@@ -103,9 +99,7 @@ After estimating `g11`, Engle-Ng sign-bias testing ([`test_sign_bias`](@ref)) [e
 ```@example std_garch
 sb_res = test_sign_bias(g11)
 report(sb_res)
-```
 
-```@example std_garch
 ny_res = test_nyblom(g11)
 report(ny_res)
 ```

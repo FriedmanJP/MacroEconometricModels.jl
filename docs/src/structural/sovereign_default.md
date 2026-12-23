@@ -2,11 +2,6 @@
 
 Endogenous default-risk bond pricing models explain countercyclical emerging-market sovereign spreads, procyclical borrowing, sudden stops, and the debt-dilution tradeoffs of long-maturity sovereign bonds [eaton_gersovitz1981, arellano2008, hatchondo_martinez2009, chatterjee_eyigungor2012](@cite). **MacroEconometricModels.jl** implements Markov-perfect sovereign default equilibria as an open-world `AbstractBlock` plug-in (`EndogenousPricingBlock`) with modular default output costs (`AbstractDefaultCost`), modular international lender pricing kernels (`AbstractLenderKernel`), four numerical backends (`:discrete`, `:interpolated`, `:chatterjee_eyigungor`, `:taste_shocks`), thread-count-invariant simulation (`simulate`), and ergodic macro diagnostics (`Presets.arellano_2008`, `Presets.chatterjee_eyigungor_2012`, and `Presets.hatchondo_martinez_2009` offer pre-packaged convenience equivalents).
 
-```@setup sov_doc
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(2026)
-```
-
 ## Syntax
 
 ```julia
@@ -40,9 +35,10 @@ ev  = default_event_study(sol; pre_window=12, post_window=8, T_sim=50_000,
 
 ## Quick Start
 
-Declare the Arellano (2008) one-period sovereign default economy [arellano2008](@cite) transparently with `EndogenousPricingBlock`, `ArellanoCost`, `RiskNeutralLender`, and `Economy`, then solve and report the equilibrium table:
+Declare the Arellano (2008) one-period sovereign default economy [arellano2008](@cite) transparently with `EndogenousPricingBlock`, `ArellanoCost`, `RiskNeutralLender`, and `Economy`, report the equilibrium table, and compute simulated ergodic moments—annualized default frequency, spread mean and volatility, debt-to-GDP ratio, and countercyclical spread and trade-balance correlations:
 
 ```@example sov_doc
+using MacroEconometricModels
 raw_y = tauchen(0.945, 0.025, 15; m=3.0, sigma_is=:innovation)
 mean_y = sum(raw_y.stationary_dist .* exp.(raw_y.states))
 sov_ar = EndogenousPricingBlock(;
@@ -51,15 +47,9 @@ sov_ar = EndogenousPricingBlock(;
     theta_reentry=0.282, delta=1.0, coupon=0.0, recovery=0.0,
     default_cost=ArellanoCost(; y_hat_fraction=0.969, mean_y=mean_y),
     lender=RiskNeutralLender(0.017), mode=:discrete, tol=1e-6, max_iter=500)
-econ_ar = Economy(sov_ar; name=:arellano_2008,
-    metadata=Pair{Symbol,Any}[:ge_exogenous => Dict(:r_f => 0.017)])
+econ_ar = Economy(sov_ar; name=:arellano_2008, exogenous=(r_f=0.017,))
 sol_ar = solve(econ_ar)
 report(sol_ar)
-```
-
-Compute simulated ergodic moments—annualized default frequency, spread mean and volatility, debt-to-GDP ratio, and countercyclical spread and trade-balance correlations:
-
-```@example sov_doc
 mom_ar = sovereign_moments(sol_ar; T_sim=5_000, burnin=500, n_paths=2, seed=42)
 report(mom_ar)
 ```
@@ -99,9 +89,6 @@ The sovereign issuance revenue schedule ``R(b', y) = -q(b', y) b'`` peaks at the
 ```@example sov_doc
 lc_ar = debt_laffer_curve(sol_ar)
 report(lc_ar)
-```
-
-```@example sov_doc
 ev_ar = default_event_study(sol_ar; pre_window=8, post_window=4,
                             T_sim=15_000, burnin=500, seed=42)
 report(ev_ar)
@@ -126,7 +113,7 @@ bank_blk = @block DomesticBank begin
     end
 end
 econ_bank = Economy(sov_open, bank_blk; name=:sovereign_bank,
-    metadata=Pair{Symbol,Any}[:ge_exogenous => Dict(:r_f => 0.017)])
+    exogenous=(r_f=0.017,))
 ss_bank = steady_state(econ_bank)
 rf_shock = [0.017 + 0.008 * 0.7^(t - 1) for t in 1:8]
 tr_bank = transition(econ_bank, Dict(:r_f => rf_shock); ss=ss_bank, n_periods=8)
@@ -146,7 +133,7 @@ sov_ce = EndogenousPricingBlock(;
     mode=:taste_shocks, sigma_b=0.008, sigma_d=0.008, damping=0.50,
     max_iter=500, tol=1e-5)
 econ_ce = Economy(sov_ce; name=:chatterjee_eyigungor_2012,
-    metadata=Pair{Symbol,Any}[:ge_exogenous => Dict(:r_f => 0.01)])
+    exogenous=(r_f=0.01,))
 sol_ce = solve(econ_ce)
 report(sol_ce)
 ```

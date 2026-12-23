@@ -2,20 +2,6 @@
 
 Single-equation cointegration testing assesses whether a designated dependent variable ``y_t`` shares a stationary long-run linear relation with ``k`` integrated regressors ``X_t``. This page documents residual-based tests under the null of no cointegration (`test_engle_granger`, `test_phillips_ouliaris`) alongside confirmatory tests under the reverse null of genuine, parameter-stable cointegration (`test_hansen_instability`, `test_park_added`).
 
-```@setup residual_cointegration
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202622)
-
-den = load_example(:denmark)
-y_lrm = to_vector(den, "LRM")
-X_den = hcat(to_vector(den, "LRY"),
-             to_vector(den, "IBO"),
-             to_vector(den, "IDE"))
-
-# FMOLS cointegrating regression for confirmatory null-of-cointegration tests
-cm_den = estimate_cointreg(y_lrm, X_den; method=:fmols, trend=:const)
-```
-
 ## Syntax
 
 ```julia
@@ -32,25 +18,22 @@ r_pk = test_park_added(m::CointRegModel; q_add=2, kernel=:bartlett, bandwidth=:a
 
 ## Quick Start
 
-Test for a long-run Danish money-demand equilibrium (`LRM` on `LRY`, `IBO`, and `IDE` from `:denmark`) using the parametric Engle–Granger two-step test:
+Test for a long-run Danish money-demand equilibrium (`LRM` on `LRY`, `IBO`, and `IDE` from `:denmark`) using the parametric Engle–Granger two-step test, cross-check with the semiparametric Phillips–Ouliaris ``\hat{Z}_t`` and ``\hat{Z}_\alpha`` statistics, and confirm parameter stability of the FMOLS cointegrating vector with `test_hansen_instability`:
 
 ```@example residual_cointegration
-r_eg = test_engle_granger(y_lrm, X_den; trend=:constant, lags=:aic)
-report(r_eg)
-```
+using MacroEconometricModels
 
-Cross-check with the semiparametric Phillips–Ouliaris ``\hat{Z}_t`` and ``\hat{Z}_\alpha`` statistics:
+den = load_example(:denmark)
+y_lrm = to_vector(den, "LRM")
+X_den = hcat(to_vector(den, "LRY"),
+             to_vector(den, "IBO"),
+             to_vector(den, "IDE"))
 
-```@example residual_cointegration
-r_po = test_phillips_ouliaris(y_lrm, X_den; trend=:constant, kernel=:bartlett)
-report(r_po)
-```
+report(test_engle_granger(y_lrm, X_den; trend=:constant, lags=:aic))
+report(test_phillips_ouliaris(y_lrm, X_den; trend=:constant, kernel=:bartlett))
 
-Confirm parameter stability of the FMOLS cointegrating vector under the reverse null of genuine cointegration with `test_hansen_instability`:
-
-```@example residual_cointegration
-r_hc = test_hansen_instability(cm_den)
-report(r_hc)
+cm_den = estimate_cointreg(y_lrm, X_den; method=:fmols, trend=:const)
+report(test_hansen_instability(cm_den))
 ```
 
 ## Model Specification

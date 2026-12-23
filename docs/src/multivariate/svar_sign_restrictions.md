@@ -38,17 +38,15 @@ st_lo, st_hi = sup_t_band(s_set; conf_level=0.68)
 
 ## Quick Start
 
-```@setup svar_sign_page
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
+Identify a contractionary US monetary policy shock ordered first under the RWZ rank-and-order convention on the quarterly monetary VAR from [mckay_wolf2023](@citet) by requiring a zero contemporaneous impact on the output gap (`ygap`), a rise in the federal funds rate (`ffr`), and a decline in inflation (`infl`) on impact and at horizon 1:
+
+```@example svar_sign_page
+using MacroEconometricModels, Random
+
 rng = Xoshiro(20260411)
 mp = load_example(:mp_shocks)
 us_mp = dropna(mp[:, ["ygap", "infl", "ffr"]])
 var_fit = estimate_var(us_mp, 2)
-```
-
-Identify a contractionary US monetary policy shock ordered first under the RWZ rank-and-order convention on the quarterly monetary VAR from [mckay_wolf2023](@citet) by requiring a zero contemporaneous impact on the output gap (`ygap`), a rise in the federal funds rate (`ffr`), and a decline in inflation (`infl`) on impact and at horizon 1:
-
-```@example svar_sign_page
 rest_mp = SVARRestrictions(3;
     zeros=[zero_restriction(1, 1; horizon=0)],
     signs=[sign_restriction(3, 1, :positive; horizons=0:1),
@@ -87,6 +85,9 @@ s_set = identify_sign(var_fit, sign_check, 12;
                       max_draws=400, store_all=true,
                       shock_names=["Monetary", "Other 1", "Other 2"],
                       rng=rng)
+fig_irf = plot_result(s_set)
+fig_band = plot_result(s_set; view=:joint)
+fig_mt = plot_result(s_set; view=:median_target)
 report(s_set)
 ```
 

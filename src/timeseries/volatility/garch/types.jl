@@ -381,6 +381,19 @@ GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
                        variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
                        method, converged, iterations, param_vcov, nothing)
 
+GARCHMIDASModel(y::Vector{T}, x_lf::Vector{T}, mu::T, alpha::T, beta::T, m_const::T,
+                theta::T, w::T, weights::Vector{T}, tau::Vector{T}, g::Vector{T},
+                conditional_variance::Vector{T}, ret_idx::Vector{Int},
+                residuals::Vector{T}, standardized_residuals::Vector{T},
+                variance_ratio::T, K::Int, m::Int, n_blocks::Int, rv::Symbol,
+                span::Symbol, loglik::T, aic::T, bic::T, method::Symbol,
+                converged::Bool, iterations::Int,
+                param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                       conditional_variance, ret_idx, residuals, standardized_residuals,
+                       variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                       method, converged, iterations, param_vcov, nothing)
+
 """
     GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
 
@@ -403,6 +416,10 @@ struct GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
 end
 
 GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon) where {T<:AbstractFloat} =
+    GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon, nothing)
+
+GARCHMIDASForecast(forecast::Vector{T}, long_run::Vector{T}, short_run::Vector{T},
+                   horizon::Int) where {T<:AbstractFloat} =
     GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon, nothing)
 
 point_forecast(fc::GARCHMIDASForecast) = fc.forecast
@@ -520,6 +537,18 @@ FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
                     truncation, n_neg_lambda, method, converged, iterations,
                     param_vcov, nothing)
 
+FIGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, phi::Vector{T},
+             beta::Vector{T}, d::T, lambda::Vector{T},
+             conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+             residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+             truncation::Int, n_neg_lambda::Int, method::Symbol,
+             converged::Bool, iterations::Int,
+             param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                    standardized_residuals, residuals, fitted, loglik, aic, bic,
+                    truncation, n_neg_lambda, method, converged, iterations,
+                    param_vcov, nothing)
+
 """
     FIEGARCHModel{T} <: AbstractVolatilityModel
 
@@ -595,6 +624,17 @@ FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
                  conditional_variance, standardized_residuals, residuals, fitted,
                  loglik, aic, bic, truncation, method, converged, iterations,
                  param_vcov) where {T<:AbstractFloat} =
+    FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                     conditional_variance, standardized_residuals, residuals, fitted,
+                     loglik, aic, bic, truncation, method, converged, iterations,
+                     param_vcov, nothing)
+
+FIEGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, theta::T, gamma::T,
+              phi::Vector{T}, beta::Vector{T}, d::T, psi::Vector{T},
+              conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+              residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+              truncation::Int, method::Symbol, converged::Bool, iterations::Int,
+              param_vcov::Matrix{T}) where {T<:AbstractFloat} =
     FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
                      conditional_variance, standardized_residuals, residuals, fitted,
                      loglik, aic, bic, truncation, method, converged, iterations,
@@ -1192,6 +1232,18 @@ APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
                    conditional_variance, standardized_residuals, residuals, fitted,
                    loglik, aic, bic, fixed_delta, fixed_gamma, n_params,
                    method, converged, iterations, param_vcov, nothing)
+
+APARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T, alpha::Vector{T},
+            gamma::Vector{T}, beta::Vector{T}, delta::T, sigma_delta::Vector{T},
+            conditional_variance::Vector{T}, standardized_residuals::Vector{T},
+            residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+            fixed_delta::Bool, fixed_gamma::Bool, n_params::Int, method::Symbol,
+            converged::Bool, iterations::Int,
+            param_vcov::Matrix{T}) where {T<:AbstractFloat} =
+    APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, fixed_delta, fixed_gamma, n_params, method,
+                   converged, iterations, param_vcov, nothing)
 
 # -----------------------------------------------------------------------------
 # Accessors

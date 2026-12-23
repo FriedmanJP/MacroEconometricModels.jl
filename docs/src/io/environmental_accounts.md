@@ -2,13 +2,6 @@
 
 Environmentally extended input-output (EEIO) tables attach physical satellite accounts—such as greenhouse gas emissions, energy use, water withdrawals, or labor hours—to column-oriented `IOData` containers to measure embodied supply-chain footprints [leontief1936](@cite), [miller_blair_2009](@cite). This page documents satellite attachment (`add_extension!`, `IOExtension`), direct stressor intensities (`intensities`), total consumption-based multipliers (`emission_multipliers`), and sectoral or regional production-versus-consumption footprints (`io_footprint`, `FootprintResult`, `RegionalFootprintResult`) using the bundled US BEA 2022 accounts (`:bea_io`) [bea_io2024](@cite) and the 5-region × 6-sector global WIOD 2009 MRIO table (`:wiod_mrio`) [timmer_etal2015](@cite).
 
-```@setup io_env
-using MacroEconometricModels
-
-io = load_example(:bea_io)
-mrio = load_example(:wiod_mrio)
-```
-
 ## Syntax
 
 ```julia
@@ -32,6 +25,9 @@ imp = io_impact(io, dy; kind=name, closed=false)
 Compute the consumption-based US carbon footprint from the bundled EPA `"CO2"` satellite account on `load_example(:bea_io)`:
 
 ```@example io_env
+using MacroEconometricModels
+
+io = load_example(:bea_io)
 fp_co2 = io_footprint(io, "CO2"; by=:sector)
 report(fp_co2)
 ```
@@ -39,6 +35,7 @@ report(fp_co2)
 Compare territorial (production-based) versus consumption-based carbon accounts across `USA`, `CHN`, `EUR`, `JPN`, and `ROW` on `load_example(:wiod_mrio)`:
 
 ```@example io_env
+mrio = load_example(:wiod_mrio)
 rfp_global = io_footprint(mrio, "CO2"; by=:region)
 report(rfp_global)
 ```
@@ -90,6 +87,7 @@ add_extension!(io_multi, "sustainability", F_both;
 S_both = intensities(io_multi, "sustainability")
 M_both = emission_multipliers(io_multi, "sustainability")
 @assert all(M_both .>= S_both .- 1e-12)
+fig = plot_result(rfp_global)
 report(io_footprint(io_multi, "sustainability"; by=:sector))
 ```
 

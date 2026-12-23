@@ -30,26 +30,17 @@ check   = reproduce(ir, model)
 
 ## Quick Start
 
-```@setup irf_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202618)
+Compute Cholesky-identified impulse responses with seeded bootstrap confidence bands on a quarterly US monetary VAR(4) (1969Q1–2007Q4):
 
+```@example irf_ex
+using MacroEconometricModels, Random
+
+rng = Xoshiro(202618)
 mp = load_example(:mp_shocks)
 Y_us = mp.data[37:192, 1:3]
 var_names = ["ygap", "infl", "ffr"]
 m_var = estimate_var(Y_us, 4; varnames=var_names)
 
-post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
-                          hyper=MinnesotaHyperparameters(; tau=2.0),
-                          varnames=var_names, rng=rng)
-
-dk = load_example(:denmark)
-m_vecm = estimate_vecm(dk.data[:, 1:3], 2; rank=1, varnames=["LRM", "LRY", "LPY"])
-```
-
-Compute Cholesky-identified impulse responses with seeded bootstrap confidence bands on a quarterly US monetary VAR(4) (1969Q1–2007Q4):
-
-```@example irf_ex
 ir_var = irf(m_var, 12; method=:cholesky, ci_method=:bootstrap, n_boot=40, seed=101)
 report(ir_var)
 ```
@@ -57,6 +48,10 @@ report(ir_var)
 Compute posterior impulse responses from a Minnesota-prior Bayesian VAR on the same sample:
 
 ```@example irf_ex
+post_bvar = estimate_bvar(Y_us, 4; n_draws=60, prior=:minnesota,
+                          hyper=MinnesotaHyperparameters(; tau=2.0),
+                          varnames=var_names, rng=rng)
+
 ir_bvar = irf(post_bvar, 12; method=:cholesky, quantiles=[0.16, 0.5, 0.84])
 report(ir_bvar)
 ```
@@ -89,6 +84,7 @@ Frequentist uncertainty bands support recursive-design residual resampling (`ci_
 ir_bc = irf(m_var, 12; method=:cholesky, ci_method=:bootstrap,
             bootstrap=:wild, wild_dist=:rademacher,
             bias_correct=true, n_boot=30, bias_reps=20, seed=202)
+fig_irf_freq = plot_result(ir_bc)
 report(ir_bc)
 ```
 
@@ -104,6 +100,7 @@ Passing a [`BVARPosterior`](@ref) propagates parameter and covariance uncertaint
 ```@example irf_ex
 ir_bvar_med = irf(post_bvar, 12; method=:cholesky,
                   point_estimate=:median, quantiles=[0.05, 0.5, 0.95])
+fig_irf_bvar = plot_result(ir_bvar_med)
 report(ir_bvar_med)
 ```
 
@@ -130,6 +127,9 @@ For seeded frequentist bootstrap runs, `reproduce(ir_var, m_var)` re-executes th
 On a cointegrated [`VECMModel`](@ref), `irf(m_vecm, horizon; method=:svec)` maps the system into its Beveridge–Nelson permanent–transitory structural decomposition automatically:
 
 ```@example irf_ex
+dk = load_example(:denmark)
+m_vecm = estimate_vecm(dk.data[:, 1:3], 2; rank=1, varnames=["LRM", "LRY", "LPY"])
+
 ir_vecm = irf(m_vecm, 10; method=:svec)
 report(ir_vecm)
 ```

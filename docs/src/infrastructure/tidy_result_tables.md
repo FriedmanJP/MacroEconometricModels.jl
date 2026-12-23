@@ -2,22 +2,6 @@
 
 Programmatic result extraction turns every fitted model, hypothesis test, dynamic impulse response, forecast, and data container into unrounded column tables interoperable with `Tables.jl`, `DataFrames.jl`, and RFC-4180 CSV workflows [greene2018](@cite), [hamilton1994](@cite). This page documents `StatsAPI.coeftable` (`ModelCoefTable`), `coef_table`, direct `Tables.jl` conversion (`DataFrame(m)`), tidy long-format exports (`long_table`), pure-`Base` CSV export (`write_csv`), and unified `AbstractAnalysisResult` accessors (`point_estimate`, `has_uncertainty`, `uncertainty_bounds`).
 
-```@setup inf_tables
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-import MacroEconometricModels: Tables
-rng = Xoshiro(202614)
-
-# Empirical Grunfeld investment OLS model and US monetary VAR(2) with bootstrap IRF and FEVD
-grun = load_example(:grunfeld)
-grun_cs = CrossSectionData(to_matrix(grun); varnames=grun.varnames)
-reg_m = estimate_reg(grun_cs, :invest, [:value, :capital]; cov_type=:hc3)
-
-mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
-var_m = estimate_var(mp, 2)
-var_irf = irf(var_m, 8; ci_method=:bootstrap, n_boot=40, seed=2026)
-var_fevd = fevd(var_m, 8)
-```
-
 ## Syntax
 
 ```julia
@@ -41,6 +25,11 @@ bd = uncertainty_bounds(result)
 Extract a `StatsAPI` `ModelCoefTable` for the Grunfeld OLS regression at 95% confidence coverage and display it via `report`:
 
 ```@example inf_tables
+using MacroEconometricModels, DataFrames
+
+grun = load_example(:grunfeld)
+grun_cs = CrossSectionData(to_matrix(grun); varnames=grun.varnames)
+reg_m = estimate_reg(grun_cs, :invest, [:value, :capital]; cov_type=:hc3)
 ct95 = coeftable(reg_m; level=0.95)
 report(ct95)
 ```
@@ -48,13 +37,16 @@ report(ct95)
 Convert a multi-equation `VARModel` directly to a `DataFrame` with exact unrounded `Float64` estimates, standard errors, test statistics, p-values, and confidence bounds:
 
 ```@example inf_tables
-first(DataFrame(var_m), 6)
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+var_m = estimate_var(mp, 2)
+report(first(DataFrame(var_m), 6))
 ```
 
 Extract a tidy long-format `DataFrame` from a bootstrap `ImpulseResponse` with 0-based `horizon`, `variable`, `shock`, `value`, `lower`, and `upper` columns:
 
 ```@example inf_tables
-first(long_table(var_irf), 6)
+var_irf = irf(var_m, 8; ci_method=:bootstrap, n_boot=40, seed=2026)
+report(first(long_table(var_irf), 6))
 ```
 
 ## Model Specification
@@ -90,7 +82,8 @@ All single-shape models, data containers (`TimeSeriesData`, `PanelData`, `CrossS
 For example, passing `var_fevd` directly to `DataFrame` extracts the identical tidy table produced by `long_table(var_fevd)`:
 
 ```@example inf_tables
-first(DataFrame(var_fevd), 6)
+var_fevd = fevd(var_m, 8)
+report(first(DataFrame(var_fevd), 6))
 ```
 
 ### Pure-Base RFC-4180 CSV Export
@@ -98,13 +91,14 @@ first(DataFrame(var_fevd), 6)
 `write_csv(result, path)` exports any `Tables.jl`-compatible model, test, container, or `long_table`-backed array to RFC-4180 CSV using pure `Base` I/O (zero external CSV dependency), quoting cells with commas, double quotes, or line breaks and doubling embedded quotes (`""`):
 
 ```@example inf_tables
-mktempdir() do d
+csv_df = mktempdir() do d
     p_reg = write_csv(reg_m, joinpath(d, "grunfeld_ols.csv"))
     p_irf = write_csv(var_irf, joinpath(d, "monetary_irf.csv"))
     DataFrame(File = ["grunfeld_ols.csv", "monetary_irf.csv"],
               Header = [first(readlines(p_reg)), first(readlines(p_irf))],
               Rows = [length(readlines(p_reg)) - 1, length(readlines(p_irf)) - 1])
 end
+report(csv_df)
 ```
 
 ### Unified `AbstractAnalysisResult` Accessors
@@ -113,12 +107,12 @@ Generic post-estimation pipelines inspect point estimates and uncertainty bounds
 
 ```@example inf_tables
 lo, hi = uncertainty_bounds(var_irf)
-DataFrame(Result = ["ImpulseResponse (bootstrap)", "FEVD (point)"],
-          Point_Shape = [string(size(point_estimate(var_irf))),
-                         string(size(point_estimate(var_fevd)))],
-          Has_Uncertainty = [has_uncertainty(var_irf), has_uncertainty(var_fevd)],
-          Bounds_Shape = ["$(size(lo)) / $(size(hi))",
-                          string(uncertainty_bounds(var_fevd))])
+report(DataFrame(Result = ["ImpulseResponse (bootstrap)", "FEVD (point)"],
+                 Point_Shape = [string(size(point_estimate(var_irf))),
+                                string(size(point_estimate(var_fevd)))],
+                 Has_Uncertainty = [has_uncertainty(var_irf), has_uncertainty(var_fevd)],
+                 Bounds_Shape = ["$(size(lo)) / $(size(hi))",
+                                 string(uncertainty_bounds(var_fevd))]))
 ```
 
 ## Options

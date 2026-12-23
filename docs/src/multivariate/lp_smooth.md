@@ -27,28 +27,20 @@ comp  = compare_smooth_lp(Y, shock_var, horizon; lambda=1.0, lags=4)
 
 ## Quick Start
 
-```@setup lp_smooth
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202624)
+Estimate a penalized cubic B-spline local projection of standardized quarterly US macro responses (`ygap`, `infl`, `ffr`, `lpcom`) to a federal funds rate innovation over 10 quarters, and inspect the underlying cubic B-spline basis across horizons ``0:10``:
+
+```@example lp_smooth
+using MacroEconometricModels, Statistics
 
 mp = load_example(:mp_shocks)
 Y_raw = mp.data[37:192, 1:4]
 Y_us = (Y_raw .- mean(Y_raw; dims=1)) ./ std(Y_raw; dims=1)
 var_names = ["ygap", "infl", "ffr", "lpcom"]
-```
 
-Estimate a penalized cubic B-spline local projection of standardized quarterly US macro responses (`ygap`, `infl`, `ffr`, `lpcom`) to a federal funds rate innovation over 10 quarters:
-
-```@example lp_smooth
 sm_lp = estimate_smooth_lp(Y_us, 3, 10;
                            degree=3, n_knots=4, lambda=1.0, lags=2,
                            varnames=var_names)
 report(sm_lp)
-```
-
-Inspect the underlying cubic B-spline basis across horizons ``0:10``:
-
-```@example lp_smooth
 report(sm_lp.spline_basis)
 ```
 
@@ -80,6 +72,7 @@ lam_cv = cross_validate_lambda(Y_us, 3, 10;
 sm_cv = estimate_smooth_lp(Y_us, 3, 10;
                            degree=3, n_knots=4, lambda=lam_cv, lags=2,
                            varnames=var_names)
+report(sm_cv)
 report(irf(sm_cv; conf_level=0.68))
 ```
 

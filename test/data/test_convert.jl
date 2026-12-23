@@ -282,7 +282,108 @@ end
     end
 
     # =========================================================================
-    # 5. Programmatic Reflection Gate: Every Exported Wrapper in src/data/convert.jl
+    # 5. NARDL TimeSeriesData Dispatch Regression (no unsupported dates= kwarg)
+    # =========================================================================
+    @testset "estimate_nardl TimeSeriesData wrappers" begin
+        rng = Xoshiro(7099)
+        N = 200
+        x1 = cumsum(randn(rng, N))
+        x2 = cumsum(randn(rng, N))
+        dx1 = vcat(0.0, diff(x1))
+        x1p = cumsum(max.(dx1, 0.0))
+        x1n = cumsum(min.(dx1, 0.0))
+        y = zeros(N)
+        θp, θn, θ2 = 1.2, -0.6, 0.5
+        φ, ψ, σ = 0.4, 0.2, 0.25
+        for t in 2:N
+            ec = y[t-1] - (θp * x1p[t-1] + θn * x1n[t-1] + θ2 * x2[t-1])
+            y[t] = y[t-1] - φ * ec + ψ * dx1[t] + σ * randn(rng)
+        end
+        dts = [Date(2000, 1, 1) + Month(3 * (t - 1)) for t in 1:N]
+        y_ts = TimeSeriesData(y; varname="cpi", dates=dts)
+        X_mat = hcat(x1, x2)
+        X_ts = TimeSeriesData(X_mat; varnames=["oil", "fx"], dates=dts)
+
+        # Default asymmetric=:all parity (dated TimeSeriesData must not forward dates=)
+        m_ref = estimate_nardl(to_vector(y_ts), to_matrix(X_ts); p=1, q=1,
+                               xnames=X_ts.varnames, yname=y_ts.varnames[1])
+        m_ref_mat = estimate_nardl(to_vector(y_ts), to_matrix(X_ts); p=1, q=1,
+                                   yname=y_ts.varnames[1])
+        m_ts_ts = estimate_nardl(y_ts, X_ts; p=1, q=1)
+        m_ts_mat = estimate_nardl(y_ts, to_matrix(X_ts); p=1, q=1)
+
+        for (m_w, m_r) in ((m_ts_ts, m_ref), (m_ts_mat, m_ref_mat))
+            @test m_w isa NARDLModel
+            @test coef(m_w) == coef(m_r)
+            @test stderror(m_w) == stderror(m_r)
+            lr_w, lr_r = long_run(m_w), long_run(m_r)
+            @test lr_w.theta == lr_r.theta
+            @test lr_w.se == lr_r.se
+            @test lr_w.varnames == lr_r.varnames
+            mm_w = dynamic_multipliers(m_w, 12; bootstrap=false)
+            mm_r = dynamic_multipliers(m_r, 12; bootstrap=false)
+            @test mm_w.horizons == mm_r.horizons
+            @test mm_w.m_pos == mm_r.m_pos
+            @test mm_w.m_neg == mm_r.m_neg
+            @test mm_w.m_diff == mm_r.m_diff
+            @test mm_w.theta_pos == mm_r.theta_pos
+            @test mm_w.theta_neg == mm_r.theta_neg
+            @test mm_w.reg_names == mm_r.reg_names
+            @test m_w.bounds.k == m_r.bounds.k == 4
+            @test m_w.bounds.fstat == m_r.bounds.fstat
+            @test m_w.bounds.tstat == m_r.bounds.tstat
+        end
+        @test coef(m_ts_mat) == coef(m_ref)
+        @test stderror(m_ts_mat) == stderror(m_ref)
+        @test m_ts_ts.yname == "cpi"
+        @test m_ts_ts.xnames == ["oil", "fx"]
+        @test m_ts_ts.enames == ["oil_POS", "oil_NEG", "fx_POS", "fx_NEG"]
+        @test m_ts_mat.yname == "cpi"
+        @test m_ts_mat.xnames == ["x1", "x2"]
+        @test m_ts_mat.enames == ["x1_POS", "x1_NEG", "x2_POS", "x2_NEG"]
+
+        # Kwarg forwarding (asymmetric=[1], case=3), DGP recovery, and k-enlargement
+        m_a1 = estimate_nardl(y_ts, X_ts; asymmetric=[1], p=1, q=1, case=3)
+        m_a1_ref = estimate_nardl(to_vector(y_ts), to_matrix(X_ts); asymmetric=[1], p=1, q=1,
+                                  case=3, xnames=X_ts.varnames, yname=y_ts.varnames[1])
+        @test coef(m_a1) == coef(m_a1_ref)
+        @test stderror(m_a1) == stderror(m_a1_ref)
+        @test m_a1.k_orig == 2 && m_a1.k == 3 && m_a1.bounds.k == 3
+        @test m_a1.enames == ["oil_POS", "oil_NEG", "fx"]
+        lr_a1 = long_run(m_a1)
+        @test isapprox(lr_a1.theta[1], θp; atol=0.10)
+        @test isapprox(lr_a1.theta[2], θn; atol=0.10)
+        @test isapprox(lr_a1.theta[3], θ2; atol=0.10)
+        st_a1 = test_symmetry(m_a1)
+        st_a1_ref = test_symmetry(m_a1_ref)
+        @test st_a1.lr_stat == st_a1_ref.lr_stat
+        @test st_a1.sr_stat == st_a1_ref.sr_stat
+        @test st_a1.lr_p_chi2[1] < 0.01
+
+        # Multiplier fixed-point convergence and y-scale equivariance
+        mm_long = dynamic_multipliers(m_a1, 60; bootstrap=false)
+        @test isapprox(mm_long.m_pos[1, end], lr_a1.theta[1]; atol=1e-6)
+        @test isapprox(mm_long.m_neg[1, end], lr_a1.theta[2]; atol=1e-6)
+        y_ts_100 = TimeSeriesData(100.0 .* y; varname="cpi", dates=dts)
+        m_100 = estimate_nardl(y_ts_100, X_ts; asymmetric=[1], p=1, q=1, case=3)
+        @test isapprox(long_run(m_100).theta, 100.0 .* lr_a1.theta; rtol=1e-9)
+        @test isapprox(long_run(m_100).se, 100.0 .* lr_a1.se; rtol=1e-9)
+        @test isapprox(dynamic_multipliers(m_100, 12; bootstrap=false).m_pos,
+                       100.0 .* dynamic_multipliers(m_a1, 12; bootstrap=false).m_pos; rtol=1e-9)
+        @test isapprox(m_100.bounds.fstat, m_a1.bounds.fstat; rtol=1e-8)
+        @test isapprox(m_100.bounds.tstat, m_a1.bounds.tstat; rtol=1e-8)
+        st_100 = test_symmetry(m_100)
+        @test isapprox(st_100.lr_stat, st_a1.lr_stat; rtol=1e-8)
+        @test isapprox(st_100.sr_stat, st_a1.sr_stat; rtol=1e-8)
+
+        # Boundary / validation errors propagate cleanly
+        y_bad = TimeSeriesData(randn(rng, N, 2); varnames=["a", "b"], dates=dts)
+        @test_throws ArgumentError estimate_nardl(y_bad, X_ts; p=1, q=1)
+        @test_throws ArgumentError estimate_nardl(y_ts, X_ts; asymmetric=Int[], p=1, q=1)
+    end
+
+    # =========================================================================
+    # 6. Programmatic Reflection Gate: Every Exported Wrapper in src/data/convert.jl
     # =========================================================================
     @testset "Reflection gate: every exported convert.jl wrapper accepts a data container" begin
         convert_path = joinpath(pkgdir(_MEM_CV), "src", "data", "convert.jl")

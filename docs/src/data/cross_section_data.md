@@ -2,15 +2,6 @@
 
 [`CrossSectionData`](@ref) stores cross-sectional microeconometric and survey observations paired with integer identifiers (`obs_id`), optional string observation labels (`obs_labels`), optional finite non-negative survey weights (`weights`), variable descriptions, and citation metadata. It provides direct column-selector dispatch into regression estimators alongside immutable preprocessing operators—[`encode_dummies`](@ref), [`add_interactions`](@ref), [`add_polynomials`](@ref), and survey-weighted [`bin_quantiles`](@ref).
 
-```@setup cs_cont
-using MacroEconometricModels, DataFrames, Random
-rng = Xoshiro(2026)
-
-mroz = load_example(:mroz)
-counties = load_example(:us_counties)
-stack = load_example(:stackloss)
-```
-
 ## Syntax
 
 ```julia
@@ -46,6 +37,8 @@ fit_rob = estimate_robust(cs, depvar, indepvars)
 Load the bundled **Mroz** (1987) female labor-supply survey [mroz1987](@cite), retain working participants, and report summary statistics:
 
 ```@example cs_cont
+using MacroEconometricModels, DataFrames
+mroz = load_example(:mroz)
 workers = keeprows(mroz, mroz[:, :inlf] .== 1.0)
 report(describe_data(workers[:, [:lwage, :educ, :exper, :age, :hours]]))
 ```
@@ -80,6 +73,7 @@ For orthogonal polynomial expansion (`orthogonal=true`), [`add_polynomials`](@re
 On the US county cross-section (`:us_counties` [census_cbp_bea_bls](@cite)), `CrossSectionData(df; id_col=..., weight_col=...)` extracts string labels into `obs_labels` and county population into `weights` while excluding both columns from the numeric feature matrix. The immutable setters `with_obs_labels` and `with_weights` update existing containers without mutation:
 
 ```@example cs_cont
+counties = load_example(:us_counties)
 df_c = DataFrame(counties)
 df_c.county_tag = ["ST" * lpad(string(Int(s)), 2, '0') * "_R" * string(i)
                    for (i, s) in enumerate(df_c.state_fips)]
@@ -119,6 +113,7 @@ report(lfp_logit)
 ```
 
 ```@example cs_cont
+stack = load_example(:stackloss)
 rob_fit = estimate_robust(stack, Symbol("stack.loss"),
                           [Symbol("Air.Flow"), Symbol("Water.Temp"), Symbol("Acid.Conc.")])
 report(rob_fit)

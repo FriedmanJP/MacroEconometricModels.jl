@@ -27,29 +27,23 @@ fc_s  = forecast(slp, shock_idx, shock_path;
 
 ## Quick Start
 
-```@setup lp_struct
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202626)
+Estimate a Cholesky-identified three-variable Structural Local Projection on the quarterly US monetary sample (1969Q1–2007Q4), and compute the Gorodnichenko–Lee ``R^2``-based local projection forecast error variance decomposition with VAR-bootstrap finite-sample bias correction:
+
+```@example lp_struct
+using MacroEconometricModels
 
 mp = load_example(:mp_shocks)
 Y_us = mp.data[37:192, 1:3]
 var_names = ["ygap", "infl", "ffr"]
-```
 
-Estimate a Cholesky-identified three-variable Structural Local Projection on the quarterly US monetary sample (1969Q1–2007Q4):
-
-```@example lp_struct
 slp = estimate_structural_lp(Y_us, 8;
                              method=:cholesky, lags=2,
                              varnames=var_names,
                              shock_names=["demand", "supply", "monetary"])
 report(slp)
-```
 
-Compute the Gorodnichenko–Lee ``R^2``-based local projection forecast error variance decomposition with VAR-bootstrap finite-sample bias correction:
-
-```@example lp_struct
 fv_lp = fevd(slp, 8; method=:r2, bias_correct=true, n_boot=30, seed=303)
+fig_slp = plot_result(slp)
 report(fv_lp)
 ```
 
@@ -93,6 +87,7 @@ In finite samples, the unrestricted ``R^2`` regression over ``h + 1`` shock lead
 
 ```@example lp_struct
 fv_lpb = fevd(slp, 8; method=:lp_b, bias_correct=false, n_boot=30, seed=304)
+fig_fevd_lp = plot_result(fv_lp)
 report(fv_lpb)
 ```
 

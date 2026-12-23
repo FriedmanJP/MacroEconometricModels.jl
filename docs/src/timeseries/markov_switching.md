@@ -2,15 +2,6 @@
 
 Markov-switching time series models allow conditional means, regression slopes, or innovation variances to shift across unobserved discrete states governed by a first-order Markov chain. This page documents switching regression (`estimate_ms`), Hamilton's mean-switching autoregression (`estimate_ms_ar`), filtered versus smoothed in-sample predictions (`fitted`, `predict`), and exact multi-step regime-mixture forecasting (`forecast`).
 
-```@setup msgrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
-
-# Hamilton (1989) quarterly US real GNP growth, 1951Q2-1984Q4
-gnp   = load_example(:gnp_hamilton)
-y_gnp = vec(gnp.data)
-```
-
 ## Syntax
 
 ```julia
@@ -39,17 +30,15 @@ Both `estimate_ms` and `estimate_ms_ar` accept `TimeSeriesData` containers direc
 
 ## Quick Start
 
-Replicate the two-regime homoskedastic mean-switching `MS-AR(4)` model of [hamilton1989](@citet) on quarterly U.S. real GNP growth (`load_example(:gnp_hamilton)`, 1951Q2–1984Q4):
+Replicate the two-regime homoskedastic mean-switching `MS-AR(4)` model of [hamilton1989](@citet) on quarterly U.S. real GNP growth (`load_example(:gnp_hamilton)`, 1951Q2–1984Q4), then propagate the final filtered regime probabilities forward eight quarters to compute the exact analytic mean forecast and simulated Gaussian-mixture uncertainty bands:
 
 ```@example msgrp
+using MacroEconometricModels, Random
+
+gnp = load_example(:gnp_hamilton)
 m_gnp = estimate_ms_ar(gnp, 4; switching_variance=false, max_iter=500)
-report(m_gnp)
-```
-
-Propagate the final filtered regime probabilities forward eight quarters to compute the exact analytic mean forecast and simulated Gaussian-mixture uncertainty bands:
-
-```@example msgrp
 fc_gnp = forecast(m_gnp, 8; n_sim=500, rng=Xoshiro(31))
+report(m_gnp)
 report(fc_gnp)
 ```
 
@@ -85,18 +74,13 @@ On the postwar U.S. GNP series, `m_gnp` isolates a negative-growth recession reg
 
 ### Filtered State Predictions
 
-`fitted(m_gnp)` returns the full-sample Kim-smoothed conditional mean satisfying `m_gnp.y .- fitted(m_gnp) == residuals(m_gnp)` identically, whereas `predict(m_gnp; probs=:filtered)` uses only real-time information ``\mathcal{F}_t`` available at date ``t``. For a switching regression with future covariates `X_new`, `forecast(m_msreg, X_new)` projects the mixture mean and predictive bands across the supplied design rows:
+`fitted(m_gnp)` returns the full-sample Kim-smoothed conditional mean satisfying `m_gnp.y .- fitted(m_gnp) == residuals(m_gnp)` identically, whereas `predict(m_gnp; probs=:filtered)` uses only real-time information ``\mathcal{F}_t`` available at date ``t``. For a switching regression with future covariates `X_new`, `forecast(m_msreg, X_new)` projects the mixture mean and predictive bands across the supplied design rows, and `plot_result(m_gnp; view=:probabilities)` visualizes the filtered and Kim-smoothed recession probabilities:
 
 ```@example msgrp
 X_future = ones(6, 1)
 fc_reg = forecast(m_msreg, X_future; n_sim=500, rng=Xoshiro(32))
+fig = plot_result(m_gnp; view=:probabilities)
 report(fc_reg)
-```
-
-Visualizing the filtered and Kim-smoothed recession probabilities on U.S. real GNP growth:
-
-```julia
-plot_result(m_gnp; view=:probabilities)
 ```
 
 ![Markov-switching AR(4) filtered and smoothed regime probabilities on Hamilton GNP](../assets/plots/nonlinear_ms_probabilities.svg)

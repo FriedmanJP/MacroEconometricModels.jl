@@ -12,10 +12,10 @@ Every page under `docs/src/` belongs to one classification and lives inside a th
 
 | Class | Scope | Skeleton and Content Budget |
 |---|---|---|
-| **Landing** | Site front page (`index.md`): 11-pillar overview table plus `@contents` tree | Bespoke; `<= 350` prose lines, `<= 400` total lines |
-| **Guide** | Single-theme onboarding, routing, migration, extensibility, or front-matter page (`installation.md`, `first_workflow.md`, `choosing_a_model.md`, `migration_v2.md`, `dsge_migration_v2.md`, `extending_blocks.md`, `notation.md`, `bibliography.md`, `changelog.md`, `citation.md`) | Focused prose/tables; `<= 350` prose lines, `<= 1,000` total lines (exempt: `bibliography.md`, `changelog.md`) |
-| **Method** | Dedicated page for **one** econometric estimator, filter, test, solver, input-output model, or runtime subsystem grouped under a cohesive pillar subchapter (`docs/src/<pillar>/<topic>.md`) | 8-section Method skeleton (`R6`); `<= 350` prose lines, `<= 800` total lines |
-| **Grammar** | Dedicated DSL or model-specification language reference (`docs/src/structural/dsl_overview.md`) | 6-section Grammar skeleton (`R7`); `<= 350` prose lines, `<= 1,000` total lines |
+| **Landing** | Site front page (`index.md`): 11-pillar overview table plus `@contents` tree | Bespoke; `<= 450` prose lines, `<= 600` total lines |
+| **Guide** | Single-theme onboarding, routing, migration, extensibility, or front-matter page (`installation.md`, `first_workflow.md`, `choosing_a_model.md`, `migration_v2.md`, `dsge_migration_v2.md`, `extending_blocks.md`, `notation.md`, `bibliography.md`, `changelog.md`, `citation.md`) | Focused prose/tables; `<= 450` prose lines, `<= 2,800` total lines (exempt: `bibliography.md`, `changelog.md`) |
+| **Method** | Dedicated page for **one** econometric estimator, filter, test, solver, input-output model, or runtime subsystem grouped under a cohesive pillar subchapter (`docs/src/<pillar>/<topic>.md`) | 8-section Method skeleton (`R6`); `<= 450` prose lines, `<= 2,400` total lines |
+| **Grammar** | Dedicated DSL or model-specification language reference (`docs/src/structural/dsl_overview.md`) | 6-section Grammar skeleton (`R7`); `<= 450` prose lines, `<= 2,800` total lines |
 | **Reference** | `api.md` overview plus 11 single-pillar pages `docs/src/api/<pillar>.md` | `@autodocs` / `@docs` only (`R15`) |
 
 ### R2 — Single-Theme Decomposition (Zero Ampersand Bundling)
@@ -29,9 +29,9 @@ Every page under `docs/src/` belongs to one classification and lives inside a th
 - Exactly one H1 per page carrying an explicit anchor: `# Page Title (@id slug)`.
 - Use single-theme H2 (`##`) headings for canonical sections and single-theme H3 (`###`) headings for sub-workflows or derivations; **zero `H4+` (`####`) headings** on narrative pages.
 - Separate narrative prose from declarative code, equations, and reference tables (`bibliography.md` and `changelog.md` exempt):
-  - **Narrative prose budget (`[PROSE_BUDGET]`)**: At most **350 non-fenced, non-table prose lines** per page, keeping explanations crisp without penalizing readable multi-line `@model`/`@block`/`@agent` DSL declarations, KaTeX blocks, or complete `Options` and `Stored Results` tables.
-  - **Class-tiered total-file ceiling (`[LINE_CAP]`)**: `<= 400` total lines for `Landing`, `<= 800` for `Method`, and `<= 1,000` for `Grammar` and `Guide` — achieved via single-theme subchapter decomposition (`R2`) rather than truncating coverage.
-  - **Readable executable chunks (`[EXAMPLE_BLOCK_CAP]`)**: Each individual `@example` block MUST stay at or below **90 code lines**, splitting distinct stages into focused `###` subsections rather than one monolithic script.
+  - **Narrative prose budget (`[PROSE_BUDGET]`)**: At most **450 non-fenced, non-table prose lines** per page, keeping explanations crisp without penalizing readable multi-line `@model`/`@block`/`@agent` DSL declarations, KaTeX blocks, or complete `Options` and `Stored Results` tables.
+  - **Class-tiered total-file ceiling (`[LINE_CAP]`)**: `<= 600` total lines for `Landing`, `<= 2,400` for `Method`, and `<= 2,800` for `Grammar` and `Guide` — accommodating visible first-block preparation and readable `@example <grp>` workflows (`R8`) while keeping pages focused via single-theme subchapter decomposition (`R2`).
+  - **Readable executable chunks (`[EXAMPLE_BLOCK_CAP]`)**: Each individual `@example` block MUST stay at or below **220 code lines**, splitting distinct stages into focused `###` subsections rather than one monolithic script.
 
 ### R4 — Terminal Section Discipline
 
@@ -54,9 +54,9 @@ Every `Method` page documents **one** cohesive method family and follows this ex
 
 1. `# Title (@id slug)` — single-theme title and 1–2 sentence scope statement.
 2. `## Syntax` — canonical Julia call signature(s) matching `docs/apirule.md`.
-3. `## Quick Start` — 2–3 terse runnable calls (each 2–4 lines) covering standard invocation.
+3. `## Quick Start` — opening `@example <grp>` block visibly imports `MacroEconometricModels` (plus page stdlibs), loads/prepares the page's dataset or baseline structural specification, and runs the canonical baseline workflow ending with `report(...)`.
 4. `## Model Specification` — mathematical model (```` ```math ```` followed immediately by a `where:` symbol list) and identifying assumptions.
-5. `## Empirical Usage` — detailed runnable `@example <grp>` workflow(s) displaying visible `report(...)` output (decomposed into single-theme `###` subsections per stage; never ad-hoc `NamedTuple`/tuple field dumps) and substantive interpretation.
+5. `## Empirical Usage` — detailed runnable `@example <grp>` workflow(s) reusing the shared page sandbox and displaying visible `report(...)` output (decomposed into single-theme `###` subsections per stage; never ad-hoc `NamedTuple`/tuple field dumps) and substantive interpretation.
 6. `## Options` — AST-verified markdown table (`| Keyword | Type | Default | Description |`) using canonical `docs/apirule.md` keywords and exact live defaults.
 7. `## Stored Results` — markdown table of returned struct type(s), field names, element types, and `StatsAPI` / `Tables.jl` accessors.
 8. `## Methodology` — estimator/solver algorithm, asymptotic or convergence properties, and typed `MacroModelError` diagnostics (`docs/diagnosticrule.md`), organized into single-theme `###` subsections when multiple derivations apply.
@@ -80,11 +80,14 @@ Every `Grammar` page follows this exact top-level H2 order (zero `&` headings):
 
 ### R8 — Fast Deterministic `@example` Sandboxes
 
-- Use **one named sandbox group** (`@setup <grp>` / `@example <grp>`) per page.
-- Seed all random generation explicitly with `rng = Xoshiro(seed)` inside `@setup`.
+- **Visible first-block preparation and single named `@example <grp>` sandbox (`[NO_SETUP_BLOCK]`, `[GROUP]`, `[FIRST_BLOCK_PREP]`)**: Never use hidden `@setup` blocks or unnamed ```` ```@example ```` fences on narrative pages, and never put `# hide` on non-comment code lines (unnamed fences spawn separate `Module`s per block, multiplying closure/`@model`/`ForwardDiff` JIT compilation and duplicating expensive baseline estimations). Share **one** named `@example <grp>` group per page (`1` sandbox `Module` per page):
+  - **Opening preparation block (`Block 1`)**: The first `@example <grp>` block on the page (`## Quick Start` on `Method` pages, `## Worked Example` on `Grammar` pages, or the opening runnable section on `Guide` pages) visibly imports `MacroEconometricModels` (plus all stdlibs used anywhere on that page), visibly loads/prepares the primary dataset or baseline `@model`/`@agent`/`Economy`, runs the canonical baseline fit/solve once, and ends with `report(...)`.
+  - **Downstream subsection blocks (`Blocks 2..K`)**: Subsequent `@example <grp>` blocks reuse `<grp>` directly without repeating `using MacroEconometricModels` (`import MacroEconometricModels: foo` method extensions are allowed), re-loading baseline datasets, redefining identical `@model`/`@agent`/`struct` types in the same `Module`, or re-estimating baseline fits — defining only subsection-specific variants or second datasets visibly.
+- Seed all random generation explicitly with `rng = Xoshiro(seed)` inside the opening `@example <grp>` block (or the first block using randomness).
+- **Ergonomic user-facing syntax (`[VERBOSE_PAIR]`)**: Never write verbose `Pair{...}[...]` or `Pair[...]` boilerplate in narrative `@example` or `julia` blocks; use first-class keyword arguments (e.g., `Economy(...; unknowns=..., targets=..., ge_shocks=..., exogenous=..., bounds=..., initial_guess=..., shock_rho=..., shock_sigma=...)`), `NamedTuple`s, `Dict`s, or plain `[:k => v]` literals.
 - **Realistic empirical datasets and calibrated structural models**: Every `@example` block MUST showcase a realistic empirical dataset (`load_example`) or an economically calibrated structural model tailored to that estimator, test, or solver that genuinely works, identifies the target parameters, and converges cleanly for that case (never degenerate, trivial, or unconverged toy inputs).
 - Every `@example` block MUST execute in **`<= 3.0` seconds** while sizing synthetic samples and solver budgets so every showcased estimator converges cleanly (e.g., well-conditioned DGPs with `T = 150–250`, unchoked `max_iter`, sufficient MCMC `n_draws`/`burnin`, or explicit `n_boot` on small-sample tests).
-- **Mandatory `report(...)` output — zero ad-hoc `NamedTuple` / field-extraction dumps**: Always present estimation, identification, test, filter, forecast, solver, and counterfactual outputs via `report(result)` (or multi-model `report(m1, m2, ...)`) inside runnable `@example` blocks (never inside static ```` ```julia ```` fences). **Never** return ad-hoc `NamedTuple`, `Tuple`, `Dict`, or array dumps of manually extracted/rounded fields (e.g., `(lr_status=svar_ab.identification.status, lr_pval=round(svar_ab.lr_pvalue; digits=4), ...)` or `(beta=round.(coef(m); digits=3), ...)`) in place of `report(...)`, and never use `println(...)` or `@printf` to print tables inside `@example`. If a public result or diagnostic type lacks a `report(...)` dispatch, implement `report` in `src/reporting/` rather than working around it with manual field dumps in `docs/src/`.
+- **Mandatory visible `report(...)` output in every `@example <grp>` block — zero silent blocks or ad-hoc `NamedTuple` dumps**: Every `@example <grp>` block MUST produce visible output by calling `report(result)` (or multi-model `report(m1, m2, ...)`; return results out of `mktempdir() do ... end` before calling `report(...)`), and `docs/build_cache.jl` MUST preserve captured `stdout` alongside any non-`nothing` return value so `report(...)` tables are never dropped. Never place `report(...)` or dangling un-runnable `plot_result(...)` stubs inside static ```` ```julia ```` fences outside `## Syntax`, **never** return ad-hoc `NamedTuple`, `Tuple`, `Dict`, or array dumps of manually extracted/rounded fields in place of `report(...)`, and never use `println(...)` or `@printf` inside `@example`. If a public result or diagnostic type lacks a `report(...)` dispatch, implement `report` in `src/reporting/` rather than working around it in `docs/src/`.
 - **Zero warnings and mandatory convergence in rendered outputs (`[EXAMPLE_WARN]`)**: Captured `@example` outputs MUST contain **zero** `@warn` / `Warning:` log lines (no `"Matrix singular"`, `"Matrix near-singular"`, `"did not converge"`, MCMC poor-mixing, or small-sample asymptotic warnings) and zero unconverged (`Converged: No`) estimation tables, unless a dedicated `## Diagnostics` block carries an explicit `# lint: allow-warn` annotation. Never choke `max_iter`, `n_draws`, or `T` below convergence, and **never** wrap narrative `@example` code in `with_log_level(:error)` / `set_log_level(:error)` to mask warnings.
 - **Analytical boundary and loop singularity hygiene in `src/`**: Handle deterministic structural identities (e.g., unit-normalized `h = 0` own-shock responses) and active inequality boundaries (e.g., inactive floor parameters with zero Jacobian columns) analytically in `src/` rather than falling into internal `MacroEconometricModels.robust_inv` warning fallbacks; internal grid-search and bootstrap loops must never emit `O(N)` per-iteration `@warn` lines (handle rank deficiency silently per draw and emit at most one post-loop summary `@warn` when degradation is genuine).
 - Zero `TODO`, `FIXME`, `XXX`, or bare `...` placeholders inside code or math fences.
@@ -98,7 +101,8 @@ Every `Grammar` page follows this exact top-level H2 order (zero `&` headings):
 
 ### R10 — Pure-Julia `PX` Light/Dark SVG Figures
 
-- Embed narrative plots via `.plot-frame` referencing native pure-Julia `PX` SVG light/dark pairs (`assets/plots/<name>.svg` and `<name>_dark.svg`) generated by `docs/generate_plots.jl`.
+- Embed narrative plots via `.plot-frame` or paired Markdown images referencing native pure-Julia `PX` SVG light/dark pairs (`assets/plots/<name>.svg` and `<name>_dark.svg`) generated by `docs/generate_plots.jl`.
+- **Runnable `plot_result(...)` code before every embedded figure (`[PLOT_CALL]`)**: Never paste an embedded `assets/plots/<name>.svg` figure without showing how to generate it in a preceding runnable `@example <grp>` block (`fig = plot_result(obj; ...)` matching `docs/generate_plots.jl`). Place `fig = plot_result(...)` **before** the block's trailing `report(...)` call so `docs/build_cache.jl` verifies the live `plot_result` dispatch at build time without emitting a duplicate light-only inline `PlotOutput` SVG above the responsive light/dark PX SVG pair.
 - Never embed duplicated inline-D3 `<iframe>` files on rewritten narrative pages, never embed the same figure twice on one page, and verify every referenced asset exists on disk under both `prettyurls=true` and `prettyurls=false`.
 
 ### R11 — AEA Bibliographic Citations with Hyperlink Preservation (`DocumenterCitations.jl`)
@@ -181,7 +185,7 @@ One-sentence role in the model or result hierarchy.
 
 | Rule(s) | Linter Rule ID(s) (`docs/lint_docs.jl`, `docs/build_cache.jl`) | Gate Scope |
 |---|---|---|
-| `R1`–`R4`, `R6`–`R7` | `[DOCRULE]`, `[AMPERSAND_BAN]`, `[H1_ANCHOR]`, `[H4_BAN]`, `[LINE_CAP]`, `[SKELETON_V2]` | `docs/docrule.md`, `docs/make.jl`, `docs/src/**/*.md` |
+| `R1`–`R4`, `R6`–`R7` | `[DOCRULE]`, `[AMPERSAND_BAN]`, `[H1_ANCHOR]`, `[H4_BAN]`, `[LINE_CAP]`, `[PROSE_BUDGET]`, `[EXAMPLE_BLOCK_CAP]`, `[SKELETON_V2]` | `docs/docrule.md`, `docs/make.jl`, `docs/src/**/*.md` |
 | `R5` | `[COUNT]`, `[PAGE_TRADEMARK]`, `[PAGE_TICKET]`, `[VERSION_NOTE]`, `[DOC_TRADEMARK]`, `[DOC_TICKET]` | `docs/src/**/*.md`, `src/**/*.jl` |
-| `R8`–`R10` | `[GROUP]`, `[EXAMPLE_WARN]`, `[NO_TUPLE_DUMP]`, `[PRINTLN]`, `[STATIC_REPORT]`, `[PLACEHOLDER]`, `[MATH_WHERE]`, `[PAGE_MATH]`, `[PLOT_ASSET]`, `[DUP_FIGURE]`, `[NO_IFRAME]`, `[KWDEFAULT]` | `docs/src/**/*.md`, `docs/build/**/*.html`, `src/**/*.jl` |
+| `R8`–`R10` | `[GROUP]`, `[NO_SETUP_BLOCK]`, `[FIRST_BLOCK_PREP]`, `[VERBOSE_PAIR]`, `[EXAMPLE_WARN]`, `[NO_TUPLE_DUMP]`, `[PRINTLN]`, `[STATIC_REPORT]`, `[PLACEHOLDER]`, `[MATH_WHERE]`, `[PAGE_MATH]`, `[PLOT_ASSET]`, `[PLOT_CALL]`, `[DUP_FIGURE]`, `[NO_IFRAME]`, `[KWDEFAULT]` | `docs/src/**/*.md`, `docs/build/**/*.html`, `src/**/*.jl` |
 | `R12`–`R15` | `[AUTODOCS_PRIVATE]`, `[NARRATIVE_DOCS]`, `[DOC_ATTACHED]`, `[DOC_DETACHED]`, `[DOC_MATH]`, `[DOC_STUB]`, `[DOC_HEADINGS]`, `[DOC_FIELDS]`, `[DOC_KWARGS]` | `docs/src/api/*.md`, `src/**/*.jl` |

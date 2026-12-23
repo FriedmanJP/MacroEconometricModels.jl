@@ -2,27 +2,6 @@
 
 Mixed-data sampling conditional heteroskedasticity (`estimate_garch_midas`) links high-frequency return volatility to low-frequency macroeconomic fundamentals or realized variance by multiplying a unit-mean short-run GARCH(1,1) component by a slowly varying MIDAS-weighted long-run variance component. Multi-step variance forecasts (`forecast`) return total, long-run, and short-run paths in a typed `GARCHMIDASForecast`.
 
-```@setup gmidas
-using MacroEconometricModels, Dates, Statistics
-
-# Pair daily FRB H.10 USD/EUR returns with monthly FRED-MD industrial production growth
-frb = load_example(:frb_daily)
-md  = load_example(:fred_md)
-
-# Align the last 18 trading days of each calendar month (2019M01–2025M12, 84 months)
-m_hf  = 18
-r_raw = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
-d_raw = dates(frb)[2:end]
-ym    = [(year(d), month(d)) for d in d_raw]
-sel   = reduce(vcat, [findall(==(p), ym)[(end - m_hf + 1):end] for p in unique(ym)])
-r_hf  = r_raw[sel]
-d_hf  = d_raw[sel]
-
-# Monthly US industrial production log-growth (%), 2019M01–2025M12 (84 obs.)
-ip_lvl = md["2018M12" => "2025M12", "INDPRO"]
-x_lf   = 100.0 .* diff(log.(ip_lvl))
-```
-
 ## Syntax
 
 ```julia
@@ -47,17 +26,32 @@ Both `estimate_garch_midas` signatures also accept single-column `TimeSeriesData
 
 ## Quick Start
 
-Estimate a fixed-span GARCH-MIDAS model linking daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) to six monthly lags of US industrial production growth from FRED-MD [mccracken_ng2016](@cite):
+Estimate a fixed-span GARCH-MIDAS model linking daily USD/EUR spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) to six monthly lags of US industrial production growth from FRED-MD [mccracken_ng2016](@cite), and compute a ten-period variance forecast showing total variance alongside its constant long-run trend ``\tau`` and mean-reverting short-run factor ``g``:
 
 ```@example gmidas
+using MacroEconometricModels, Dates
+
+# Pair daily FRB H.10 USD/EUR returns with monthly FRED-MD industrial production growth
+frb = load_example(:frb_daily)
+md  = load_example(:fred_md)
+
+# Align the last 18 trading days of each calendar month (2019M01–2025M12, 84 months)
+m_hf  = 18
+r_raw = 100.0 .* diff(log.(frb[:, "DEXUSEU"]))
+d_raw = dates(frb)[2:end]
+ym    = [(year(d), month(d)) for d in d_raw]
+sel   = reduce(vcat, [findall(==(p), ym)[(end - m_hf + 1):end] for p in unique(ym)])
+r_hf  = r_raw[sel]
+d_hf  = d_raw[sel]
+
+# Monthly US industrial production log-growth (%), 2019M01–2025M12 (84 obs.)
+ip_lvl = md["2018M12" => "2025M12", "INDPRO"]
+x_lf   = 100.0 .* diff(log.(ip_lvl))
+
 gm_macro = estimate_garch_midas(r_hf, x_lf; K=6, m=m_hf, rv=:macro, span=:fixed,
                                 max_iter=500, dates=d_hf)
 report(gm_macro)
-```
 
-Compute a ten-period variance forecast showing total variance alongside its constant long-run trend ``\tau`` and mean-reverting short-run factor ``g``:
-
-```@example gmidas
 fc_macro = forecast(gm_macro, 10)
 report(fc_macro)
 ```
@@ -123,9 +117,7 @@ Standardized residuals ``z_{i,t} = (r_{i,t} - \hat{\mu}) / \hat{\sigma}_{i,t}`` 
 ```@example gmidas
 sb = test_sign_bias(gm_macro)
 report(sb)
-```
 
-```@example gmidas
 ny = test_nyblom(gm_macro)
 report(ny)
 ```
