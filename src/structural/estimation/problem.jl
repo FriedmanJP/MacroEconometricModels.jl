@@ -1315,23 +1315,7 @@ function _economy_ad_base_ss(econ::Economy, param_names::Vector{Symbol},
             is_ri=false, ri_nx=0, ri_A=nothing)
 end
 
-# Base state-space extractors & solver helpers for ProjectionSolution / SSJEconomySolution / _CompiledSpec
-function _extract_base_ss_info(sol::ProjectionSolution{T}, econ) where {T<:AbstractFloat}
-    n = length(sol.steady_state)
-    n_shk = size(sol.impact, 2)
-    G1 = try
-        Matrix{T}(gensys(sol.linear.Gamma0, sol.linear.Gamma1, sol.linear.C,
-                         sol.linear.Psi, sol.linear.Pi).G1)
-    catch e
-        _benign_solve_error(e) || rethrow(e)
-        zeros(T, n, n)
-    end
-    return (G1=G1, impact=Matrix{T}(sol.impact), C_map=Matrix{T}(I, n, n),
-            D_map=zeros(T, n, n_shk), Q=Matrix{T}(I, n_shk, n_shk),
-            var_syms=Symbol[sol.spec.endog...], ss_vec=copy(sol.steady_state),
-            is_ri=false, ri_nx=0, ri_A=nothing)
-end
-
+# Base state-space extractors & solver helpers for SSJEconomySolution / _CompiledSpec
 function _ssj_econ_base_ss_info(sol::SSJEconomySolution{T}) where {T<:AbstractFloat}
     var_syms = Symbol.(sol.variables)
     ss_vec = T[get(sol.steady_state.aggregates, nm, get(sol.steady_state.prices, nm, zero(T)))
@@ -1348,7 +1332,7 @@ end
 
 function _solve_compiled_spec_with_solver(ns::_CompiledSpec, solver; threaded::Bool=true)
     if solver isa Perturbation
-        return solver.order == 1 ? solve(ns; method=solver.method) :
+        return solver.order == 1 ? solve(ns; method=solver.method, silent=true) :
                solve(ns; method=:perturbation, order=solver.order)
     elseif solver isa Projection
         return solve(ns; method=:projection, degree=solver.degree,
@@ -1360,7 +1344,7 @@ function _solve_compiled_spec_with_solver(ns::_CompiledSpec, solver; threaded::B
         return solve(ns; method=:vfi, max_iter=solver.max_iter, tol=solver.tol,
                      howard_steps=solver.howard_steps)
     end
-    return solve(ns; method=:gensys)
+    return solve(ns; method=:gensys, silent=true)
 end
 
 function _prior_spec_to_base_dsge_prior(ps::PriorSpec{T}) where {T<:AbstractFloat}
@@ -1609,7 +1593,9 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}; slot::Int=0) wher
                 end
 
                 Threads.atomic_add!(pl.dyn_solves, 1)
-                sol = solve(econ_eff, prob.solver; ss=ss_obj)
+                sol = _with_silent_determinacy() do
+                    solve(econ_eff, prob.solver; ss=ss_obj)
+                end
 
                 # Cache unit-shock impact matrix for θ_shock-only skipping on DSGESolution (#1052).
                 unit_imp = nothing
@@ -1664,7 +1650,9 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}; slot::Int=0) wher
                     steady_state(econ_eff; params=pdict)
                 end
                 Threads.atomic_add!(pl.dyn_solves, 1)
-                sol = solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
+                sol = _with_silent_determinacy() do
+                    solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
+                end
                 c.last_ss_key = copy(ss_key)
                 c.last_ss = ss_obj
                 c.last_dyn_key = copy(dyn_key)
@@ -1747,7 +1735,8 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}; slot::Int=0) wher
         end
 
         sol === nothing && (Threads.atomic_add!(pl.failures, 1); return Float64(-Inf))
-        if (sol isa DSGESolution || sol isa HADSGESolution || sol isa SSJEconomySolution ||
+        if (sol isa DSGESolution || sol isa PerturbationSolution || sol isa ProjectionSolution ||
+            sol isa HADSGESolution || sol isa SSJEconomySolution ||
             sol isa StickyInfoSolution || sol isa GERISolution || sol isa DispersedInfoSolution) && !is_determined(sol)
             Threads.atomic_add!(pl.failures, 1)
             return Float64(-Inf)
@@ -1795,10 +1784,14 @@ function _solve_problem_at_theta(prob::EstimationProblem, theta::AbstractVector{
         econ_eff = _economy_with_params(prob.model, pdict)
         if _economy_is_multi_block_dag(econ_eff)
             ss_obj = steady_state(econ_eff; params=pdict)
-            sol = solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
+            sol = _with_silent_determinacy() do
+                solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
+            end
         else
             ss_obj = steady_state(econ_eff)
-            sol = solve(econ_eff, prob.solver; ss=ss_obj)
+            sol = _with_silent_determinacy() do
+                solve(econ_eff, prob.solver; ss=ss_obj)
+            end
         end
         comp = compile_observation(prob.observation, _obs_sol_arg(sol), pdict;
                                    T_obs=size(prob.data, 2), econ=econ_eff, data=prob.data)
@@ -1843,13 +1836,51 @@ function _problem_bounds(prob::EstimationProblem)
     end
     lb = fill(-Inf, n)
     ub = fill(Inf, n)
+
+    # Inherit declared finite parameter bounds & shock std positivity from model/obs (#1144)
+    decl_bounds = Dict{Symbol,Tuple{Float64,Float64}}()
+    shock_std_params = Set{Symbol}()
+    if prob.model isa Economy
+        for p in prob.model.ir.parameters
+            decl_bounds[p.name] = p.bounds
+        end
+        for sh in prob.model.ir.shocks
+            sh.std_param !== nothing && push!(shock_std_params, sh.std_param)
+        end
+        for blk in prob.model.blocks
+            b = _econ_unwrap_block(blk)
+            if b isa EquationBlock
+                for p in b.ir.parameters
+                    decl_bounds[p.name] = p.bounds
+                end
+                for sh in b.ir.shocks
+                    sh.std_param !== nothing && push!(shock_std_params, sh.std_param)
+                end
+            elseif b isa AgentBlock
+                for p in b.ir.parameters
+                    decl_bounds[p.name] = p.bounds
+                end
+            end
+        end
+    end
+    if prob.observation isa ObservationModel
+        for p in prob.observation.params
+            decl_bounds[p.name] = p.bounds
+        end
+    end
+
     for (i, pn) in enumerate(prob.param_names)
+        if haskey(decl_bounds, pn)
+            lo_d, hi_d = decl_bounds[pn]
+            isfinite(lo_d) && (lb[i] = max(lb[i], lo_d))
+            isfinite(hi_d) && (ub[i] = min(ub[i], hi_d))
+        end
+        pstr = string(pn)
         if pn in (:kappa, :capacity, :omega)
-            lb[i] = 1e-6
-            ub[i] = Inf # Lifted capacity ceiling (#1000)
-        elseif startswith(string(pn), "sigma") || startswith(string(pn), "sd_")
-            lb[i] = 1e-6
-            ub[i] = Inf
+            lb[i] = max(lb[i], 1e-6)
+        elseif pn in shock_std_params || startswith(pstr, "sigma") ||
+               startswith(pstr, "σ") || startswith(pstr, "sd_")
+            lb[i] = max(lb[i], 1e-6)
         end
     end
     return lb, ub
@@ -1880,11 +1911,16 @@ function estimate_mode(prob::EstimationProblem;
     penalty = 1e10
 
     function logpost(theta::AbstractVector{S}) where {S<:Real}
-        lp = prob.priors === nothing ? zero(S) : logprior(prob.priors, theta)
-        isfinite(ForwardDiff.value(lp)) || return S(-penalty)
-        ll = pl(theta)
-        isfinite(ForwardDiff.value(ll)) || return S(-penalty)
-        return ll + lp
+        try
+            lp = prob.priors === nothing ? zero(S) : logprior(prob.priors, theta)
+            isfinite(ForwardDiff.value(lp)) || return S(-penalty)
+            ll = pl(theta)
+            isfinite(ForwardDiff.value(ll)) || return S(-penalty)
+            return ll + lp
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa ArgumentError || e isa SpecificationError) || rethrow(e)
+            return S(-penalty)
+        end
     end
 
     theta_start = copy(prob.theta0)
@@ -2001,7 +2037,8 @@ function estimate_mode(prob::EstimationProblem;
     end
     return PosteriorMode{Float64}(theta_star, inv_H, H, lpost_star, ll_star,
                                   laplace_ml, copy(prob.param_names),
-                                  res.converged, res.iterations)
+                                  res.converged, res.iterations,
+                                  prob.priors === nothing)
 end
 
 """
@@ -2710,7 +2747,9 @@ function _smc2_eval_pf_at_theta(prob::EstimationProblem, pl::PartitionedLikeliho
                     steady_state(econ_eff; initial_guess=guess)
                 end
                 Threads.atomic_add!(pl.dyn_solves, 1)
-                sol = solve(econ_eff, prob.solver; ss=ss_obj)
+                sol = _with_silent_determinacy() do
+                    solve(econ_eff, prob.solver; ss=ss_obj)
+                end
                 if (sol isa DSGESolution || sol isa PerturbationSolution) && !is_determined(sol)
                     Threads.atomic_add!(pl.failures, 1)
                     return -Inf
@@ -2775,7 +2814,7 @@ function _smc2_eval_pf_at_theta(prob::EstimationProblem, pl::PartitionedLikeliho
             return -Inf
         end
 
-        if (sol isa DSGESolution || sol isa PerturbationSolution) && !is_determined(sol)
+        if (sol isa DSGESolution || sol isa PerturbationSolution || sol isa ProjectionSolution) && !is_determined(sol)
             Threads.atomic_add!(pl.failures, 1)
             return -Inf
         end
@@ -2786,11 +2825,16 @@ function _smc2_eval_pf_at_theta(prob::EstimationProblem, pl::PartitionedLikeliho
                                    T_obs=T_obs, econ=(econ_eff isa Economy ? econ_eff : nothing),
                                    data=prob.data)
         data_eff = comp.trend_mat === nothing ? prob.data : Matrix{Float64}(prob.data .- comp.trend_mat)
-        pf_ss = if sol isa PerturbationSolution && size(comp.Z, 2) == length(sol.steady_state)
+        n_e_sol = (sol isa PerturbationSolution || sol isa ProjectionSolution) ? length(sol.steady_state) : 0
+        pf_ss = if sol isa PerturbationSolution && n_e_sol > 0 &&
+                   size(comp.Z, 2) >= n_e_sol && size(comp.Z, 2) % n_e_sol == 0
             _build_nonlinear_state_space(sol, Matrix{Float64}(comp.Z),
                                          Vector{Float64}(comp.d), Matrix{Float64}(comp.H))
-        elseif sol isa ProjectionSolution && size(comp.Z, 2) == length(sol.steady_state)
-            d_proj = Vector{Float64}(comp.d) .- Matrix{Float64}(comp.Z) * Vector{Float64}(sol.steady_state)
+        elseif sol isa ProjectionSolution && n_e_sol > 0 &&
+               size(comp.Z, 2) >= n_e_sol && size(comp.Z, 2) % n_e_sol == 0
+            n_lag_b = div(size(comp.Z, 2), n_e_sol)
+            d_proj = Vector{Float64}(comp.d) .-
+                     Matrix{Float64}(comp.Z) * repeat(Vector{Float64}(sol.steady_state), n_lag_b)
             _build_projection_state_space(sol, Matrix{Float64}(comp.Z),
                                           d_proj, Matrix{Float64}(comp.H))
         else
@@ -2941,9 +2985,11 @@ function _estimate_economy_smc2(prob::EstimationProblem, algo::SMC2,
     n_workers = (!use_dist && _should_thread()) ? max(min(_default_qz_threads(), max(N, 1)), 1) : 1
     pl = PartitionedLikelihood(prob; n_slots=n_workers)
 
-    # Size PF workspace from baseline solution sol0 / comp0
+    # Size PF workspace from baseline solution sol0 / comp0 (preserving observation lag blocks; #1130)
     n_states_pf = if sol0 isa PerturbationSolution || sol0 isa ProjectionSolution
-        length(sol0.steady_state)
+        n_e0 = length(sol0.steady_state)
+        (n_e0 > 0 && size(comp0.Z, 2) >= n_e0 && size(comp0.Z, 2) % n_e0 == 0) ?
+            size(comp0.Z, 2) : size(comp0.G1, 1)
     else
         size(comp0.G1, 1)
     end

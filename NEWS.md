@@ -6,6 +6,30 @@ output, not just documentation.
 
 ---
 
+## v2.2.1
+
+Correctness, numerical accuracy, solver contract, and startup-latency release resolving 18 structural, heterogeneous-agent, DSL, estimation, and counterfactual issues (`#1129`–`#1146`) and extending `XLSX` compatibility to `0.14` (`#1147`).
+
+- **Heterogeneous-Agent Solvers: SSJ Realization, High-Frequency EGM, Reiter Timing, and Non-Uniform CT Grids (`#1129`, `#1133`, `#1137`, `#1145`)**:
+  - Replaced `0.999` eigenvalue rescaling in `SSJ` state-space realization with interior-prefix noise-filtered Ho–Kalman identification and real Sylvester Riesz–Schur stable-subspace decoupling, returning genuinely explosive sequences unscaled with `eu = [0, 0]` (`#1129`).
+  - Added asymptotic CRRA permanent-income MPC initialization, contraction-gap iteration and tolerance scaling (`min(1 - β, 1 - βR)`), return-impatience short-circuiting (`βR >= 1`), generalized `-c * dt` consumption weights, strict non-expanding explicit `bounds` enforcement, and inner block convergence propagation for high-frequency discrete-time HA steady states (`#1133`).
+  - Fixed Unicode parameter fallbacks in `Reiter` lowering and added `capital_timing = :auto | :end_of_period | :predetermined` to `solve(econ, Reiter())` so end-of-period and predetermined capital conventions match `SSJ` and MIT transitions (`#1137`).
+  - Added non-uniform wealth grid support (`a_grid` and dual finite-volume quadrature weights with mass-adjoint KFE `A' m = 0`) across `CTAiyagari` and continuous-time `@agent` blocks (`#1145`).
+- **Representative-Agent Solvers, Estimation, OccBin, Determinacy, and Global VFI/Projection (`#1130`, `#1131`, `#1132`, `#1134`, `#1135`)**:
+  - Wired `PerturbationSolution` (`order >= 2` pruned state-space and particle filtering), `ProjectionSolution`, `SSJEconomySolution`, and multi-lag `@observe` measurement equations cleanly into `EstimationProblem` (`#1130`).
+  - Added `anticipated::Bool = false` across one- and two-constraint `occbin_solve` paths alongside the Guerrieri–Iacoviello unanticipated multi-shock default (`#1131`).
+  - Enforced strict Blanchard–Kahn determinacy guards (`allow_indeterminate = false`) on `DSGESolution` simulation and IRF entry points while silencing spurious per-iteration indeterminacy warnings inside estimation, SMC, and identification search loops (`#1132`).
+  - Upgraded global `VFI` to twice-differentiable cubic B-spline value interpolation, Brent 1D optimization, tighter `[0.75, 1.25]` capital bounds, direct Chebyshev-node policy re-maximization, and exact auxiliary static FOC multiplier recovery, dropping RBC Euler residuals by over two orders of magnitude (`#1134`).
+  - Recorded `state_timing` on `ProjectionSolution` and added `timing = :native | :pre_shock | :post_shock` conversion to `evaluate_policy` and `:post_shock` Euler evaluation in `max_euler_error` (`#1135`).
+- **DSGE-VAR, Policy Counterfactuals, DSL Validation, Reporting, and Precompilation (`#1136`, `#1138`–`#1144`, `#1147`)**:
+  - Extended `to_abcd`, `dsge_var_prior`, `marginal_likelihood`, `select_dsge_var_lambda`, and `estimate_dsge_var` to `SSJEconomySolution` and `Economy` with `TimeSeriesData` observable matching, and corrected `dsge_var.md` function names (`#1136`).
+  - Enabled exact zero outcome weights (`lambda` with non-negative, not-all-zero entries) across `policy_loss`, `optimal_policy`, `opp`, and `constrained_opp`, and documented the `1/2` quadratic loss convention, horizon-edge truncation, and `apply_behavioral` sign-reversal dynamics (`#1138`, `#1139`).
+  - Added compile-time `SpecificationError` diagnostics for duplicate equation/constraint labels, out-of-bounds parameter defaults, and comma-separated `@parameters` assignments (`#1140`, `#1141`).
+  - Clarified `1σ` unit-innovation scaling across perturbation, pruning, perfect-foresight, and OccBin documentation (`#1142`), expanded `src/precompile.jl` with compact nonlinear RA and 1-asset HA workloads to cut structural TTFX while keeping clean-depot precompile RSS under 3.5 GB (`#1143`), distinguished pure `MLE()` from `MAP()` in `PosteriorMode` display with Unicode `σ` and declared parameter bounds, and displayed both level and solver-coordinate columns for `:log`-scaled steady states (`#1144`).
+  - Extended optional `XLSX` extension compatibility to `0.13, 0.14` (`#1147`).
+
+---
+
 ## v2.2.0
 
 Feature, ergonomics, data/imputation, policy counterfactual, structural DSL, and full-manual verification release delivering 76 new exported functions and types across the v2.2 roadmap (`#1118`–`#1125`), paired with a 193-page documentation and plotting overhaul and >= 95% line coverage across all new v2.2 subsystems.

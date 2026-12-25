@@ -1,6 +1,6 @@
 name = "MacroEconometricModels"
 uuid = "14a6ec33-bcac-448e-845f-2fb6769698f1"
-version = "2.2.0"
+version = "2.2.1"
 authors = ["Wookyung Chung <chung@friedman.jp>"]
 
 [deps]
@@ -87,7 +87,7 @@ SuiteSparse = "1"
 TOML = "1"
 Tables = "1"
 Test = "1"
-XLSX = "0.13"
+XLSX = "0.13, 0.14"
 ZipFile = "0.10"
 julia = "1.13"
 resvg_jll = "0.48"

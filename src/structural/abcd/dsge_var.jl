@@ -1255,7 +1255,9 @@ function _dsgevar_solve_at_theta(
         if worker_cache !== nothing && !isempty(ss_spec.steady_state) && all(isfinite, ss_spec.steady_state)
             worker_cache.last_ss_guess = copy(ss_spec.steady_state)
         end
-        solve(ss_spec; method=solver, solver_kwargs...)
+        _with_silent_determinacy() do
+            solve(ss_spec; method=solver, solver_kwargs...)
+        end
     catch e
         if e isa DSGESolveError || e isa LinearAlgebra.SingularException ||
            e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException

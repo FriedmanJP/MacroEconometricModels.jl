@@ -279,8 +279,10 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     iz_p = use_z ? [findfirst(==(s), p_syms) for s in loss.instruments] : Int[]
     Bz0 = use_z ? [P_base[k] for k in iz_p] : Vector{T}[]
 
-    Cs = [_pp_weight_factor(W) for W in
+    Cs = [_pp_weight_factor(W; allow_zero=true) for W in
           (loss.W_z === nothing ? loss.W_x : vcat(loss.W_x, loss.W_z))]
+    any(C -> size(C, 1) > 0, Cs) || throw(ArgumentError(
+        "estimate_opp: all loss weight matrices are identically zero for outcomes $(loss.outcomes) (lambda = $(loss.lambda)); at least one outcome or instrument weight must be strictly positive"))
     nx_loss = length(ix_ce)
     Cs_Bz0 = loss.W_z === nothing ? Vector{T}[] :
              [Cs[nx_loss + k] * Bz0[k] for k in eachindex(Bz0)]

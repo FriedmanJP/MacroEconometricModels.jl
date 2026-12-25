@@ -155,10 +155,37 @@ Return `true` if all eigenvalues of the state transition `G1` lie inside the uni
 """
 is_stable(sol::DSGESolution) = maximum(abs.(sol.eigenvalues); init=0.0) < 1.0
 
-"""Render a variable→steady-state two-column table (S4/T168). Skips silently if empty."""
-function _ss_table(io::IO, varnames::Vector{String}, ss::AbstractVector; title::String="Steady State")
+"""Extract per-variable scale tags (`:level` / `:log`) when a compiled spec has any `scale=:log` variable (#1144)."""
+function _spec_var_scales(spec::_CompiledSpec)
+    ce = spec.compiled
+    (ce !== nothing && hasproperty(ce, :scale) && any(==(:log), ce.scale)) || return nothing
+    scale_map = Dict{String,Symbol}(
+        string(ce.original_endog[k]) => ce.scale[k] for k in eachindex(ce.original_endog)
+    )
+    return Symbol[get(scale_map, vn, :level) for vn in spec.varnames]
+end
+
+"""Render a variable→steady-state table (S4/T168). When any variable uses `scale=:log`, displays
+both natural levels (`exp(coord)`) and solver log-coordinates alongside the scale tag (#1144)."""
+function _ss_table(io::IO, varnames::Vector{String}, ss::AbstractVector;
+                   title::String="Steady State",
+                   scales::Union{Nothing,Vector{Symbol}}=nothing)
     n = min(length(varnames), length(ss))
     n == 0 && return
+    if scales !== nothing && length(scales) >= n && any(i -> scales[i] === :log, 1:n)
+        data = Matrix{Any}(undef, n, 4)
+        for i in 1:n
+            is_log = scales[i] === :log
+            data[i, 1] = varnames[i]
+            data[i, 2] = _fmt(is_log ? exp(ss[i]) : ss[i]; digits=6)
+            data[i, 3] = _fmt(ss[i]; digits=6)
+            data[i, 4] = is_log ? "log" : "level"
+        end
+        _pretty_table(io, data; title = title,
+            column_labels = ["Variable", "Level", "Solver Coord", "Scale"],
+            alignment = [:l, :r, :r, :l])
+        return
+    end
     data = Matrix{Any}(undef, n, 2)
     for i in 1:n
         data[i, 1] = varnames[i]
@@ -204,7 +231,8 @@ function Base.show(io::IO, sol::DSGESolution{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
-    _ss_table(io, sol.spec.varnames, _dsge_solution_ss(sol))
+    _ss_table(io, sol.spec.varnames, _dsge_solution_ss(sol);
+              scales=_spec_var_scales(sol.spec))
 end
 
 # =============================================================================
@@ -305,7 +333,8 @@ function Base.show(io::IO, sol::PerturbationSolution{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
-    _ss_table(io, sol.spec.varnames, sol.steady_state)
+    _ss_table(io, sol.spec.varnames, sol.steady_state;
+              scales=_spec_var_scales(sol.spec))
 end
 
 # =============================================================================
@@ -404,6 +433,9 @@ Chebyshev polynomials evaluated at states mapped to [-1,1].
 - `value_fn` — `n_nodes × 1` value function on the collocation nodes; empty unless
   `method === :vfi`
 - `value_coefficients` — Chebyshev coefficients of `V`; empty unless `method === :vfi`
+- `state_timing` — coordinate convention of `x_state` in `evaluate_policy`: `:pre_shock`
+  (`[k_{t-1}, a_{t-1}]` at `ε_t = 0`, used by `:projection` and `:pfi`) or `:post_shock`
+  (`[k_{t-1}, a_t]` Bellman state, used by `:vfi`)
 """
 struct ProjectionSolution{T<:AbstractFloat}
     coefficients::Matrix{T}         # n_vars × n_basis
@@ -423,14 +455,15 @@ struct ProjectionSolution{T<:AbstractFloat}
     control_indices::Vector{Int}
     converged::Bool
     iterations::Int
-    method::Symbol                  # :projection
+    method::Symbol                  # :projection, :pfi, or :vfi
     euler_error::T                  # achieved max Euler error (NaN when not measured)
     smolyak_levels::Matrix{Int}     # n_blocks × nx level set (0×0 for tensor grids)
     refinements::Int                # adaptive refinement rounds performed
     value_fn::Matrix{T}             # n_nodes × 1 Bellman value (empty if not VFI)
     value_coefficients::Vector{T}   # Chebyshev coefficients of V (empty if not VFI)
+    state_timing::Symbol            # :pre_shock (:projection/:pfi) or :post_shock (:vfi)
 
-    # The accuracy / value-function fields are trailing keywords with defaults so every
+    # The accuracy / value-function / timing fields are trailing keywords with defaults so every
     # existing 18-positional construction site (collocation/PFI) keeps working unchanged.
     function ProjectionSolution{T}(coefficients, state_bounds, grid_type, degree,
                                    collocation_nodes, residual_norm, n_basis, multi_indices,
@@ -441,12 +474,13 @@ struct ProjectionSolution{T<:AbstractFloat}
                                    smolyak_levels::Matrix{Int}=zeros(Int, 0, 0),
                                    refinements::Int=0,
                                    value_fn::AbstractMatrix{<:Real}=zeros(T, 0, 0),
-                                   value_coefficients::AbstractVector{<:Real}=T[]) where {T<:AbstractFloat}
+                                   value_coefficients::AbstractVector{<:Real}=T[],
+                                   state_timing::Symbol=(method === :vfi ? :post_shock : :pre_shock)) where {T<:AbstractFloat}
         new{T}(coefficients, state_bounds, grid_type, degree, collocation_nodes,
                residual_norm, n_basis, multi_indices, quadrature, spec, linear, impact,
                steady_state, state_indices, control_indices, converged, iterations, method,
                T(euler_error), smolyak_levels, refinements,
-               Matrix{T}(value_fn), Vector{T}(value_coefficients))
+               Matrix{T}(value_fn), Vector{T}(value_coefficients), state_timing)
     end
 end
 
@@ -476,6 +510,7 @@ function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}
         "Basis functions" sol.n_basis;
         "Grid points"     size(sol.collocation_nodes, 1);
         "Quadrature"      sol.quadrature;
+        "State timing"    string(sol.state_timing);
         "Residual norm"   _fmt_diag(sol.residual_norm);
         "Converged"       conv_str;
         "Iterations"      sol.iterations;
@@ -500,7 +535,8 @@ function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
-    _ss_table(io, sol.spec.varnames, sol.steady_state)
+    _ss_table(io, sol.spec.varnames, sol.steady_state;
+              scales=_spec_var_scales(sol.spec))
 end
 
 # =============================================================================

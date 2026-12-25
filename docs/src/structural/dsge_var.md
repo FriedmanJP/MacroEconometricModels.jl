@@ -1,6 +1,6 @@
 # [DSGE-VAR Prior Estimation](@id dsge_var)
 
-Structural macroeconomic models impose tight cross-equation restrictions that reduce estimation variance but risk misspecification bias relative to unrestricted vector autoregressions. The DSGE-VAR(``\lambda``) framework of [del_negro_schorfheide2004](@citet) and [del_negro_etal2007](@citet) bridges this trade-off by translating the population second moments of a solved structural economy into a conjugate Normal–Inverse-Wishart dummy-observation prior weighted by hyperparameter ``\lambda``. `MacroEconometricModels.jl` supports population prior construction (`dsge_var_prior`), closed-form marginal likelihood profiling (`select_dsge_var_lambda`, `dsge_var_marginal_likelihood`), conjugate and hierarchical joint sampling (`estimate_dsge_var`, `DSGEVAR`), and structural DSGE-QR innovation accounting (`irf`, `fevd`, `historical_decomposition`, `forecast`, and `compare_dsge_svar_irf`).
+Structural macroeconomic models impose tight cross-equation restrictions that reduce estimation variance but risk misspecification bias relative to unrestricted vector autoregressions. The DSGE-VAR(``\lambda``) framework of [del_negro_schorfheide2004](@citet) and [del_negro_etal2007](@citet) bridges this trade-off by translating the population second moments of a solved structural economy into a conjugate Normal–Inverse-Wishart dummy-observation prior weighted by hyperparameter ``\lambda``. `MacroEconometricModels.jl` supports population prior construction (`dsge_var_prior`), closed-form marginal likelihood profiling (`select_dsge_var_lambda`, `marginal_likelihood`), conjugate and hierarchical joint sampling (`estimate_dsge_var`, `DSGEVAR`), and structural DSGE-QR innovation accounting (`irf`, `fevd`, `historical_decomposition`, `forecast`, and `compare_dsge_svar_irf`).
 
 ## Syntax
 
@@ -9,9 +9,9 @@ Structural macroeconomic models impose tight cross-equation restrictions that re
 prior_dv = dsge_var_prior(sol_or_sys, p, lambda, T_obs;
                           observables=nothing, include_intercept=true,
                           measurement_jitter=1e-8)
-lml_val  = dsge_var_marginal_likelihood(sol_or_sys, Y, p, lambda;
-                                        observables=nothing, include_intercept=true,
-                                        measurement_jitter=1e-8)
+lml_val  = marginal_likelihood(sol_or_sys, Y, p, lambda;
+                               observables=nothing, include_intercept=true,
+                               measurement_jitter=1e-8)
 profile  = select_dsge_var_lambda(sol_or_sys, Y, p; lambda_grid=nothing,
                                   observables=nothing, refine=true,
                                   include_intercept=true, measurement_jitter=1e-8)

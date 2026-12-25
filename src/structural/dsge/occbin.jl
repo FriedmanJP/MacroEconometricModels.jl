@@ -405,19 +405,85 @@ time-varying policy matrices P_tv[:,:,t] and constant vectors D_tv[:,t].
 - `D_tv` — n × T_max matrix of time-varying constants (includes shocks + regime constants)
 - `E` — n × n_shocks impact matrix (unused, kept for API compatibility)
 """
+# Last period index in `1:nperiods` with any non-zero shock realization (0 if all zero).
+function _last_nonzero_shock_period(shock_path::AbstractMatrix{T}, nperiods::Int) where {T}
+    nr = min(nperiods, size(shock_path, 1))
+    nc = size(shock_path, 2)
+    nc == 0 && return 0
+    for t in nr:-1:1
+        @inbounds for j in 1:nc
+            !iszero(shock_path[t, j]) && return t
+        end
+    end
+    return 0
+end
+
+# Exact perfect-foresight linear path under anticipated multi-period shocks (#1131):
+# solves A·y_{t-1} + B·y_t + C·y_{t+1} + D·ε_t + d_ref = 0 with terminal law
+# y_{T_shk+1} = P·y_{T_shk} by factoring (B + C·P) once and recursing D_tv backward.
+function _simulate_anticipated_linear(ref::OccBinRegime{T}, d_ref::Vector{T},
+                                      P::Matrix{T}, Q::Matrix{T},
+                                      init::Vector{T}, shock_path::AbstractMatrix{T},
+                                      nperiods::Int) where {T}
+    n = size(P, 1)
+    nperiods == 0 && return zeros(T, 0, n)
+    T_shk = _last_nonzero_shock_period(shock_path, nperiods)
+    if T_shk <= 1 && all(iszero, d_ref)
+        return _simulate_linear(P, Q, init, shock_path, nperiods)
+    end
+    T_eff = max(T_shk, 1)
+    M_ref = ref.B + ref.C * P
+    F_ref = lu(M_ref; check=false)
+    use_lu = issuccess(F_ref)
+    inv_ref = use_lu ? Matrix{T}(undef, 0, 0) : robust_inv(M_ref)
+
+    D_tv = zeros(T, n, T_eff)
+    n_shk = size(ref.D, 2)
+    rhs = zeros(T, n)
+    for t in T_eff:-1:1
+        copyto!(rhs, d_ref)
+        if t <= size(shock_path, 1) && n_shk > 0
+            mul!(rhs, ref.D, @view(shock_path[t, :]), one(T), one(T))
+        end
+        if t < T_eff
+            mul!(rhs, ref.C, @view(D_tv[:, t + 1]), one(T), one(T))
+        end
+        if use_lu
+            D_tv[:, t] = -(F_ref \ rhs)
+        else
+            D_tv[:, t] = -(inv_ref * rhs)
+        end
+    end
+
+    path = zeros(T, nperiods, n)
+    y_prev = copy(init)
+    for t in 1:nperiods
+        y_curr = P * y_prev
+        if t <= T_eff
+            y_curr .+= @view(D_tv[:, t])
+        end
+        path[t, :] = y_curr
+        y_prev = y_curr
+    end
+    return path
+end
+
 function _backward_iteration(ref::OccBinRegime{T}, alt::OccBinRegime{T},
                              d_ref::Vector{T}, d_alt::Vector{T},
                              P::Matrix{T}, Q::Matrix{T},
-                             violvec::BitVector, shock_path::Matrix{T}) where {T}
+                             violvec::BitVector, shock_path::Matrix{T};
+                             anticipated::Bool=false) where {T}
     n = size(P, 1)
-    n_shocks = size(Q, 2)
     nperiods = length(violvec)
 
-    # Find the last binding period
-    T_max = findlast(violvec)
+    # Find the last binding period; when `anticipated=true`, extend backward horizon
+    # to cover any anticipated post-binding shocks as well (#1131).
+    T_bind = something(findlast(violvec), 0)
+    T_shk = anticipated ? _last_nonzero_shock_period(shock_path, nperiods) : 0
+    T_max = max(T_bind, T_shk)
 
-    # If no binding periods, return trivially: use the linear solution
-    if T_max === nothing
+    # If neither binding periods nor anticipated future shocks exist, return trivially
+    if T_max == 0
         return (zeros(T, n, n, 0), zeros(T, n, 0), Q)
     end
 
@@ -688,7 +754,8 @@ function _guess_verify_one(ref::OccBinRegime{T}, alt::OccBinRegime{T},
                            shock_path::Matrix{T}, nperiods::Int;
                            init::Vector{T}=zeros(T, size(P, 1)),
                            maxiter::Int=100,
-                           curb_retrench::Bool=false) where {T}
+                           curb_retrench::Bool=false,
+                           anticipated::Bool=false) where {T}
     n = size(P, 1)
 
     # Initial guess: no violations
@@ -703,17 +770,20 @@ function _guess_verify_one(ref::OccBinRegime{T}, alt::OccBinRegime{T},
         violvec_old = copy(violvec)
         push!(seen, BitVector(violvec_old))
 
-        # Backward iteration to get time-varying decision rules
-        P_tv, D_tv, _ = _backward_iteration(ref, alt, d_ref, d_alt, P, Q, violvec, shock_path)
+        T_bind = findlast(violvec)
 
-        T_max = findlast(violvec)
-
-        if T_max === nothing
-            # No binding periods: simulate linear path
-            path = _simulate_linear(P, Q, init, shock_path, nperiods)
+        if T_bind === nothing
+            # No binding periods: respect `anticipated=true` perfect-foresight expectations (#1131)
+            path = anticipated ?
+                _simulate_anticipated_linear(ref, d_ref, P, Q, init, shock_path, nperiods) :
+                _simulate_linear(P, Q, init, shock_path, nperiods)
         else
-            # Simulate piecewise-linear path (retaining post-binding shocks for t > T_max)
-            path = _simulate_piecewise(P_tv, D_tv, P, Q, init, shock_path, nperiods, T_max)
+            # Backward iteration to get time-varying decision rules (extending to post-binding anticipated shocks)
+            P_tv, D_tv, _ = _backward_iteration(ref, alt, d_ref, d_alt, P, Q, violvec, shock_path;
+                                                anticipated=anticipated)
+            T_eff = size(D_tv, 2)
+            # Simulate piecewise-linear path (retaining post-binding shocks for t > T_eff)
+            path = _simulate_piecewise(P_tv, D_tv, P, Q, init, shock_path, nperiods, T_eff)
         end
 
         # Evaluate constraint along the actual piecewise trajectory
@@ -980,6 +1050,7 @@ function _solve_one_with_extend(ref_regime::OccBinRegime{T}, alt_regime::OccBinR
                                 spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                                 shock_in::Matrix{T}, nperiods::Int, init::Vector{T};
                                 max_iter::Int=100, curb_retrench::Bool=false,
+                                anticipated::Bool=false,
                                 warn_terminal::Bool=true,
                                 truncate_to_orig::Bool=true) where {T<:AbstractFloat}
     orig_nperiods = nperiods
@@ -987,7 +1058,8 @@ function _solve_one_with_extend(ref_regime::OccBinRegime{T}, alt_regime::OccBinR
     pw_path, regime_history, converged, iterations =
         _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
                           spec, constraint, shock_cur, nperiods;
-                          init=init, maxiter=max_iter, curb_retrench=curb_retrench)
+                          init=init, maxiter=max_iter, curb_retrench=curb_retrench,
+                          anticipated=anticipated)
 
     if converged && nperiods > 0 && any(regime_history[end, :] .== 1)
         orig_pw, orig_rh = pw_path, regime_history
@@ -1004,7 +1076,8 @@ function _solve_one_with_extend(ref_regime::OccBinRegime{T}, alt_regime::OccBinR
             ext_res = try
                 _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
                                   spec, constraint, shock_cur, nperiods;
-                                  init=init, maxiter=max_iter, curb_retrench=curb_retrench)
+                                  init=init, maxiter=max_iter, curb_retrench=curb_retrench,
+                                  anticipated=anticipated)
             catch e
                 e isa ConvergenceError ? nothing : rethrow(e)
             end
@@ -1052,6 +1125,7 @@ function _solve_one_piecewise(ref_regime::OccBinRegime{T}, alt_regime::OccBinReg
         return _solve_one_with_extend(ref_regime, alt_regime, d_ref, d_alt, P, Q,
                                       spec, constraint, shock_work, nperiods, init0;
                                       max_iter=max_iter, curb_retrench=curb_retrench,
+                                      anticipated=anticipated,
                                       warn_terminal=true, truncate_to_orig=true)
     end
 
@@ -1144,7 +1218,7 @@ end
 
 function _occbin_reference_solution(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     work = _occbin_prepare_spec(spec)
-    sol = solve(work; method=:gensys)
+    sol = solve(work; method=:gensys, silent=true)
     is_determined(sol) || @warn "Reference model solution is not determined (eu=$(sol.eu))"
     return work, sol
 end
@@ -1191,7 +1265,9 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
 
     shock_work = _prepare_occbin_shock_path(shock_path, nperiods, spec.n_exog)
     init = zeros(T, spec.n_endog)
-    linear_path = _simulate_linear(P, Q, init, shock_work, nperiods)
+    linear_path = anticipated ?
+        _simulate_anticipated_linear(ref_regime, d_ref, P, Q, init, shock_work, nperiods) :
+        _simulate_linear(P, Q, init, shock_work, nperiods)
 
     pw_path, regime_history, converged, iterations = _solve_one_piecewise(
         ref_regime, alt_regime, d_ref, d_alt, P, Q,
@@ -1241,7 +1317,9 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
 
     shock_work = _prepare_occbin_shock_path(shock_path, nperiods, spec.n_exog)
     init = zeros(T, spec.n_endog)
-    linear_path = _simulate_linear(P, Q, init, shock_work, nperiods)
+    linear_path = anticipated ?
+        _simulate_anticipated_linear(ref_regime, d_ref, P, Q, init, shock_work, nperiods) :
+        _simulate_linear(P, Q, init, shock_work, nperiods)
 
     pw_path, regime_history, converged, iterations = _solve_one_piecewise(
         ref_regime, alt_regime, d_ref, d_alt, P, Q,
@@ -1315,14 +1393,18 @@ function _backward_iteration_two(ref::OccBinRegime{T}, alt1::OccBinRegime{T},
                                   d_ref::Vector{T}, d_alt1::Vector{T},
                                   d_alt2::Vector{T}, d_alt12::Vector{T},
                                   P::Matrix{T}, Q::Matrix{T},
-                                  violvec::BitMatrix, shock_path::Matrix{T}) where {T}
+                                  violvec::BitMatrix, shock_path::Matrix{T};
+                                  anticipated::Bool=false) where {T}
     n = size(P, 1)
-    n_shocks = size(Q, 2)
+    nperiods = size(violvec, 1)
 
-    # Find the last binding period (either constraint)
-    T_max = _find_last_binding_two(violvec)
+    # Find the last binding period (either constraint), extending to post-binding
+    # anticipated shocks when `anticipated=true` (#1131).
+    T_bind = _find_last_binding_two(violvec)
+    T_shk = anticipated ? _last_nonzero_shock_period(shock_path, nperiods) : 0
+    T_max = max(T_bind, T_shk)
 
-    # If no binding periods, return trivially
+    # If no binding periods or anticipated future shocks, return trivially
     if T_max == 0
         return (zeros(T, n, n, 0), zeros(T, n, 0), Q)
     end
@@ -1409,7 +1491,8 @@ function _guess_verify_two(ref::OccBinRegime{T}, alt1::OccBinRegime{T},
                             c2::OccBinConstraint{T},
                             shock_path::Matrix{T}, nperiods::Int;
                             init::Vector{T}=zeros(T, size(P, 1)),
-                            maxiter::Int=100, curb_retrench::Bool=false) where {T}
+                            maxiter::Int=100, curb_retrench::Bool=false,
+                            anticipated::Bool=false) where {T}
     n = size(P, 1)
 
     # Initial guess: no violations for either constraint
@@ -1424,19 +1507,22 @@ function _guess_verify_two(ref::OccBinRegime{T}, alt1::OccBinRegime{T},
         violvec_old = copy(violvec)
         push!(seen, BitMatrix(violvec_old))
 
-        # Backward iteration with 4 regimes
-        P_tv, D_tv, _ = _backward_iteration_two(ref, alt1, alt2, alt12,
-                                                  d_ref, d_alt1, d_alt2, d_alt12,
-                                                  P, Q, violvec, shock_path)
+        T_bind = _find_last_binding_two(violvec)
 
-        T_max = _find_last_binding_two(violvec)
-
-        if T_max == 0
-            # No binding periods: simulate linear path
-            path = _simulate_linear(P, Q, init, shock_path, nperiods)
+        if T_bind == 0
+            # No binding periods: respect `anticipated=true` perfect-foresight expectations (#1131)
+            path = anticipated ?
+                _simulate_anticipated_linear(ref, d_ref, P, Q, init, shock_path, nperiods) :
+                _simulate_linear(P, Q, init, shock_path, nperiods)
         else
-            # Simulate piecewise-linear path (retaining post-binding shocks for t > T_max)
-            path = _simulate_piecewise(P_tv, D_tv, P, Q, init, shock_path, nperiods, T_max)
+            # Backward iteration with 4 regimes (extending to post-binding anticipated shocks)
+            P_tv, D_tv, _ = _backward_iteration_two(ref, alt1, alt2, alt12,
+                                                      d_ref, d_alt1, d_alt2, d_alt12,
+                                                      P, Q, violvec, shock_path;
+                                                      anticipated=anticipated)
+            T_eff = size(D_tv, 2)
+            # Simulate piecewise-linear path (retaining post-binding shocks for t > T_eff)
+            path = _simulate_piecewise(P_tv, D_tv, P, Q, init, shock_path, nperiods, T_eff)
         end
 
         # Evaluate each constraint using single-release regimes along the piecewise path:
@@ -1501,6 +1587,7 @@ function _solve_two_with_extend(ref_regime::OccBinRegime{T}, alt1_regime::OccBin
                                 c2::OccBinConstraint{T},
                                 shock_in::Matrix{T}, nperiods::Int, init::Vector{T};
                                 max_iter::Int=100, curb_retrench::Bool=false,
+                                anticipated::Bool=false,
                                 warn_terminal::Bool=true,
                                 truncate_to_orig::Bool=true) where {T<:AbstractFloat}
     orig_nperiods = nperiods
@@ -1509,7 +1596,8 @@ function _solve_two_with_extend(ref_regime::OccBinRegime{T}, alt1_regime::OccBin
         _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                           d_ref, d_alt1, d_alt2, d_alt12,
                           P, Q, spec, c1, c2, shock_cur, nperiods;
-                          init=init, maxiter=max_iter, curb_retrench=curb_retrench)
+                          init=init, maxiter=max_iter, curb_retrench=curb_retrench,
+                          anticipated=anticipated)
 
     _terminal_binding_two(rh) = size(rh, 1) > 0 && (rh[end, 1] == 1 || rh[end, 2] == 1)
     if converged && _terminal_binding_two(regime_history)
@@ -1528,7 +1616,8 @@ function _solve_two_with_extend(ref_regime::OccBinRegime{T}, alt1_regime::OccBin
                 _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                                   d_ref, d_alt1, d_alt2, d_alt12,
                                   P, Q, spec, c1, c2, shock_cur, nperiods;
-                                  init=init, maxiter=max_iter, curb_retrench=curb_retrench)
+                                  init=init, maxiter=max_iter, curb_retrench=curb_retrench,
+                                  anticipated=anticipated)
             catch e
                 e isa ConvergenceError ? nothing : rethrow(e)
             end
@@ -1578,6 +1667,7 @@ function _solve_two_piecewise(ref_regime::OccBinRegime{T}, alt1_regime::OccBinRe
                                       d_ref, d_alt1, d_alt2, d_alt12,
                                       P, Q, spec, c1, c2, shock_work, nperiods, init0;
                                       max_iter=max_iter, curb_retrench=curb_retrench,
+                                      anticipated=anticipated,
                                       warn_terminal=true, truncate_to_orig=true)
     end
 
@@ -1682,7 +1772,9 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
 
     shock_work = _prepare_occbin_shock_path(shock_path, nperiods, spec.n_exog)
     init = zeros(T, spec.n_endog)
-    linear_path = _simulate_linear(P, Q, init, shock_work, nperiods)
+    linear_path = anticipated ?
+        _simulate_anticipated_linear(ref_regime, d_ref, P, Q, init, shock_work, nperiods) :
+        _simulate_linear(P, Q, init, shock_work, nperiods)
 
     pw_path, regime_history, converged, iterations = _solve_two_piecewise(
         ref_regime, alt1_regime, alt2_regime, alt12_regime,
@@ -1735,7 +1827,9 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
 
     shock_work = _prepare_occbin_shock_path(shock_path, nperiods, spec.n_exog)
     init = zeros(T, spec.n_endog)
-    linear_path = _simulate_linear(P, Q, init, shock_work, nperiods)
+    linear_path = anticipated ?
+        _simulate_anticipated_linear(ref_regime, d_ref, P, Q, init, shock_work, nperiods) :
+        _simulate_linear(P, Q, init, shock_work, nperiods)
 
     pw_path, regime_history, converged, iterations = _solve_two_piecewise(
         ref_regime, alt1_regime, alt2_regime, alt12_regime,

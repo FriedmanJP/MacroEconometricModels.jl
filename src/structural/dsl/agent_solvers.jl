@@ -811,8 +811,8 @@ function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}}, e
     get(meta, :preset_fast_path, false) || return nothing
     ss_ct = ct_steady_state(b.model; tol=T(tol), max_iter=max_iter,
                             hjb_tol=min(T(1e-6), T(tol) / T(100)))
-    da = ss_ct.a[2] - ss_ct.a[1]
-    C_ss = Float64(sum(ss_ct.c .* ss_ct.g) * da)
+    w_a = _ct_grid_weights(ss_ct.a)
+    C_ss = Float64(sum(ss_ct.c .* ss_ct.g .* w_a))
     Y_ss = Float64(b.model.Z * ss_ct.K^b.model.alpha * ss_ct.L^(one(T) - b.model.alpha))
     aggs = Dict{Symbol,Float64}(
         :K => Float64(ss_ct.K), :A => Float64(ss_ct.K), :L => Float64(ss_ct.L),
@@ -908,7 +908,7 @@ function _preset_ge_steady_state(b::AgentBlock, econ::Economy;
             get(all_p, :alpha, m0.alpha), m0.rho, m0.sigma,
             get(all_p, :delta, m0.delta),
             get(ge.exogenous, :Z, get(all_p, :Z, m0.Z)),
-            m0.income, m0.a_min, m0.a_max, m0.I,
+            m0.income, m0.a_min, m0.a_max, m0.I, m0.a_grid,
         )
         hjb_tol_eff = min(1e-6, Float64(tol) / 100.0)
         ss_ct = r_bounds === nothing ?
@@ -1350,8 +1350,8 @@ function _multi_block_steady_state(
     max_iter::Int=60,
     kwargs...,
 )
-    # Fast-path dispatch for single-agent preset / verified-DAG economies when no custom unknowns/targets override
-    if unknowns === nothing && targets === nothing && isempty(params)
+    # Fast-path dispatch for single-agent preset / verified-DAG economies when no custom unknowns/targets/bounds override
+    if bounds === nothing && unknowns === nothing && targets === nothing && isempty(params)
         agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
         if length(agent_blks) == 1
             fast = _preset_ge_steady_state(agent_blks[1], econ;
@@ -1396,75 +1396,161 @@ function _multi_block_steady_state(
     x_sol = zeros(Float64, nU)
     conv = false
     res_norm = Inf
+    explicit_bounds = bounds !== nothing
+    warm_cache = Dict{Symbol,Matrix{Float64}}()
+    inner_tol = clamp(Float64(tol) * 1e-2, 1e-13, 1e-10)
+    _with_egm_warm(@nospecialize(fn)) =
+        Base.ScopedValues.with(_UnspecializedLogThunk(fn),
+                               _EGM_WARM_CACHE => warm_cache,
+                               _EGM_INNER_TOL => inner_tol)
 
-    if nU == 1
-        # 1D Brent-Dekker over explicit or domain-aware default bracket
-        bnds = bounds !== nothing ? bounds : ge.bounds
-        lo, hi = if bnds !== nothing
-            Float64(bnds[1]), Float64(bnds[2])
-        elseif ge.guess !== nothing
-            g0 = ge.guess[1]
-            span = max(abs(g0) * 0.5, 0.5)
-            (g0 > 0.0 ? max(1e-4, g0 - span) : g0 - span), g0 + span
-        elseif U[1] === :r
-            beta_g = clamp(get(all_p, :beta, 0.96), 0.5, 0.9999)
-            (-0.04, 1.0 / beta_g - 1.0 - 1e-4)
-        else
-            (0.25, 40.0)
-        end
-        f1(u::Float64) = res_fn(Float64[u])[1]
-        flo = f1(lo)
-        fhi = f1(hi)
-        # Gentle bracket expansion if same sign
-        for _ in 1:6
-            (flo * fhi <= 0.0) && break
-            span = hi - lo
-            lo_try = U[1] === :r ? (lo - 0.5 * span) : (lo > 0.0 ? max(1e-4, lo * 0.5) : lo - span)
-            hi_try = U[1] === :r ? min(hi + 0.5 * span, 0.25) : (hi > 0.0 ? hi * 2.0 : hi + span)
-            flo_try = f1(lo_try)
-            fhi_try = f1(hi_try)
-            if flo_try * flo <= 0.0
-                hi, fhi = lo, flo
-                lo, flo = lo_try, flo_try
-                break
-            elseif fhi * fhi_try <= 0.0
-                lo, flo = hi, fhi
-                hi, fhi = hi_try, fhi_try
-                break
+    _with_egm_warm() do
+        if nU == 1
+            # 1D Brent-Dekker over explicit or domain-aware default bracket
+            bnds = bounds !== nothing ? bounds : ge.bounds
+            lo, hi = if bnds !== nothing
+                Float64(bnds[1]), Float64(bnds[2])
+            elseif ge.guess !== nothing
+                g0 = ge.guess[1]
+                span = max(abs(g0) * 0.5, 0.5)
+                (g0 > 0.0 ? max(1e-4, g0 - span) : g0 - span), g0 + span
+            elseif U[1] === :r
+                beta_g = clamp(get(all_p, :beta, 0.96), 0.5, 0.9999)
+                (-0.04, 1.0 / beta_g - 1.0 - 1e-4)
+            else
+                (0.25, 40.0)
             end
-            lo, flo = lo_try, flo_try
-            hi, fhi = hi_try, fhi_try
-        end
-        if flo * fhi <= 0.0
+            lo < hi || throw(ArgumentError(
+                "steady_state: lower bound ($lo) must be strictly less than upper bound ($hi)."))
+            f1(u::Float64) = res_fn(Float64[u])[1]
+            flo = f1(lo)
+            fhi = f1(hi)
             tol_f = Float64(tol)
-            r_star, f_star, _ = _brent_root(f1, lo, hi, flo, fhi;
-                                            tol=min(1e-12, tol_f * 1e-3),
-                                            ftol=tol_f,
-                                            max_eval=max(max_iter, 40))
-            x_sol[1] = r_star
-            res_norm = abs(f_star)
-            conv = res_norm <= max(tol_f, 10.0 * tol_f)
+
+            if explicit_bounds
+                # Strict explicit user `bounds` (#1133): never expand outside [lo, hi]
+                # and never fall back to unconstrained Dogleg outside [lo, hi].
+                # If endpoints have the same sign, scan interior points inside (lo, hi)
+                # for a sign-change sub-bracket.
+                best_u = abs(flo) <= abs(fhi) ? lo : hi
+                best_f = abs(flo) <= abs(fhi) ? flo : fhi
+                if flo * fhi > 0.0
+                    n_scan = 16
+                    prev_u, prev_f = lo, flo
+                    for k_s in 1:(n_scan - 1)
+                        uk = lo > 0.0 && hi / lo > 4.0 ?
+                             exp(log(lo) + (k_s / n_scan) * (log(hi) - log(lo))) :
+                             lo + (k_s / n_scan) * (hi - lo)
+                        fk = f1(uk)
+                        if abs(fk) < abs(best_f)
+                            best_u, best_f = uk, fk
+                        end
+                        if prev_f * fk <= 0.0
+                            lo, flo = prev_u, prev_f
+                            hi, fhi = uk, fk
+                            break
+                        end
+                        prev_u, prev_f = uk, fk
+                    end
+                    if flo * fhi > 0.0 && prev_f * fhi <= 0.0
+                        lo, flo = prev_u, prev_f
+                    end
+                end
+                if flo * fhi <= 0.0
+                    r_star, f_star, _ = _brent_root(f1, lo, hi, flo, fhi;
+                                                    tol=min(1e-12, tol_f * 1e-3),
+                                                    ftol=tol_f,
+                                                    max_eval=max(max_iter, 40))
+                    x_sol[1] = r_star
+                    res_norm = abs(f_star)
+                    conv = res_norm <= max(tol_f, 10.0 * tol_f)
+                else
+                    x_sol[1] = best_u
+                    res_norm = abs(best_f)
+                    conv = res_norm <= tol_f
+                end
+            else
+                # Gentle bracket expansion if same sign (auto-guessed bracket only)
+                for _ in 1:6
+                    (flo * fhi <= 0.0) && break
+                    span = hi - lo
+                    lo_try = U[1] === :r ? (lo - 0.5 * span) : (lo > 0.0 ? max(1e-4, lo * 0.5) : lo - span)
+                    hi_try = U[1] === :r ? min(hi + 0.5 * span, 0.25) : (hi > 0.0 ? hi * 2.0 : hi + span)
+                    flo_try = f1(lo_try)
+                    fhi_try = f1(hi_try)
+                    if flo_try * flo <= 0.0
+                        hi, fhi = lo, flo
+                        lo, flo = lo_try, flo_try
+                        break
+                    elseif fhi * fhi_try <= 0.0
+                        lo, flo = hi, fhi
+                        hi, fhi = hi_try, fhi_try
+                        break
+                    end
+                    lo, flo = lo_try, flo_try
+                    hi, fhi = hi_try, fhi_try
+                end
+                if flo * fhi <= 0.0
+                    r_star, f_star, _ = _brent_root(f1, lo, hi, flo, fhi;
+                                                    tol=min(1e-12, tol_f * 1e-3),
+                                                    ftol=tol_f,
+                                                    max_eval=max(max_iter, 40))
+                    x_sol[1] = r_star
+                    res_norm = abs(f_star)
+                    conv = res_norm <= max(tol_f, 10.0 * tol_f)
+                else
+                    # Fallback to Dogleg trust-region from best endpoint or guess
+                    x0 = ge.guess !== nothing ? copy(ge.guess) : Float64[abs(flo) < abs(fhi) ? lo : hi]
+                    f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
+                    res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
+                    x_sol .= res_tr.u
+                    res_norm = norm(res_fn(x_sol), Inf)
+                    conv = res_tr.converged || res_norm < 10.0 * tol
+                end
+            end
         else
-            # Fallback to Dogleg trust-region from best endpoint or guess
-            x0 = ge.guess !== nothing ? copy(ge.guess) : Float64[abs(flo) < abs(fhi) ? lo : hi]
-            f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
-            res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
-            x_sol .= res_tr.u
-            res_norm = norm(res_fn(x_sol), Inf)
-            conv = res_tr.converged || res_norm < 10.0 * tol
+            x0 = ge.guess !== nothing ? copy(ge.guess) : ones(Float64, nU)
+            if explicit_bounds && bounds isa AbstractVector && length(bounds) == nU
+                b_lo = Float64[bounds[i][1] for i in 1:nU]
+                b_hi = Float64[bounds[i][2] for i in 1:nU]
+                for i in 1:nU
+                    x0[i] = clamp(x0[i], b_lo[i], b_hi[i])
+                end
+                f_tr! = function (F, x)
+                    xc = clamp.(Float64.(x), b_lo, b_hi)
+                    r = res_fn(xc)
+                    @inbounds for i in 1:nU
+                        pen = x[i] < b_lo[i] ? (x[i] - b_lo[i]) :
+                              (x[i] > b_hi[i] ? (x[i] - b_hi[i]) : 0.0)
+                        F[i] = r[i] + 1e3 * pen
+                    end
+                    return F
+                end
+                res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
+                x_sol .= res_tr.u
+                in_box = all(i -> b_lo[i] - 1e-10 <= x_sol[i] <= b_hi[i] + 1e-10, 1:nU)
+                in_box && (x_sol .= clamp.(x_sol, b_lo, b_hi))
+                res_norm = norm(res_fn(in_box ? x_sol : clamp.(x_sol, b_lo, b_hi)), Inf)
+                conv = in_box && (res_tr.converged || res_norm < 10.0 * tol)
+            else
+                f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
+                res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
+                x_sol .= res_tr.u
+                res_norm = norm(res_fn(x_sol), Inf)
+                conv = res_tr.converged || res_norm < 10.0 * tol
+            end
         end
-    else
-        x0 = ge.guess !== nothing ? copy(ge.guess) : ones(Float64, nU)
-        f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
-        res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
-        x_sol .= res_tr.u
-        res_norm = norm(res_fn(x_sol), Inf)
-        conv = res_tr.converged || res_norm < 10.0 * tol
     end
 
-    vals = eval_dag(x_sol)
+    vals = _with_egm_warm(() -> eval_dag(x_sol))
     prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
-    b_states = _collect_block_steady_states(econ, vals, all_p, ge.unknowns)
+    b_states = _with_egm_warm(() -> _collect_block_steady_states(econ, vals, all_p, ge.unknowns))
+    # Propagate inner agent block convergence (e.g. failed EGM or violated β·R < 1; #1133)
+    for bs in values(b_states)
+        if (bs isa HASteadyState || bs isa CTSteadyState) && !bs.converged
+            conv = false
+        end
+    end
     return MultiBlockSteadyState{Float64,typeof(econ)}(
         vals, prices, b_states, all_p, res_norm, conv, econ)
 end
@@ -1627,7 +1713,9 @@ function _ssj_block_ss_arg(blk::AbstractBlock, ss_use::Union{Nothing,MultiBlockS
     bname = block_name(b_inner)
     haskey(ss_use.block_states, bname) || return ss_vals
     st = ss_use.block_states[bname]
-    if b_inner isa AgentBlock || (b_inner isa ContinuousTimeAgentBlock && st isa CTTwoAssetGE)
+    if b_inner isa AgentBlock ||
+       (b_inner isa DiscreteHAAgentBlock && st isa HASteadyState) ||
+       (b_inner isa ContinuousTimeAgentBlock && st isa CTTwoAssetGE)
         return st
     end
     return ss_vals
@@ -1871,6 +1959,7 @@ through `kwargs...`.
 - `sigma::Union{Nothing,Real}=nothing`: impact standard deviation of shock impulses (`nothing` infers from economy metadata/parameters or `1.0`).
 - `tol::Real=1e-8`: convergence tolerance forwarded via `kwargs...` to iterative steady-state or [`MultiBlockRIProblem`](@ref) solvers.
 - `max_iter::Int=200`: iteration limit forwarded via `kwargs...` to iterative steady-state or [`MultiBlockRIProblem`](@ref) solvers.
+- `capital_timing::Symbol=:auto`: capital reporting convention for [`Reiter`](@ref) solutions (`:auto` matches the economy's end-of-period vs. predetermined `K` convention, or force `:end_of_period` / `:predetermined`).
 
 # Returns
 - `SSJEconomySolution{Float64}`: sequence-space Jacobians, exact IRF paths, and Ho-Kalman reduced state-space realization.
@@ -2005,17 +2094,13 @@ function solve(econ::Economy, solver::SSJ;
         irf_paths[zsym] = p_map
     end
 
-    # Multi-variable Ho-Kalman state-space realization
+    # Multi-variable Ho-Kalman state-space realization with exact Riesz-Schur
+    # causal decoupling (never rescaling eigenvalues; #1129).
     n_obs = length(obs_syms)
     irf_seq = [Matrix{Float64}(irf_tensor[:, :, t]) for t in 1:Th]
     k = max(min(solver.n_reduced, div(Th, 2) - 1), 1)
-    G1, impact, _, eu, eig, C_obs, D_obs = _ho_kalman(irf_seq, n_obs, nZ, k)
-    max_eig = isempty(eig) ? 0.0 : maximum(abs, eig)
-    if max_eig > 1.0 + 1e-6
-        G1 .*= 0.999 / max_eig
-        eig = ComplexF64.(eigvals(ComplexF64.(G1)))
-        eu = [1, 1]
-    end
+    G1, impact, _, eu, eig, C_obs, D_obs = _ssj_realize_stable_mats(
+        irf_seq, n_obs, nZ, k; T_horizon=Th)
     ev = _ssj_explained_variance(ssj_res.H_U, k)
 
     return SSJEconomySolution{Float64,typeof(econ)}(
@@ -2080,11 +2165,11 @@ function _extract_1d_discrete_ha_system(
             "$caller: `@agent :$(ir.name)` does not lower to a 1-asset CRRA/log EGM household problem.";
             context="solve"))
         model_sym = (:r in ge.unknowns && !(:K in ge.unknowns)) ? :huggett : :aiyagari
-        rho_z = Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :rho_e, 0.95))))
-        sigma_z = Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :sigma_e, 0.007))))
+        rho_z = Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :ρ_z, get(all_p, :rho_e, 0.95)))))
+        sigma_z = Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :σ_z, get(all_p, :sigma_e, 0.007)))))
         p_hh = copy(all_p)
-        p_hh[:alpha] = get(all_p, :alpha, 0.36)
-        p_hh[:delta] = get(all_p, :delta, 0.025)
+        p_hh[:alpha] = get(all_p, :alpha, get(all_p, :α, 0.36))
+        p_hh[:delta] = get(all_p, :delta, get(all_p, :δ, 0.025))
         p_hh[:Z] = get(ge.exogenous, :Z, get(all_p, :Z, 1.0))
         p_hh[:L] = get(all_p, :L, get(all_p, :L_bar, 1.0))
         p_hh[:rho_z] = rho_z
@@ -2100,7 +2185,45 @@ function _extract_1d_discrete_ha_system(
         context="solve"))
 end
 
-function solve(econ::Economy, solver::Reiter; ss=nothing, kwargs...)
+function _symexpr_has_var_offset(se::SymExpr, vname::Symbol, pred)
+    if (se.kind === :var || se.kind === :ref) && se.val isa Tuple && length(se.val) == 2
+        if se.val[1] === vname && pred(se.val[2])
+            return true
+        end
+    end
+    for arg in se.args
+        _symexpr_has_var_offset(arg, vname, pred) && return true
+    end
+    return false
+end
+
+function _econ_capital_is_end_of_period(econ::Economy)::Bool
+    for blk_raw in econ.blocks
+        b = _econ_unwrap_block(blk_raw)
+        if b isa EquationBlock
+            for eq in b.ir.equations
+                # If `:K` appears lagged (`K[t-1]`) in a firm/factor-price block, then `:K`
+                # represents end-of-period capital chosen at `t` (matching `SSJ` & `transition`).
+                if _symexpr_has_var_offset(eq.lhs, :K, off -> off < 0) ||
+                   _symexpr_has_var_offset(eq.rhs, :K, off -> off < 0)
+                    return true
+                end
+            end
+        elseif !(b isa AbstractAgentBlock)
+            # Preset/custom production blocks (e.g. `Presets.krusell_smith()`'s
+            # `cobb_douglas_firm_block`) also treat `:K` as end-of-period capital in SSJ.
+            if :K in block_inputs(b)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function solve(econ::Economy, solver::Reiter; ss=nothing,
+               capital_timing::Symbol=:auto, kwargs...)
+    capital_timing in (:auto, :end_of_period, :predetermined) || throw(ArgumentError(
+        "solve(econ, Reiter()): capital_timing must be :auto, :end_of_period, or :predetermined; got :$capital_timing."))
     agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
     (length(agent_blks) == 1 && has_capability(agent_blks[1], HasReiter)) ||
         throw(SpecificationError(
@@ -2119,9 +2242,32 @@ function solve(econ::Economy, solver::Reiter; ss=nothing, kwargs...)
                 ss.block_states[bname]::HASteadyState{Float64} : nothing
     ha_ss = (solver.distribution === :winberry && ha_ss_raw !== nothing &&
              ha_ss_raw.parametric === nothing) ? nothing : ha_ss_raw
-    return _ha_solve(spec; method=:reiter, ss=ha_ss, n_reduced=solver.n_reduced,
-                     hh_solver=solver.hh_solver, n_moments=solver.n_moments,
-                     n_quad=solver.n_quad, kwargs...)
+    ha_sol = _ha_solve(spec; method=:reiter, ss=ha_ss, n_reduced=solver.n_reduced,
+                       hh_solver=solver.hh_solver, n_moments=solver.n_moments,
+                       n_quad=solver.n_quad, kwargs...)
+    # Align `K` observable row with end-of-period capital when the Economy DAG defines
+    # `K` as end-of-period savings (`K[t-1]` in production, `A[t] - K[t] = 0`; #1137).
+    # In `irf(::HADSGESolution)`, h=1 is `D_obs` and h>=2 is `C_obs * G1^(h-2) * B`, so
+    # advancing predetermined `K_t = K_loading' d̃_t` to end-of-period `K_t^{end} = K_{t+1}^{pre}`
+    # sets `D_end = C_pre * B` and `C_end = C_pre * G1`.
+    shift_K = (capital_timing === :end_of_period) ||
+              (capital_timing === :auto && _econ_capital_is_end_of_period(econ))
+    if shift_K
+        k_idx = findfirst(==("K"), ha_sol.variables)
+        if k_idx !== nothing && iszero(@view ha_sol.D_obs[k_idx, :])
+            C_new = copy(ha_sol.C_obs)
+            D_new = copy(ha_sol.D_obs)
+            C_pre = reshape(ha_sol.C_obs[k_idx, :], 1, :)
+            D_new[k_idx, :] .= vec(C_pre * ha_sol.linear_solution.impact)
+            C_new[k_idx, :] .= vec(C_pre * ha_sol.linear_solution.G1)
+            return HADSGESolution{Float64}(
+                ha_sol.steady_state, ha_sol.linear_solution, ha_sol.method,
+                ha_sol.spec, ha_sol.reduction_basis, ha_sol.n_full_states,
+                ha_sol.n_reduced, ha_sol.explained_variance, ha_sol.jacobians,
+                C_new, D_new, ha_sol.obs_names)
+        end
+    end
+    return ha_sol
 end
 
 function solve(econ::Economy, solver::KrusellSmith; ss=nothing, kwargs...)
@@ -2671,4 +2817,96 @@ function _multi_block_occbin_solve(
     ]
     return OccBinSolution{Float64}(
         lin_mat, pw_mat, ss_vec, reg_hist, converged, iters, occ_spec, varnames, occ_cons)
+end
+
+# =============================================================================
+# ABCD & DSGE-VAR dispatches on SSJEconomySolution (#1136)
+# =============================================================================
+
+function to_abcd(sol::SSJEconomySolution{T},
+                 observables::AbstractVector=Symbol[];
+                 measurement_error=nothing,
+                 reduction::Symbol=:predetermined,
+                 tol::Real=1e-10) where {T<:AbstractFloat}
+    _validate_abcd_reduction(reduction, (:predetermined, :minimal, :none))
+    G1 = sol.G1
+    impact = sol.impact
+    n_sys = size(G1, 1)
+    agg_names = sol.obs_names
+    agg_syms = Symbol.(agg_names)
+
+    if isempty(observables)
+        obs_idx = collect(1:length(agg_syms))
+        obs_names = copy(agg_names)
+    else
+        obs_idx, obs_names = _resolve_abcd_observables(agg_syms, agg_syms, observables)
+    end
+    C_raw = Matrix{T}(sol.C_obs[obs_idx, :])
+    D_raw = Matrix{T}(sol.D_obs[obs_idx, :])
+
+    d_obs = zeros(T, length(obs_names))
+    for (i, nm) in enumerate(obs_names)
+        sym = Symbol(nm)
+        if haskey(sol.steady_state.aggregates, sym)
+            d_obs[i] = T(sol.steady_state.aggregates[sym])
+        elseif haskey(sol.steady_state.prices, sym)
+            d_obs[i] = T(sol.steady_state.prices[sym])
+        end
+    end
+
+    idx = if reduction === :none
+        collect(1:n_sys)
+    else
+        findall(j -> norm(@view G1[:, j]) > T(tol) || norm(@view C_raw[:, j]) > T(tol), 1:n_sys)
+    end
+    isempty(idx) && (idx = collect(1:n_sys))
+
+    A = Matrix{T}(G1[idx, idx])
+    B = Matrix{T}(impact[idx, :])
+    C = Matrix{T}(C_raw[:, idx])
+    D = Matrix{T}(D_raw)
+    c_state = zeros(T, length(idx))
+    snames = String["ssj_s$k" for k in idx]
+    shock_names = isempty(sol.shock_names) ? String["shock_$k" for k in 1:size(B, 2)] : copy(sol.shock_names)
+
+    return _finalize_abcd(A, B, C, D, c_state, d_obs, snames, obs_names, shock_names;
+                          reduction=reduction, measurement_error=measurement_error, tol=tol)
+end
+
+function dsge_var_prior(
+    sol::SSJEconomySolution,
+    p::Int,
+    lambda::Real,
+    T_obs::Int;
+    observables=nothing,
+    include_intercept::Bool=true,
+    measurement_jitter::Real=1e-8,
+)
+    obs_vec = observables === nothing ? Symbol[] :
+              (observables isa AbstractVector ? observables : [observables])
+    abcd = to_abcd(sol, obs_vec)
+    return dsge_var_prior(abcd, p, lambda, T_obs;
+                          observables=nothing,
+                          include_intercept=include_intercept,
+                          measurement_jitter=measurement_jitter)
+end
+
+function marginal_likelihood(
+    sol::SSJEconomySolution,
+    Y::AbstractMatrix,
+    p::Int,
+    lambda::Real;
+    observables=nothing,
+    include_intercept::Bool=true,
+    measurement_jitter::Real=1e-8,
+)
+    _validate_data(Y, "Y")
+    p >= 1 || throw(ArgumentError("Lag order p must be >= 1; got $p"))
+    T_raw = size(Y, 1)
+    T_raw > p || throw(ArgumentError("Not enough observations (T=$T_raw) for p=$p lags"))
+    prior = dsge_var_prior(sol, p, lambda, T_raw - p;
+                           observables=observables,
+                           include_intercept=include_intercept,
+                           measurement_jitter=measurement_jitter)
+    return marginal_likelihood(prior, Y)
 end

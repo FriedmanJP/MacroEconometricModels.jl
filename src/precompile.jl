@@ -54,7 +54,7 @@ using PrecompileTools: @setup_workload, @compile_workload
         test_johansen(Y, 1)
         estimate_garch(y_garch, 1, 1)
 
-        # Structural DSL + decoupled linear gensys solve
+        # Structural DSL: linear gensys + compact nonlinear RA + tiny 1-asset HA (#1143)
         spec_pc = @model _pc_ar1 linear=true begin
             @parameters ρ = 0.85 σ = 0.01
             @variables y
@@ -64,5 +64,73 @@ using PrecompileTools: @setup_workload, @compile_workload
             end
         end
         solve(spec_pc)
+
+        econ_pc_rbc = @model _pc_rbc begin
+            @parameters β = 0.96 α = 0.36 δ = 0.10 ρ = 0.85 σ = 0.01
+            @variables c, k, a
+            @shocks ε ~ Normal(0, σ)
+            @equations begin
+                :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(a[t + 1]) * k[t]^(α - 1) + 1 - δ)]
+                :res   => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
+                :tfp   => a[t] = ρ * a[t - 1] + ε[t]
+            end
+            @steady_state begin
+                local rk = 1 / β - 1 + δ
+                k = (α / rk)^(1 / (1 - α))
+                a = 0.0
+                c = k^α - δ * k
+            end
+        end
+        ss_pc_rbc = steady_state(econ_pc_rbc)
+        sol_pc_rbc = solve(econ_pc_rbc; ss=ss_pc_rbc)
+        irf(sol_pc_rbc, 4)
+        solve(econ_pc_rbc, Perturbation(; order=2); ss=ss_pc_rbc)
+        transition(econ_pc_rbc, zeros(4, 1); ss=ss_pc_rbc, n_periods=4)
+
+        hh_pc = @agent _pc_hh begin
+            @time discrete infinite
+            @inputs r, w
+            @outputs A, C
+            @parameters β = 0.96 γ = 2.0
+            @states begin
+                @state a ∈ [0.0, 20.0] grid=DoubleExpGrid(10)
+            end
+            @shocks begin
+                e ~ Rouwenhorst(0.8, 0.15, 2)
+            end
+            @controls c
+            @objective discount=β flow=(c^(1.0 - γ) / (1.0 - γ))
+            @transition begin
+                a' = (1.0 + r) * a + w * e - c
+            end
+            @aggregate begin
+                A := ∫(a)
+                C := ∫(c)
+            end
+        end
+        firms_pc = @block _pc_firms begin
+            @inputs K, Z
+            @outputs r, w, Y
+            @parameters α = 0.36 δ = 0.08 L_bar = 1.0
+            @equations begin
+                :r => r[t] = α * Z[t] * (K[t - 1] / L_bar)^(α - 1.0) - δ
+                :w => w[t] = (1.0 - α) * Z[t] * (K[t - 1] / L_bar)^α
+                :Y => Y[t] = Z[t] * K[t - 1]^α * L_bar^(1.0 - α)
+            end
+        end
+        clear_pc = @block _pc_clear begin
+            @inputs A, K
+            @outputs K_mkt
+            @equations begin
+                :K_mkt => K_mkt[t] = A[t] - K[t]
+            end
+        end
+        econ_pc_ha = Economy(firms_pc, hh_pc, clear_pc;
+                             name=:_pc_ha,
+                             unknowns=[:K], targets=[:K_mkt], ge_shocks=[:Z],
+                             exogenous=(Z=1.0,),
+                             shock_rho=0.85, shock_sigma=0.01)
+        ss_pc_ha = steady_state(econ_pc_ha; tol=1e-5)
+        solve(econ_pc_ha, SSJ(; T_horizon=24, n_reduced=3); ss=ss_pc_ha)
     end
 end

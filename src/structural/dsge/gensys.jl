@@ -207,24 +207,57 @@ function _compiled_solve_ha(spec::_CompiledSpec, method::Symbol, kwargs)
     return _ha_solve(spec; method=ha_method, kwargs...)
 end
 _compiled_solve_compute_ss(spec::_CompiledSpec) = compute_steady_state(spec)
+const _SILENT_DETERMINACY_WARN = Base.ScopedValues.ScopedValue(false)
+
+# Compiler firewall (#1116/#1132): reuse `_UnspecializedLogThunk` so `ScopedValues.with`
+# never specializes per internal estimation/MCMC/FD closure.
+function _with_silent_determinacy(@nospecialize(f))
+    return Base.ScopedValues.with(_UnspecializedLogThunk(f), _SILENT_DETERMINACY_WARN => true)
+end
+
+function _enforce_linear_determinacy(sol::DSGESolution, method::Symbol, kwargs)
+    is_determined(sol) && return sol
+    allow_indet = Bool(get(kwargs, :allow_indeterminate, false))
+    check_det = Bool(get(kwargs, :check_determinacy, false)) || Bool(get(kwargs, :strict, false))
+    silent = Bool(get(kwargs, :silent, false)) || _SILENT_DETERMINACY_WARN[]
+    if check_det && !allow_indet
+        reason = sol.eu[1] == 0 ?
+            "no stable rational-expectations equilibrium exists (eu = $(sol.eu))" :
+            "equilibrium is indeterminate / non-unique sunspot continuum (eu = $(sol.eu))"
+        throw(DSGESolveError(
+            "solve(method=:$method): $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to accept the particular QZ solution)."))
+    elseif !allow_indet && !silent
+        msg = sol.eu[1] == 0 ?
+            "solve(method=:$method): no stable rational-expectations equilibrium exists (eu = $(sol.eu)); " *
+            "irf/fevd/simulate will throw DSGESolveError unless allow_indeterminate=true." :
+            "solve(method=:$method): equilibrium is indeterminate (eu = $(sol.eu), sunspot continuum); " *
+            "returning the particular QZ representation. Pass allow_indeterminate=true to silence or check_determinacy=true (or strict=true) to error."
+        @warn msg
+    end
+    return sol
+end
+
 function _compiled_solve_blanchard_kahn(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
     ld, f_lead = _linearize_with_lead(spec)
-    return blanchard_kahn(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
-                          cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
-                          rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
-                          sparse=get(kwargs, :sparse, :auto),
-                          warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
-                          f_lead=f_lead)
+    sol = blanchard_kahn(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                         cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                         rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                         sparse=get(kwargs, :sparse, :auto),
+                         warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                         f_lead=f_lead)
+    return _enforce_linear_determinacy(sol, :blanchard_kahn, kwargs)
 end
 _compiled_solve_perfect_foresight(spec::_CompiledSpec, kwargs) = perfect_foresight(spec; kwargs...)
 function _compiled_solve_klein(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
     ld, f_lead = _linearize_with_lead(spec)
-    return klein(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
-                 cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
-                 rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
-                 sparse=get(kwargs, :sparse, :auto),
-                 warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
-                 f_lead=f_lead)
+    sol = klein(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                sparse=get(kwargs, :sparse, :auto),
+                warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                f_lead=f_lead)
+    return _enforce_linear_determinacy(sol, :klein, kwargs)
 end
 function _compiled_solve_perturbation(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
     # Forward the Sylvester-solver knobs and determinacy guard too.
@@ -334,10 +367,11 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             C_sol = zeros(T, spec.n_endog)
         end
 
-        return DSGESolution{T}(
+        sol = DSGESolution{T}(
             G1, impact, Vector{T}(C_sol), qz_core.eu,
             :gensys, eigenvalues, spec, ld
         )
+        return _enforce_linear_determinacy(sol, :gensys, kwargs)
     else
         handler = get(_COMPILED_SOLVE_DISPATCH, method, nothing)
         handler === nothing && throw(ArgumentError(

@@ -731,8 +731,9 @@ function _pf_initialize_nonlinear!(ws::PFWorkspace{T},
         fill!(ws.particles_to, zero(T))
     end
 
-    # Assemble initial full endogenous vector
+    # Assemble initial full endogenous vector (and replicate across any observation lag blocks; #1130)
     # States at state_indices, controls (gx_state * xf) at control_indices
+    n_endog = nx + ny
     fill!(ws.particles, zero(T))
     @inbounds for k in 1:N
         for (si_idx, si) in enumerate(nlss.state_indices)
@@ -745,6 +746,18 @@ function _pf_initialize_nonlinear!(ws::PFWorkspace{T},
         @inbounds for k in 1:N
             for (ci_idx, ci) in enumerate(nlss.control_indices)
                 ws.particles[ci, k] = ctrl[ci_idx, k]
+            end
+        end
+    end
+    n_tot = size(ws.particles, 1)
+    if n_endog > 0 && n_tot > n_endog && n_tot % n_endog == 0
+        n_blocks = div(n_tot, n_endog)
+        @inbounds for blk in 2:n_blocks
+            off = (blk - 1) * n_endog
+            for k in 1:N
+                @simd for i in 1:n_endog
+                    ws.particles[off + i, k] = ws.particles[i, k]
+                end
             end
         end
     end
@@ -935,6 +948,21 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
 
     # Commit 1st-order pruned state AFTER controls used lagged particles_fo
     nx > 0 && copyto!(ws.particles_fo, xf_new)
+
+    # Shift observation-lag blocks [y_t; y_{t-1}; ...] before writing new period-t values (#1130)
+    n_tot = size(ws.particles, 1)
+    if n_endog > 0 && n_tot > n_endog && n_tot % n_endog == 0
+        n_blocks = div(n_tot, n_endog)
+        @inbounds for blk in (n_blocks - 1):-1:1
+            src_off = (blk - 1) * n_endog
+            dst_off = blk * n_endog
+            for k in 1:N
+                @simd for i in 1:n_endog
+                    ws.particles[dst_off + i, k] = ws.particles[src_off + i, k]
+                end
+            end
+        end
+    end
 
     # --- Assemble full endogenous vector (updated states + controls) into ws.particles ---
     @inbounds for k in 1:N
@@ -1306,6 +1334,21 @@ function _pf_transition_projection!(ws::PFWorkspace{T},
     # Step 3: Policy evaluation — single BLAS Level 3 call
     mul!(ws.proj_policy, pss.coefficients, ws.proj_basis)
 
+    # Shift observation-lag blocks [y_t; y_{t-1}; ...] before writing new period-t levels (#1130)
+    n_tot = size(ws.particles, 1)
+    if n_endog > 0 && n_tot > n_endog && n_tot % n_endog == 0
+        n_blocks = div(n_tot, n_endog)
+        @inbounds for blk in (n_blocks - 1):-1:1
+            src_off = (blk - 1) * n_endog
+            dst_off = blk * n_endog
+            for k in 1:N
+                @simd for i in 1:n_endog
+                    ws.particles[dst_off + i, k] = ws.particles[src_off + i, k]
+                end
+            end
+        end
+    end
+
     # Step 4: Assemble full endogenous = policy_deviation + steady_state
     @inbounds for i in 1:n_endog
         ss_i = pss.steady_state[i]
@@ -1437,6 +1480,20 @@ function _pf_initialize_projection!(ws::PFWorkspace{T},
         ub = pss.state_bounds[ii, 2]
         @simd for k in 1:N
             ws.particles[si, k] = clamp(ws.particles[si, k], lb, ub)
+        end
+    end
+
+    # Replicate initial levels across any observation-lag blocks (#1130)
+    n_tot = size(ws.particles, 1)
+    if n_endog > 0 && n_tot > n_endog && n_tot % n_endog == 0
+        n_blocks = div(n_tot, n_endog)
+        @inbounds for blk in 2:n_blocks
+            off = (blk - 1) * n_endog
+            for k in 1:N
+                @simd for i in 1:n_endog
+                    ws.particles[off + i, k] = ws.particles[i, k]
+                end
+            end
         end
     end
 

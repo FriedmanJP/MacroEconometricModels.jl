@@ -2274,30 +2274,87 @@ function _evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector,
                       sol.steady_state, x_state)
 end
 
-"""
-    evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector) -> Vector{T}
-
-Evaluate the global policy function at a state vector.
-`x_state` should be an nx-vector of state variable levels.
-Returns n_vars-vector of all endogenous variable levels.
-"""
-function evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector) where {T}
-    return _evaluate_policy(sol, x_state, Ref(false))
+function _convert_policy_state_timing(sol::ProjectionSolution{T},
+                                      x_state::AbstractVector,
+                                      timing::Symbol) where {T<:AbstractFloat}
+    timing in (:native, :pre_shock, :post_shock) || throw(ArgumentError(
+        "evaluate_policy: timing must be :native, :pre_shock, or :post_shock; got :$timing."))
+    (timing === :native || timing === sol.state_timing) && return Vector{T}(x_state)
+    part, Phi_exog = _vfi_exog_transition(sol)
+    isempty(part.exog_pos) && return Vector{T}(x_state)
+    x_out = Vector{T}(x_state)
+    ss = sol.steady_state
+    ex_dev = T[x_out[ii] - ss[part.exog_idx[r]] for (r, ii) in enumerate(part.exog_pos)]
+    if timing === :pre_shock && sol.state_timing === :post_shock
+        # Convert pre-shock lagged state a_{t-1} -> zero-innovation post-shock a_t = ss + Φ·(a_{t-1} - ss)
+        ex_post = Phi_exog * ex_dev
+        @inbounds for (r, ii) in enumerate(part.exog_pos)
+            x_out[ii] = ss[part.exog_idx[r]] + ex_post[r]
+        end
+    elseif timing === :post_shock && sol.state_timing === :pre_shock
+        # Convert post-shock a_t -> equivalent zero-innovation pre-shock a_{t-1} = ss + Φ⁻¹·(a_t - ss)
+        F_phi = lu(Phi_exog; check=false)
+        min_u = issuccess(F_phi) ? minimum(abs, diag(F_phi.U)) : zero(T)
+        if !issuccess(F_phi) || min_u <= T(1e-10)
+            throw(ArgumentError(
+                "evaluate_policy: cannot map timing=:post_shock onto a :pre_shock solution " *
+                "when the exogenous transition matrix is singular (e.g. i.i.d. ρ = 0); " *
+                "solve with VFI() for a native :post_shock Bellman policy."))
+        end
+        ex_pre = F_phi \ ex_dev
+        @inbounds for (r, ii) in enumerate(part.exog_pos)
+            x_out[ii] = ss[part.exog_idx[r]] + ex_pre[r]
+        end
+    end
+    return x_out
 end
 
 """
-    evaluate_policy(sol::ProjectionSolution{T}, X_states::AbstractMatrix) -> Matrix{T}
+    evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector;
+                    timing::Symbol=:native) -> Vector{T}
 
-Evaluate at multiple state points. X_states is n_points x nx.
-Returns n_points x n_vars matrix of levels.
+Evaluate the global policy function at a state vector of levels (`nx`-vector).
+Returns an `n_vars`-vector of all endogenous variable levels.
+
+# State Timing Convention (`sol.state_timing`)
+- `:projection` and `:pfi` solutions store `sol.state_timing === :pre_shock`: `x_state`
+  is the lagged state `[k_{t-1}, a_{t-1}]` evaluated at zero innovation `ε_t = 0`.
+- `:vfi` solutions store `sol.state_timing === :post_shock`: `x_state` is the Bellman
+  post-shock state `[k_{t-1}, a_t]`.
+
+# Keyword Arguments
+- `timing::Symbol=:native`: coordinate convention of the supplied `x_state`: `:native`
+  (matches `sol.state_timing`), `:pre_shock` (automatically maps lagged exogenous states
+  to `a_t = a_ss + Φ (a_{t-1} - a_ss)` on `:post_shock` solutions), or `:post_shock`
+  (inverts `Φ` on `:pre_shock` solutions when `Φ` is non-singular).
 """
-function evaluate_policy(sol::ProjectionSolution{T}, X_states::AbstractMatrix) where {T}
+function evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector;
+                         timing::Symbol=:native) where {T}
+    length(x_state) == nstates(sol) || throw(DimensionMismatch(
+        "evaluate_policy: x_state has length $(length(x_state)), expected $(nstates(sol)) state variable(s) — supply a vector matching nstates(sol) = $(nstates(sol))."))
+    x_use = _convert_policy_state_timing(sol, x_state, timing)
+    return _evaluate_policy(sol, x_use, Ref(false))
+end
+
+"""
+    evaluate_policy(sol::ProjectionSolution{T}, X_states::AbstractMatrix;
+                    timing::Symbol=:native) -> Matrix{T}
+
+Evaluate at multiple state points (`n_points × nx` matrix of levels).
+Returns an `n_points × n_vars` matrix of levels. See single-point `evaluate_policy`
+for the `timing` keyword (`:native`, `:pre_shock`, or `:post_shock`).
+"""
+function evaluate_policy(sol::ProjectionSolution{T}, X_states::AbstractMatrix;
+                         timing::Symbol=:native) where {T}
+    timing in (:native, :pre_shock, :post_shock) || throw(ArgumentError(
+        "evaluate_policy: timing must be :native, :pre_shock, or :post_shock; got :$timing."))
     n_points = size(X_states, 1)
     n_vars = nvars(sol)
     Y = zeros(T, n_points, n_vars)
     warned = Ref(false)
     for i in 1:n_points
-        Y[i, :] = _evaluate_policy(sol, X_states[i, :], warned)
+        x_use = _convert_policy_state_timing(sol, @view(X_states[i, :]), timing)
+        Y[i, :] = _evaluate_policy(sol, x_use, warned)
     end
     return Y
 end
@@ -2480,8 +2537,128 @@ function _euler_quadrature(::Type{T}, quadrature::Symbol, n_eps::Int) where {T}
     return Matrix{T}(qn), Vector{T}(qw)
 end
 
+# VFI post-shock Bellman Euler residual evaluator (#1134): maps pre-shock test
+# point x_pre = (k_{t-1}, a_{t-1}) -> x_post = (k_{t-1}, a_t(a_{t-1}, 0)) and
+# integrates exact nonlinear next-period states (k_t, a_{t+1}(a_t, ε_q)).
+function _vfi_max_euler_error_at(sol::ProjectionSolution{T},
+                                 quad_nodes::Matrix{T},
+                                 quad_weights::Vector{T},
+                                 points::AbstractMatrix{T}) where {T<:AbstractFloat}
+    spec = sol.spec
+    coeffs = sol.coefficients
+    mi = sol.multi_indices
+    bounds = sol.state_bounds
+    state_idx = sol.state_indices
+    ss = sol.steady_state
+    impact = sol.impact
+    n_eq = spec.n_endog
+    n_eps = spec.n_exog
+    nx = length(state_idx)
+    n_basis = size(mi, 1)
+    max_deg = isempty(mi) ? 0 : maximum(mi)
+    ctx_use = _build_dsge_kernel_ctx(spec)
+    part, Phi_exog = _vfi_exog_transition(sol)
+    has_exog = !isempty(part.exog_pos)
+    n_ex = length(part.exog_pos)
+
+    b_buf = Vector{T}(undef, n_basis)
+    t_buf = Matrix{T}(undef, max_deg + 1, nx)
+    z_buf = Vector{T}(undef, nx)
+    y_t = Vector{T}(undef, n_eq)
+    y_lead_q = Vector{T}(undef, n_eq)
+    x_post = Vector{T}(undef, nx)
+    x_next_q = Vector{T}(undef, nx)
+    ex_dev = Vector{T}(undef, n_ex)
+    ε_zero = zeros(T, n_eps)
+    F_buf = Vector{T}(undef, n_eq)
+    R_acc = zeros(T, n_eq)
+    regs = Vector{T}(undef, ctx_use.n_regs)
+    has_lead = ctx_use.has_lead
+    θ = spec.param_values
+    max_err = zero(T)
+
+    for j in 1:size(points, 1)
+        x_pre = Vector{T}(@view points[j, :])
+        y_lag = copy(ss)
+        @inbounds for ii in 1:nx
+            y_lag[state_idx[ii]] = x_pre[ii]
+        end
+        copyto!(x_post, x_pre)
+        if has_exog
+            @inbounds for r in 1:n_ex
+                ex_dev[r] = x_pre[part.exog_pos[r]] - ss[part.exog_idx[r]]
+            end
+            ex_cur = Phi_exog * ex_dev
+            @inbounds for (r, ii) in enumerate(part.exog_pos)
+                x_post[ii] = clamp(ss[part.exog_idx[r]] + ex_cur[r], bounds[ii, 1], bounds[ii, 2])
+            end
+        end
+        _proj_eval!(y_t, b_buf, t_buf, z_buf, coeffs, mi, bounds, ss, x_post, max_deg)
+        fill!(R_acc, zero(T))
+        static_done = false
+        for q in 1:size(quad_nodes, 1)
+            wq = quad_weights[q]
+            iszero(wq) && continue
+            if has_exog
+                @inbounds for (r, ii) in enumerate(part.endo_pos)
+                    x_next_q[ii] = clamp(y_t[part.endo_idx[r]], bounds[ii, 1], bounds[ii, 2])
+                end
+                @inbounds for r in 1:n_ex
+                    ex_dev[r] = y_t[part.exog_idx[r]] - ss[part.exog_idx[r]]
+                end
+                ex_nxt = Phi_exog * ex_dev
+                @inbounds for (r, ii) in enumerate(part.exog_pos)
+                    si = part.exog_idx[r]
+                    val = ss[si] + ex_nxt[r]
+                    for k in 1:n_eps
+                        val += impact[si, k] * quad_nodes[q, k]
+                    end
+                    x_next_q[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                end
+            else
+                @inbounds for ii in 1:nx
+                    si = state_idx[ii]
+                    val = y_t[si]
+                    for k in 1:n_eps
+                        val += impact[si, k] * quad_nodes[q, k]
+                    end
+                    x_next_q[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                end
+            end
+            _proj_eval!(y_lead_q, b_buf, t_buf, z_buf, coeffs, mi, bounds, ss, x_next_q, max_deg)
+            if ctx_use.use_kernel
+                _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)
+                @inbounds for i in 1:n_eq
+                    if has_lead[i]
+                        R_acc[i] += wq * F_buf[i]
+                    elseif !static_done
+                        R_acc[i] = F_buf[i]
+                    end
+                end
+                static_done = true
+            else
+                @inbounds for i in 1:n_eq
+                    if !has_lead[i]
+                        static_done && continue
+                        R_acc[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
+                    else
+                        R_acc[i] += wq * _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
+                    end
+                end
+                static_done = true
+            end
+        end
+        @inbounds for i in 1:n_eq
+            v = abs(R_acc[i])
+            max_err = max(max_err, isfinite(v) ? v : T(1e10))
+        end
+    end
+    return max_err
+end
+
 """
     max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
+                    next_state::Symbol=:nonlinear,
                     rng=Random.default_rng(), seed=nothing) -> T
 
 Compute the maximum absolute Euler equation residual across random test points within the state domain.
@@ -2515,6 +2692,9 @@ function max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
     impact_mat = sol.impact
 
     points = _random_state_points(sol.state_bounds, n_test, rng)
+    if sol.state_timing === :post_shock
+        return _vfi_max_euler_error_at(sol, quad_nodes, quad_weights, points)
+    end
     return _max_euler_error_at(sol.spec, sol.coefficients, sol.multi_indices,
                                sol.state_bounds, sol.state_indices, sol.steady_state,
                                quad_nodes, quad_weights, impact_mat, points;

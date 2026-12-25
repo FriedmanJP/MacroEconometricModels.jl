@@ -169,7 +169,8 @@ Pruned third-order simulations generated via `simulate(psol3, 200; antithetic=tr
 | `irf_type` | `Symbol` | `:analytical` | IRF mode for `PerturbationSolution`: `:analytical` (first-order), `:stochastic_ss`, or `:girf` |
 | `from` | `Symbol` | `:deterministic_ss` | Initial state for `irf`: `:deterministic_ss` or `:stochastic_ss` (risky steady state) |
 | `n_draws` | `Int` | `500` | Monte Carlo replications for pruned generalized impulse responses |
-| `shock_size` | `Real` | `1.0` | Impulse magnitude in structural shock standard deviations |
+| `shock_size` | `Real` | `1.0` | Impulse magnitude in structural shock standard deviations (`1.0` = `1σ`) |
+| `shock_draws` | `Union{Nothing,AbstractMatrix}` | `nothing` | Pre-drawn ``T \times n_\varepsilon`` innovations in **unit-variance (`1σ`) units** (`Z ~ N(0, 1)`) for `simulate`, because `psol.hx` and `psol.gx` already incorporate declared shock standard deviations ``\sigma`` |
 | `unconditional` | `Bool` | `false` | Compute asymptotic pruned order-2 FEVD via augmented Lyapunov when `true` |
 | `antithetic` | `Bool` | `false` | Pair shocks ``(\varepsilon, -\varepsilon)`` in `simulate` for variance reduction |
 | `lags` | `Union{Integer,AbstractVector{<:Integer}}` | `1` | Autocovariance lag order(s) computed by `analytical_moments` |

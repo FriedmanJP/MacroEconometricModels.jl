@@ -254,9 +254,13 @@ report(fs)
 
 [`policy_news_matrix`](@ref) computes the full square policy-news menu in ``O(n^3 + n^2 H)`` operations via the compiled forward-operator recursion ``F_{\text{fwd}} = -(f_0 + f_{\text{lead}} G_1)^{-1} f_{\text{lead}}`` and fake-news accumulation without reparsing or runtime `eval` [sims2002, mckay_wolf2023](@cite). Although individual news columns depend on the baseline closure rule, counterfactual paths constructed via `counterfactual_rule` and `optimal_policy` are invariant across any determinacy-inducing closure rule.
 
-### Weighted Projection Kernel
+### Weighted Projection Kernel and Loss Convention
 
-Both rule enforcement and optimal policy minimize quadratic objectives ``(M\nu + b)' W (M\nu + b) + 2 c'\nu`` through a unified column-pivoted QR solver with minimum-norm SVD fallback on rank-deficient shock matrices, active-set LCP/QP enforcement when `floor` is active, and eigendecomposition whitening for PSD-singular average-inflation-targeting weights. Square well-conditioned menus solve ``\nu^{*} = -M^{-1} b`` directly (`:exact`), while thin empirical menus surface `error_path` and `rel_residual` explicitly.
+Both rule enforcement and optimal policy minimize quadratic objectives ``L(\nu) = \tfrac{1}{2}(M\nu + b)' W (M\nu + b) + c'\nu`` through a unified column-pivoted QR solver with minimum-norm SVD fallback on rank-deficient shock matrices, active-set LCP/QP enforcement when `floor` is active, and eigendecomposition whitening for PSD-singular average-inflation-targeting or zero-weighted outcome blocks (`lambda = [1.0, 0.0]` drops zero-weighted outcomes cleanly). Note the **half-quadratic loss convention**: `PolicyCounterfactual.loss_base` and `PolicyCounterfactual.loss_cf` equal ``\tfrac{1}{2}\sum_{h=1}^H \beta^{h-1}(\sum_i \lambda_i x_{i,h}^2 + \dots)``, half the unscaled discounted sum of squares, so the analytical gradient matches `foc_norm` directly without a factor of 2. Square well-conditioned menus solve ``\nu^{*} = -M^{-1} b`` directly (`:exact`), while thin empirical menus surface `error_path` and `rel_residual` explicitly.
+
+### Horizon-Edge Truncation
+
+Finite-horizon sequence-space projections truncate future news shocks beyond ``h = H``, so forward-looking counterfactual paths can exhibit small boundary distortions in the final 2–3 periods (`h = H - 2, \dots, H`) even when interior horizons (`h \le H - 4`) match infinite-horizon closed forms to machine precision. Pad `H` comfortably beyond the reporting horizon of interest (e.g., solve with `H = 40`–`60` when reporting the first 16–24 quarters) to keep truncation effects negligible across the displayed window.
 
 ### Error Diagnostics
 

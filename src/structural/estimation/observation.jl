@@ -287,6 +287,12 @@ function _parse_obs_parameters_block(arg)
     out = ParameterDecl[]
     for st in stmts
         st isa LineNumberNode && continue
+        if _is_comma_param_assign(st)
+            throw(SpecificationError(
+                "@observe @parameters: comma-separated assignments like `a = 1.0, b = 2.0` are parsed by Julia as tuple assignment (`$st`). " *
+                "Use space-separated `@parameters a = 1.0 b = 2.0` or a `@parameters begin ... end` block.";
+                context="@observe"))
+        end
         if st isa Expr && st.head === :(=) && length(st.args) == 2 && st.args[1] isa Symbol
             nm = st.args[1]::Symbol
             rhs = st.args[2]
@@ -323,10 +329,11 @@ function _parse_observe_body(name::Symbol, body::Expr)
             mname = ex.args[1]
             margs = [a for a in ex.args[2:end] if !(a isa LineNumberNode)]
             if mname === Symbol("@parameters")
-                length(margs) == 1 || throw(SpecificationError(
-                    "@observe @parameters: expected one block or declaration."; context="@observe"))
-                p_list = _parse_obs_parameters_block(margs[1])
-                append!(params, p_list)
+                isempty(margs) && throw(SpecificationError(
+                    "@observe @parameters: expected one or more declarations or a `begin ... end` block."; context="@observe"))
+                for ma in margs
+                    append!(params, _parse_obs_parameters_block(ma))
+                end
             elseif mname === Symbol("@prefilter")
                 isempty(margs) && throw(SpecificationError(
                     "@observe @prefilter: expected filter symbol (e.g. :demean, :hp).";
@@ -845,15 +852,35 @@ function _extract_base_ss_info(sol::PerturbationSolution{T}, econ) where {T<:Abs
     n_c = length(sol.control_indices)
     n = n_s + n_c
     n_shk = size(sol.eta, 2)
+    # PerturbationSolution stores v_t = [x_{t-1}; ε_t] so hx is n_s × (n_s + n_shk)
+    # and gx is n_c × (n_s + n_shk), with [1:n_s] = state loadings and [(n_s+1):end]
+    # = shock impact loadings (matching DSGESolution.impact directly; #1130).
+    hx_s = n_s > 0 ? (@view sol.hx[:, 1:n_s]) : zeros(T, 0, 0)
+    eta_x = n_s > 0 ? (@view sol.hx[:, (n_s + 1):(n_s + n_shk)]) : zeros(T, 0, n_shk)
+    gx_s = n_c > 0 ? (@view sol.gx[:, 1:n_s]) : zeros(T, 0, n_s)
+    eta_y = n_c > 0 ? (@view sol.gx[:, (n_s + 1):(n_s + n_shk)]) : zeros(T, 0, n_shk)
     G1 = zeros(T, n, n)
-    G1[sol.state_indices, sol.state_indices] .= sol.hx
-    G1[sol.control_indices, sol.state_indices] .= sol.gx * sol.hx
+    if n_s > 0
+        G1[sol.state_indices, sol.state_indices] .= hx_s
+        n_c > 0 && (G1[sol.control_indices, sol.state_indices] .= gx_s)
+    end
     impact = zeros(T, n, n_shk)
-    impact[sol.state_indices, :] .= sol.eta
-    impact[sol.control_indices, :] .= sol.gx * sol.eta
+    n_s > 0 && (impact[sol.state_indices, :] .= eta_x)
+    n_c > 0 && (impact[sol.control_indices, :] .= eta_y)
     var_syms = Symbol[sol.spec.endog...]
     return (G1=G1, impact=impact, C_map=Matrix{T}(I, n, n), D_map=zeros(T, n, n_shk),
             Q=Matrix{T}(I, n_shk, n_shk), var_syms=var_syms,
+            ss_vec=copy(sol.steady_state), is_ri=false, ri_nx=0, ri_A=nothing)
+end
+
+function _extract_base_ss_info(sol::ProjectionSolution{T}, econ) where {T<:AbstractFloat}
+    n = length(sol.steady_state)
+    n_shk = size(sol.impact, 2)
+    qz = _gensys_qz(sol.spec, sol.linear; warn_cluster=false)
+    G1 = size(qz.G) == (n, n) && all(isfinite, qz.G) ? Matrix{T}(qz.G) : zeros(T, n, n)
+    var_syms = Symbol[sol.spec.endog...]
+    return (G1=G1, impact=Matrix{T}(sol.impact), C_map=Matrix{T}(I, n, n),
+            D_map=zeros(T, n, n_shk), Q=Matrix{T}(I, n_shk, n_shk), var_syms=var_syms,
             ss_vec=copy(sol.steady_state), is_ri=false, ri_nx=0, ri_A=nothing)
 end
 
@@ -874,8 +901,8 @@ function _extract_base_ss_info(sol::SSJEconomySolution{T}, econ) where {T<:Abstr
     var_syms = Symbol.(sol.variables)
     ss_vec = T[get(sol.steady_state.aggregates, nm, get(sol.steady_state.prices, nm, zero(T)))
                for nm in var_syms]
-    n_shk = size(sol.B, 2)
-    return (G1=sol.G1, impact=sol.B, C_map=sol.C_obs, D_map=sol.D_obs,
+    n_shk = size(sol.impact, 2)
+    return (G1=sol.G1, impact=sol.impact, C_map=sol.C_obs, D_map=sol.D_obs,
             Q=Matrix{T}(I, n_shk, n_shk), var_syms=var_syms,
             ss_vec=ss_vec, is_ri=false, ri_nx=0, ri_A=nothing)
 end
@@ -981,7 +1008,7 @@ function compile_observation(obs::ObservationModel, sol,
                 pvals[Symbol(k)] = R(v)
             end
         end
-    elseif sol isa DSGESolution || sol isa PerturbationSolution
+    elseif sol isa DSGESolution || sol isa PerturbationSolution || sol isa ProjectionSolution
         for (k, v) in sol.spec.param_values
             pvals[k] = R(v)
         end

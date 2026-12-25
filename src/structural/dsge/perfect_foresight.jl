@@ -211,7 +211,7 @@ SuiteSparse UMFPACK sparse LU with symbolic factorization reuse.
 
 # Keyword Arguments
 - `n_periods::Int=100`: number of simulation periods.
-- `shock_path::Union{Nothing,AbstractMatrix}=nothing`: `n_periods × n_exog` matrix of shock realizations.
+- `shock_path::Union{Nothing,AbstractMatrix}=nothing`: `n_periods × n_exog` matrix of shock realizations in units of each shock's declared standard deviation (when shocks are declared `ε ~ Normal(0, σ)`, `shock_path` is multiplied by `spec.shock_L` so an entry of `1.0` equals a `1σ` innovation).
 - `max_iter::Int=100`: Newton iteration limit.
 - `tol::Real=default_abstol(Float64)`: convergence tolerance (max abs residual).
 - `abstol::Real=tol`: absolute residual gate passed to the solver; overrides `tol` for the convergence test.

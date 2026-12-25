@@ -352,14 +352,23 @@ end
 # Factor W = C'C. Plain Cholesky when PD; eigen-reduction when PSD-singular
 # (pure-AIT weights). Deliberately not safe_cholesky: its auto-jitter would
 # silently give ~eps weight to the null directions of a singular W.
-function _pp_weight_factor(W::AbstractMatrix{T}) where {T<:AbstractFloat}
+# When `allow_zero=true`, an identically zero PSD block yields a 0×H factor
+# (dropping zero-weighted outcomes cleanly without rejecting strict targeting; #1138).
+function _pp_weight_factor(W::AbstractMatrix{T}; allow_zero::Bool=false) where {T<:AbstractFloat}
     S = Symmetric(Matrix{T}(W))
     F = cholesky(S; check=false)
     issuccess(F) && return Matrix{T}(F.U)
     E = eigen(S)
+    lmin = minimum(E.values)
     lmax = maximum(E.values)
-    lmax > 0 || throw(ArgumentError(
-        "W: expected a PSD weight matrix with at least one positive eigenvalue, largest eigenvalue is $lmax"))
+    neg_tol = max(one(T), abs(lmax)) * size(W, 1) * sqrt(eps(T))
+    lmin < -neg_tol && throw(ArgumentError(
+        "W: expected a PSD weight matrix, found negative eigenvalue $lmin"))
+    if lmax <= zero(T)
+        allow_zero && return zeros(T, 0, size(W, 1))
+        throw(ArgumentError(
+            "W: expected a PSD weight matrix with at least one positive eigenvalue, largest eigenvalue is $lmax"))
+    end
     keep = findall(>(lmax * size(W, 1) * eps(T)), E.values)
     return Matrix{T}(Diagonal(sqrt.(E.values[keep])) * E.vectors[:, keep]')
 end

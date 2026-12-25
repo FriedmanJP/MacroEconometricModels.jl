@@ -192,7 +192,7 @@ Under a `-3.0` standard-deviation (`-6%`) tradable endowment shock, the economy 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
 | `n_periods` | `Int` | `100` (`perfect_foresight`), `size(shock_path, 1)` (`transition`) | Transition horizon ``T`` before reaching terminal boundary |
-| `shock_path` | `Union{Nothing,AbstractMatrix}` | `nothing` | ``T \times n_\varepsilon`` deterministic shock sequence (`zeros(T, n_ε)` when `nothing`) |
+| `shock_path` | `Union{Nothing,AbstractMatrix}` | `nothing` | ``T \times n_\varepsilon`` deterministic shock sequence (`zeros(T, n_ε)` when `nothing`), expressed in **units of each shock's declared standard deviation** (`1.0` = `1σ` for shocks declared `ε ~ Normal(0, σ)`) |
 | `ss` | `Union{Nothing,EconomySteadyState}` | `nothing` | Precomputed steady state providing default boundary values |
 | `initial_state` | `Union{Nothing,AbstractVector,EconomySteadyState}` | `nothing` | Predetermined boundary state ``y_0`` (defaults to steady state) |
 | `terminal_state` | `Union{Nothing,AbstractVector,EconomySteadyState}` | `nothing` | Terminal boundary state ``y_{T+1}`` for permanent shifts |

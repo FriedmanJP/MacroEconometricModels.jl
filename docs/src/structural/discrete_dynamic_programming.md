@@ -26,7 +26,7 @@ vfi = vfi_solver(econ::Economy; ss=nothing, utility=nothing, beta=nothing,
                  allow_indeterminate=false, initial_coeffs=nothing)
 
 # Policy, value, and Euler accuracy evaluation
-y_x = evaluate_policy(sol::ProjectionSolution, x_state)
+y_x = evaluate_policy(sol::ProjectionSolution, x_state; timing=:native)
 v_x = evaluate_value(vfi::ProjectionSolution, x_state)
 pts = physical_nodes(sol::ProjectionSolution)
 err = max_euler_error(sol::ProjectionSolution; n_test=1000, rng=Random.default_rng())
@@ -132,7 +132,7 @@ report(girf_vfi)
 
 ### Cross-Method Policy Verification
 
-Because both `pfi` and `vfi` solve the exact same calibrated quarterly economy, reporting both unified `ProjectionSolution` objects side by side confirms consistent convergence, residual norms, and Euler accuracy between Euler-based time iteration and Bellman optimization (and `evaluate_policy(pfi, x_ss)` versus `evaluate_policy(vfi, x_ss)` at `x_ss = ss_rbc.values[pfi.state_indices]` enables direct pointwise policy inspection):
+Because both `pfi` and `vfi` solve the exact same calibrated quarterly economy, reporting both unified `ProjectionSolution` objects side by side confirms consistent convergence, residual norms, and Euler accuracy between Euler-based time iteration and Bellman optimization. Note the state-timing convention recorded in `sol.state_timing`: `Projection` and `PFI` represent policies on **pre-shock** states (`state_timing === :pre_shock`, where endogenous states enter as ``k_{t-1}`` and exogenous states enter before the current innovation), whereas Bellman `VFI` solves the decision rule on **post-shock** states (`state_timing === :post_shock`, where the current exogenous shock has already realized). Pass `timing=:pre_shock` to `evaluate_policy(vfi, x_ss; timing=:pre_shock)` to integrate over the current-period shock distribution and compare pointwise against `evaluate_policy(pfi, x_ss)` on the same state vector `x_ss = ss_rbc.values[pfi.state_indices]`:
 
 ```@example ddp
 report(pfi)
@@ -166,7 +166,7 @@ report(vfi)
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `ProjectionSolution{T}` | `coefficients::Matrix{T}`, `state_bounds::Matrix{T}`, `grid_type::Symbol`, `degree::Int`, `collocation_nodes::Matrix{T}`, `residual_norm::T`, `n_basis::Int`, `multi_indices::Matrix{Int}`, `quadrature::Symbol`, `impact::Matrix{T}`, `steady_state::Vector{T}`, `state_indices`, `control_indices`, `converged::Bool`, `iterations::Int`, `method::Symbol`, `euler_error::T`, `value_fn::Matrix{T}`, `value_coefficients::Vector{T}` | `report`, `evaluate_policy`, `evaluate_value`, `physical_nodes`, `max_euler_error`, `irf`, `simulate`, `nvars`, `nstates`, `ncontrols`, `nshocks`, `is_determined`, `is_stable` |
+| `ProjectionSolution{T}` | `coefficients::Matrix{T}`, `state_bounds::Matrix{T}`, `grid_type::Symbol`, `degree::Int`, `collocation_nodes::Matrix{T}`, `residual_norm::T`, `n_basis::Int`, `multi_indices::Matrix{Int}`, `quadrature::Symbol`, `impact::Matrix{T}`, `steady_state::Vector{T}`, `state_indices`, `control_indices`, `converged::Bool`, `iterations::Int`, `method::Symbol`, `euler_error::T`, `value_fn::Matrix{T}`, `value_coefficients::Vector{T}`, `state_timing::Symbol` | `report`, `evaluate_policy`, `evaluate_value`, `physical_nodes`, `max_euler_error`, `irf`, `simulate`, `nvars`, `nstates`, `ncontrols`, `nshocks`, `is_determined`, `is_stable` |
 
 ## Methodology
 
@@ -178,9 +178,9 @@ In `pfi_solver`, setting `anderson_m = m > 0` stores the most recent ``m`` coeff
 
 Plain Bellman contraction converges linearly at rate ``\beta`` [stokey_lucas_prescott1989](@cite), which is slow at quarterly calibration ``\beta = 0.99``. Interleaving `howard_steps` fixed-policy value updates between maximizations approximates Newton iteration on the Bellman operator and accelerates convergence sharply [howard1960](@cite).
 
-### Smolyak Value Interpolation
+### Smooth Cubic B-Spline and Smolyak Value Interpolation
 
-For ``n_x \le 3``, `grid=:tensor` pairs uniform grids with multilinear value interpolation and 1-D grid/Brent or box-constrained optimization (`:fminbox_nm`, `:fminbox_lbfgs`). For ``n_x \ge 4``, `grid=:smolyak` automatically switches to sparse Smolyak Chebyshev value interpolation to control exponential state-grid growth.
+For ``n_x \le 3``, `grid=:tensor` pairs uniform grids with separable ``C^2`` not-a-knot cubic B-spline value interpolation and 1-D grid/Brent or box-constrained optimization (`:fminbox_nm`, `:fminbox_lbfgs`), solving static FOC/multiplier equations directly during policy export. For ``n_x \ge 4``, `grid=:smolyak` automatically switches to sparse Smolyak Chebyshev value interpolation to control exponential state-grid growth.
 
 ### Error Diagnostics
 

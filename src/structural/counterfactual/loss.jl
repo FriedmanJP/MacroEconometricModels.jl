@@ -56,6 +56,15 @@ function policy_loss(outcomes::AbstractVector{Symbol}, H::Int;
                      name::AbstractString="discounted diagonal")
     length(lambda) == length(outcomes) || throw(ArgumentError(
         "policy_loss: lambda: expected $(length(outcomes)) weights (one per outcome), got $(length(lambda))"))
+    for (i, lam) in enumerate(lambda)
+        (isfinite(lam) && lam >= 0) || throw(ArgumentError(
+            "policy_loss: lambda[$i] for outcome :$(outcomes[i]) must be finite and >= 0, got $lam"))
+    end
+    has_pos_z = W_z !== nothing && any(W -> !all(iszero, W), W_z)
+    if all(iszero, lambda) && !has_pos_z
+        throw(ArgumentError(
+            "policy_loss: at least one outcome weight in lambda (for outcomes $(collect(outcomes))) or instrument penalty W_z must be strictly positive, got lambda = $(collect(lambda))"))
+    end
     T = float(promote_type(eltype(lambda), typeof(beta)))
     W_x = [weight_matrix(T, H; lambda=lam, beta=beta) for lam in lambda]
     PolicyLoss(outcomes=outcomes, instruments=instruments, W_x=W_x, W_z=W_z,

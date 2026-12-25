@@ -174,7 +174,9 @@ function constrained_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                                     use_z ? [ce.Theta_z[k] for k in iz_ce] : Matrix{T}[],
                                     use_z ? [P0[k] for k in iz_p] : Vector{T}[],
                                     wz)
-    Cs = [_pp_weight_factor(W) for W in Wb]
+    Cs = [_pp_weight_factor(W; allow_zero=true) for W in Wb]
+    any(C -> size(C, 1) > 0, Cs) || throw(ArgumentError(
+        "constrained_opp: all loss weight matrices are identically zero for outcomes $(loss.outcomes) (lambda = $(loss.lambda)); at least one outcome or instrument weight must be strictly positive"))
     A64 = Float64.(reduce(vcat, (Cs[j] * Th[j] for j in eachindex(Th))))
     b64 = Float64.(reduce(vcat, (Cs[j] * Bb[j] for j in eachindex(Bb))))
     c64 = cterm === nothing ? zeros(Float64, n_s) : Float64.(cterm)

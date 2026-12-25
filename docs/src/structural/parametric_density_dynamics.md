@@ -183,6 +183,7 @@ A small maximum Den Haan error ``\text{DH}_{\max}`` confirms that aggregate capi
 | `distribution` | `Symbol` | `:young` | Cross-sectional representation in `Reiter`: `:young` histogram or `:winberry` parametric family |
 | `n_moments` | `Int` | `3` | Conditional centered moments per income state in `estimate_winberry` and `Reiter` (`>= 2`) |
 | `n_quad` | `Int` | `4` (`estimate_winberry`/`Reiter`), `5` (`fit_parametric_density`) | Composite Gauss–Legendre nodes per grid segment |
+| `capital_timing` | `Symbol` | `:auto` | Capital observable timing in `solve(econ, Reiter())`: `:auto` aligns `:K` to end-of-period capital matching `SSJ` and `transition` when the `Economy` DAG uses `K[t-1]` in production, `:end_of_period` forces end-of-period `K`, and `:predetermined` keeps beginning-of-period `K` with zero impact jump |
 | `n_segments` | `Int` | `64` | Number of composite quadrature subintervals in `fit_parametric_density` |
 | `block` | `Union{Nothing,Symbol}` | `nothing` | Target `@agent` block name when calling `estimate_winberry(::MultiBlockSteadyState)` |
 | `T_sim` | `Int` | `11000` (`KrusellSmith`), `10000` (`test_den_haan(::KrusellSmithSolution)`), `2000` (`test_den_haan(::HADSGESolution)`) | Simulation length for PLM estimation or Den Haan auditing |
@@ -213,7 +214,7 @@ Matching ``n_m`` conditional moments with an exponential family is the dual of m
 
 ### SVD Distribution Projection
 
-Reiter's method differentiates the coupled policy-distribution residual system around steady state, compresses the distribution perturbation subspace via truncated SVD (`n_reduced`), and solves the resulting reduced linear rational-expectations system by QZ decomposition [reiter2009](@cite). Because `reduction_basis` is stored explicitly on `HADSGESolution`, `distribution_irf` lifts reduced state responses back to the full ``n_a \times n_e \times H`` cross-sectional density and `inequality_irf` computes wealth Gini and quantile (`:p10` through `:p90`) paths analytically.
+Reiter's method differentiates the coupled policy-distribution residual system around steady state, compresses the distribution perturbation subspace via truncated SVD (`n_reduced`), and solves the resulting reduced linear rational-expectations system by QZ decomposition [reiter2009](@cite). Because `reduction_basis` is stored explicitly on `HADSGESolution`, `distribution_irf` lifts reduced state responses back to the full ``n_a \times n_e \times H`` cross-sectional density and `inequality_irf` computes wealth Gini and quantile (`:p10` through `:p90`) paths analytically. On multi-block `Economy` models where production uses lagged capital `K[t-1]` and market clearing equates end-of-period savings `A[t] - K[t] = 0`, `solve(econ, Reiter())` (`capital_timing=:auto`) advances the `"K"` observation row one step (`D_end = C_pre * B`, `C_end = C_pre * G1`) so `irf`, `fevd`, and `simulate` report end-of-period capital directly aligned with `solve(econ, SSJ())` and `transition(econ, ...)` (pass `capital_timing=:predetermined` to inspect beginning-of-period predetermined capital with zero impact jump).
 
 ### Unanchored Multi-Step Forecasting
 

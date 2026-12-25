@@ -32,7 +32,9 @@ function _optimal_projection(Theta_blocks::Vector{<:AbstractMatrix{T}},
         "_optimal_projection: expected at least one (Theta, W, base) block"))
     length(Theta_blocks) == length(W_blocks) == length(base_blocks) || throw(ArgumentError(
         "_optimal_projection: block counts differ ($(length(Theta_blocks)), $(length(W_blocks)), $(length(base_blocks)))"))
-    Cw = Cs === nothing ? [_pp_weight_factor(Matrix{T}(W)) for W in W_blocks] : Cs
+    Cw = Cs === nothing ? [_pp_weight_factor(Matrix{T}(W); allow_zero=true) for W in W_blocks] : Cs
+    any(C -> size(C, 1) > 0, Cw) || throw(ArgumentError(
+        "_optimal_projection: all quadratic weight matrices are identically zero; at least one outcome or instrument weight must be positive"))
     A = reduce(vcat, (Cw[j] * Theta_blocks[j] for j in eachindex(Theta_blocks)))
     btil = reduce(vcat, (Cw[j] * base_blocks[j] for j in eachindex(base_blocks)))
     return _policy_projection(Matrix{T}(A), Vector{T}(btil); c=c, method=:ls,
@@ -199,7 +201,9 @@ function optimal_policy(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
     end
 
     Th0, Wb0, _, _ = _blocks(ce_eff.Theta_x, ce_eff.Theta_z, xb, zb)
-    Cs = [_pp_weight_factor(W) for W in Wb0]
+    Cs = [_pp_weight_factor(W; allow_zero=true) for W in Wb0]
+    any(C -> size(C, 1) > 0, Cs) || throw(ArgumentError(
+        "optimal_policy: all loss weight matrices are identically zero for outcomes $(loss.outcomes) (lambda = $(loss.lambda)); at least one outcome or instrument weight must be strictly positive"))
     res, kkt_foc = _solve_opt_one(ce_eff.Theta_x, ce_eff.Theta_z, xb, zb, Cs)
     nu = res.nu
     x_cf = [xb[i] + ce_eff.Theta_x[i] * nu for i in eachindex(ce_eff.outcomes)]

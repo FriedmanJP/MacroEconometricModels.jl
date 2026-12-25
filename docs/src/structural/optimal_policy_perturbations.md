@@ -179,7 +179,7 @@ report(seqs[end])
 
 ### Equivalence with Optimal Policy Projection
 
-[`opp`](@ref) shares the exact weighted projection kernel `_optimal_projection` with [`optimal_policy`](@ref) [mckay_wolf2023, barnichon_mesters2023](@cite), replacing an impulse-response baseline path with a gap forecast ``\mathbb{E}_t Y^0``. For constrained problems, [`constrained_opp`](@ref) feeds analytic objective gradients ``R' W (\mathbb{E}_t Y^0 + R \delta)`` and exact `ForwardDiff` constraint Jacobians into NLopt SLSQP, verifies active-set KKT residuals ``\|\nabla L(\delta^*) - A_a' \max(\lambda, 0)\|``, and reports `binding` constraints alongside `warm_start_feasible`.
+[`opp`](@ref) shares the exact weighted projection kernel `_optimal_projection` with [`optimal_policy`](@ref) [mckay_wolf2023, barnichon_mesters2023](@cite), replacing an impulse-response baseline path with a gap forecast ``\mathbb{E}_t Y^0``. Both containers report quadratic losses under the **half-quadratic** convention ``L = \tfrac{1}{2}\sum_{h=1}^H \beta^{h-1}\bigl(\sum_i \lambda_i x_{i,h}^2 + \dots\bigr)`` (so `loss_base` and `loss_opp` equal half the unscaled discounted sum of squares, matching first-order condition gradients ``\nabla L = R' W (\mathbb{E}_t Y^0 + R \delta)`` without an extra factor of 2). For constrained problems, [`constrained_opp`](@ref) feeds analytic objective gradients ``R' W (\mathbb{E}_t Y^0 + R \delta)`` and exact `ForwardDiff` constraint Jacobians into NLopt SLSQP, verifies active-set KKT residuals ``\|\nabla L(\delta^*) - A_a' \max(\lambda, 0)\|``, and reports `binding` constraints alongside `warm_start_feasible`.
 
 ### Error Diagnostics
 

@@ -78,7 +78,9 @@ function _identification_moments(spec::_CompiledSpec{T}, param_names::Vector{Sym
         end
         new_spec = _respec(spec, new_pv)
         new_spec = compute_steady_state(new_spec)
-        sol = solve(new_spec; method=solver, solver_kwargs...)
+        sol = _with_silent_determinacy() do
+            solve(new_spec; method=solver, solver_kwargs...)
+        end
         is_determined(sol) || return nothing
 
         G1 = Matrix{T}(sol.G1)
