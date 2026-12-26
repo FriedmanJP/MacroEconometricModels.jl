@@ -832,10 +832,13 @@ function _agent_try_lower_discrete_1d_egm(
     sigma = _agent_detect_crra_sigma(ir, ck, θ, idx_c)
     sigma === nothing && return nothing
 
-    # Verify budget transition has slope -1 in consumption `c` and affine positive gross return in `a`
+    # Verify budget transition has constant negative slope `-c_weight` in consumption `c`
+    # (both per-period `-c` with `c_weight = 1.0` and rate-scaled `-c * dt` with `c_weight = dt`; #1133)
+    # and affine positive gross return in `a`.
     v_p = copy(v_template)
     a_lo, a_hi = Float64(st.bounds[1]), Float64(st.bounds[2])
     a_mid = 0.5 * (a_lo + a_hi)
+    c_weight = NaN
     for ej in (e_vals[1], e_vals[end])
         idx_e > 0 && (v_p[idx_e] = ej)
         v_p[idx_a] = a_mid
@@ -845,7 +848,14 @@ function _agent_try_lower_discrete_1d_egm(
         t_c1 = _eval_agent_tape(k_trans, v_p, θ, regs)
         v_p[idx_c] = 2.5
         t_c2 = _eval_agent_tape(k_trans, v_p, θ, regs)
-        (isfinite(t_c0) && abs((t_c1 - t_c0) + 1.0) < 1e-9 && abs((t_c2 - t_c0) + 2.5) < 1e-9) || return nothing
+        w_cur = -(t_c1 - t_c0)
+        (isfinite(t_c0) && isfinite(w_cur) && w_cur > 1e-8 &&
+         abs((t_c2 - t_c0) + 2.5 * w_cur) < 1e-9 * max(1.0, w_cur)) || return nothing
+        if isnan(c_weight)
+            c_weight = w_cur
+        elseif abs(w_cur - c_weight) > 1e-9 * max(1.0, c_weight)
+            return nothing
+        end
 
         v_p[idx_c] = 0.0
         v_p[idx_a] = a_lo
@@ -868,7 +878,7 @@ function _agent_try_lower_discrete_1d_egm(
     bf = _AgentTapeBudget1D(k_trans, copy(θ), length(ck.vnames), max(1, k_trans.n_regs),
                             idx_a, idx_e, idx_c, ibind)
     ip = IndividualProblem{Float64}(u, up, upi, beta, bf, [a_lo], nothing, 1)
-    return (ip=ip, grid=grid, sigma=sigma)
+    return (ip=ip, grid=grid, sigma=sigma, c_weight=c_weight)
 end
 
 function _agent_1d_agg_matches_standard(
@@ -909,6 +919,10 @@ function _agent_1d_agg_matches_standard(
     end
     return Set{Symbol}(ir.outputs) == Set{Symbol}(first(p) for p in agg_kernels)
 end
+
+# Task-local warm-start cache and inner tolerance for discrete 1D EGM solves during GE root-finding (#1133).
+const _EGM_WARM_CACHE = Base.ScopedValues.ScopedValue{Union{Nothing,Dict{Symbol,Matrix{Float64}}}}(nothing)
+const _EGM_INNER_TOL = Base.ScopedValues.ScopedValue{Float64}(1e-10)
 
 function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params::AbstractDict;
                                      max_iter::Int=400, tol::Float64=1e-7, howard_steps::Int=15)
@@ -955,10 +969,54 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
         haskey(prices, :r) || (prices[:r] = get(prices, :r_a, 0.01))
         inc_eff = Pi === inc.transition ? inc :
                   IncomeProcess{Float64}(Pi, e_vals, _stationary_distribution(Pi), inc.labels)
-        c_pol, a_pol, conv = _egm_solve(ip, grid, inc_eff, prices;
-                                        max_iter=max(max_iter, 1000), tol=min(tol, 1e-10))
-        Lambda = _build_transition_matrix(a_pol, grid, Pi)
-        D, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=1e-12)
+
+        # Aiyagari return-impatience check (#1133): with non-degenerate income risk
+        # and β·R >= 1, infinite-horizon wealth diverges to +∞ (no finite ergodic SS).
+        # Short-circuit with wealth piled at a_max and conv = false so outer GE
+        # root-finders see excess asset supply (+∞ clipped to a_max) and never accept
+        # a spurious finite-horizon truncated crossing at r >= 1/β - 1.
+        has_inc_risk = (n_e >= 2) && (maximum(e_vals) - minimum(e_vals) > 1e-12)
+        R_min = minimum(ip.budget_fn(1.0, ev, prices) - ip.budget_fn(0.0, ev, prices) for ev in e_vals)
+        one_m_beta = clamp(1.0 - Float64(beta), 1e-5, 0.5)
+        warm_dict = _EGM_WARM_CACHE[]
+        c_seed = (warm_dict !== nothing && haskey(warm_dict, ir.name)) ? warm_dict[ir.name] : nothing
+
+        c_weight = egm_low.c_weight
+        if has_inc_risk && Float64(beta) * R_min >= 1.0 - 1e-10
+            a_pol = fill(a_grid[end], n_a, n_e)
+            c_pol = Matrix{Float64}(undef, n_a, n_e)
+            @inbounds for j in 1:n_e, i in 1:n_a
+                coh = ip.budget_fn(a_grid[i], e_vals[j], prices)
+                c_pol[i, j] = max(coh - a_grid[end], 1e-10) / c_weight
+            end
+            D = zeros(Float64, n_a * n_e)
+            @inbounds for j in 1:n_e
+                D[j * n_a] = inc_eff.stationary_dist[j]
+            end
+            conv = false
+        else
+            # Scale EGM iteration budget and stopping tolerance by the effective
+            # contraction gap min(1 - β, 1 - β·R) and the outer GE tolerance so
+            # high-frequency discretizations (Δ -> 0) and tight outer tolerances
+            # (tol = 1e-10) keep true fixed-point error ||c - c*|| ≈ tol / imp_gap
+            # well below the outer root-finder's ftol without warm-start hysteresis (#1133).
+            imp_gap = clamp(min(one_m_beta, 1.0 - Float64(beta) * R_min), 5e-4, 0.5)
+            eff_max_iter = max(max_iter, 1000, min(50_000, ceil(Int, 25.0 / imp_gap)))
+            base_tol = min(Float64(tol), _EGM_INNER_TOL[])
+            eff_tol = max(1e-13, base_tol * min(1.0, imp_gap / 0.02))
+            c_exp, a_pol, conv_egm = _egm_solve(ip, grid, inc_eff, prices;
+                                                max_iter=eff_max_iter, tol=eff_tol,
+                                                init_policy=c_seed)
+            if conv_egm && warm_dict !== nothing
+                warm_dict[ir.name] = copy(c_exp)
+            end
+            c_pol = abs(c_weight - 1.0) > 1e-12 ? (c_exp ./ c_weight) : c_exp
+            Lambda = _build_transition_matrix(a_pol, grid, Pi)
+            dist_max_iter = max(10_000, min(50_000, ceil(Int, 50.0 / one_m_beta)))
+            dist_tol = min(1e-12, max(1e-14, base_tol * 0.1))
+            D, conv_dist = _stationary_dist_young(Lambda; max_iter=dist_max_iter, tol=dist_tol)
+            conv = conv_egm && conv_dist
+        end
         aggs = _agent_eval_aggregates_1d(ck.agg_kernels, a_grid, e_vals, a_pol, c_pol, D,
                                          v_template, θ, idx_a, idx_e, idx_c, regs)
         ha_aggs = copy(aggs)
@@ -1007,13 +1065,16 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
     a_pol = zeros(Float64, n_a, n_e)
     u_pol = zeros(Float64, n_a, n_e)
 
-    for iter in 1:max_iter
+    one_m_b_vfi = clamp(1.0 - Float64(beta), 1e-5, 0.5)
+    vfi_max_iter = max(max_iter, min(10_000, ceil(Int, 15.0 / one_m_b_vfi)))
+    vfi_tol = Float64(tol) * min(1.0, one_m_b_vfi / 0.02)
+    for iter in 1:vfi_max_iter
         _agent_solve_1d_bellman_step!(V_new, pol_idx, c_pol, a_pol, V,
                                       a_grid, e_vals, Pi, beta, k_flow, k_trans,
                                       v_template, θ, idx_a, idx_e, idx_c, c_in_trans, regs)
         diff = maximum(abs, V_new .- V)
         copyto!(V, V_new)
-        diff < tol && break
+        diff < vfi_tol && break
 
         # Howard policy evaluation steps (with continuous linear interpolation at a_pol)
         if howard_steps > 0
@@ -1537,7 +1598,6 @@ function _agent_ct_hjb_policy_gen(
     u_vec = Vector{Float64}(undef, N)
     rows = Int[]; cols = Int[]; vals = Float64[]
     sizehint!(rows, 3 * N); sizehint!(cols, 3 * N); sizehint!(vals, 3 * N)
-    inv_da = 1.0 / da
     vbuf = copy(v_template)
 
     @inbounds for j in 1:nz
@@ -1547,10 +1607,12 @@ function _agent_ct_hjb_policy_gen(
             vbuf[idx_a] = a_grid[i]
             c0_raw = y_flow[i, j]
             c0 = max(c0_raw, 1e-10)
+            inv_daf = i < I ? 1.0 / (a_grid[i + 1] - a_grid[i]) : 0.0
+            inv_dab = i > 1 ? 1.0 / (a_grid[i] - a_grid[i - 1]) : 0.0
             if sigma !== nothing
                 σ = sigma::Float64
                 if i < I
-                    dvf = (v[i + 1, j] - v[i, j]) * inv_da
+                    dvf = (v[i + 1, j] - v[i, j]) * inv_daf
                     cf = _ct_uprime_inv(max(dvf, 1e-12), σ)
                     sf = c0_raw - cf
                 else
@@ -1559,7 +1621,7 @@ function _agent_ct_hjb_policy_gen(
                     sf = 0.0
                 end
                 if i > 1
-                    dvb = (v[i, j] - v[i - 1, j]) * inv_da
+                    dvb = (v[i, j] - v[i - 1, j]) * inv_dab
                     cb = _ct_uprime_inv(max(dvb, 1e-12), σ)
                     sb = c0_raw - cb
                 else
@@ -1587,7 +1649,7 @@ function _agent_ct_hjb_policy_gen(
                 u_vec[off + i] = _eval_agent_tape(k_flow, vbuf, θ, regs)
             else
                 if i < I
-                    dvf = (v[i + 1, j] - v[i, j]) * inv_da
+                    dvf = (v[i + 1, j] - v[i, j]) * inv_daf
                     cf = _agent_invert_uprime(k_flow, vbuf, θ, idx_c, max(dvf, 1e-12), c_guess[i, j])
                     sf = c0_raw - cf
                 else
@@ -1596,7 +1658,7 @@ function _agent_ct_hjb_policy_gen(
                     sf = 0.0
                 end
                 if i > 1
-                    dvb = (v[i, j] - v[i - 1, j]) * inv_da
+                    dvb = (v[i, j] - v[i - 1, j]) * inv_dab
                     cb = _agent_invert_uprime(k_flow, vbuf, θ, idx_c, max(dvb, 1e-12), c_guess[i, j])
                     sb = c0_raw - cb
                 else
@@ -1626,8 +1688,8 @@ function _agent_ct_hjb_policy_gen(
                 u_vec[off + i] = _eval_agent_tape(k_flow, vbuf, θ, regs)
             end
 
-            x_m = -min(sb, 0.0) * inv_da
-            z_p = max(sf, 0.0) * inv_da
+            x_m = -min(sb, 0.0) * inv_dab
+            z_p = max(sf, 0.0) * inv_daf
             idx_flat = off + i
             push!(rows, idx_flat); push!(cols, idx_flat); push!(vals, -(x_m + z_p))
             i > 1 && x_m != 0.0 && (push!(rows, idx_flat); push!(cols, idx_flat - 1); push!(vals, x_m))
@@ -1643,7 +1705,9 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
     ir = b.ir
     st = only([s for s in ir.states if !s.discrete])
     I = st.n_points
-    a_grid = collect(range(Float64(st.bounds[1]), Float64(st.bounds[2]); length=I))
+    # Honor non-uniform wealth grid specifications (GeometricGrid, PowerGrid, DoubleExpGrid; #1145)
+    a_grid = build_grid(st.grid, Float64(st.bounds[1]), Float64(st.bounds[2]), I)
+    w_a = _ct_grid_weights(a_grid)
     da = a_grid[2] - a_grid[1]
 
     sname, proc_disc = _agent_discretize_shocks(ir)
@@ -1708,14 +1772,14 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
 
     ct_model = is_std_ct1 ? CTAiyagari{Float64}(
         get(pdict, :alpha, 0.36), rho, sigma::Float64, get(pdict, :delta, 0.05),
-        get(pdict, :Z, 1.0), proc_ct, Float64(st.bounds[1]), Float64(st.bounds[2]), I,
+        get(pdict, :Z, 1.0), proc_ct, Float64(st.bounds[1]), Float64(st.bounds[2]), I, a_grid,
     ) : nothing
 
     if ct_model !== nothing
         v, c_pol, s_pol, A_gen, _, conv = ct_hjb(
             ct_model, r_in, w_in; max_iter=max(max_iter, 100), tol=min(tol, 1e-9), Delta=dt)
         Aswitch = _ct_aswitch(ct_model)
-        g = ct_kfe(A_gen, I, da)
+        g = ct_kfe(A_gen, I, w_a)
     else
         Aswitch = _agent_ct_aswitch_from_proc(proc_ct, I)
         N = I * nz
@@ -1766,7 +1830,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
         c_pol, s_pol, _, A_gen = _agent_ct_hjb_policy_gen(
             I, nz, da, v, y_flow, c_pol, Aswitch, sigma, k_flow,
             v_template, θ, a_grid, z_vals, idx_a, idx_e, idx_c, regs)
-        g = ct_kfe(A_gen, I, da)
+        g = ct_kfe(A_gen, I, w_a)
     end
 
     out = Dict{Symbol,Float64}()
@@ -1775,7 +1839,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
         for j in 1:nz
             idx_e > 0 && (vbuf[idx_e] = z_vals[j])
             for i in 1:I
-                w = g[i, j] * da
+                w = g[i, j] * w_a[i]
                 w == 0.0 && continue
                 vbuf[idx_a] = a_grid[i]
                 idx_c > 0 && (vbuf[idx_c] = c_pol[i, j])
@@ -1785,7 +1849,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
         out[oname] = acc
     end
 
-    K_ss = sum(a_grid .* vec(sum(g; dims=2))) * da
+    K_ss = sum(a_grid[i] * g[i, j] * w_a[i] for j in 1:nz, i in 1:I)
     L_ss = dot(z_vals, _ct_income_stationary(proc_ct))
     ct_ss = CTSteadyState{Float64}(r_in, w_in, K_ss, L_ss, a_grid, g, v, c_pol, s_pol, A_gen, conv)
     std_aggs = !isempty(ir.controls) &&
@@ -3072,31 +3136,33 @@ function _agent_block_transition_from_ss(
                 V = F_hjb \ rhs
             end
         end
-        gcur = vec(copy(full_ss.g))
+        w_a = _ct_grid_weights(full_ss.a_grid)
+        w_vec = repeat(w_a, nz)
+        mcur = vec(copy(full_ss.g)) .* w_vec
         F_kfe_ref = Ref{Any}(nothing)
         cp_kfe_ref = Ref{Vector{Int}}(Int[])
         rv_kfe_ref = Ref{Vector{Int}}(Int[])
         out = Dict{Symbol,Vector{Float64}}(o => zeros(Float64, T) for o in ir.outputs)
         st_name = only([s for s in ir.states if !s.discrete]).name
         for t in 1:T
-            g_enter = reshape(copy(gcur), I, nz)
+            m_enter = reshape(copy(mcur), I, nz)
             B_kfe = LinearAlgebra.I - dt_tr * copy(transpose(Avec[t]))
             F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B_kfe)
-            gnext = max.(F_kfe \ gcur, 0.0)
-            gnext ./= (sum(gnext) * da)
-            g_end = reshape(gnext, I, nz)
+            mnext = max.(F_kfe \ mcur, 0.0)
+            mnext ./= sum(mnext)
+            m_end = reshape(mnext, I, nz)
             for inp in ir.inputs
                 v_t[full_ss.vidx[inp]] = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
             end
             for (oname, k_agg) in full_ss.agg_kernels
                 ase_idx = findfirst(p -> p.first === oname, ir.aggregates)
                 ase = ase_idx === nothing ? nothing : ir.aggregates[ase_idx].second
-                g_use = (ase !== nothing && _symexpr_is_ident(ase, st_name)) ? g_end : g_enter
+                m_use = (ase !== nothing && _symexpr_is_ident(ase, st_name)) ? m_end : m_enter
                 acc = 0.0
                 for j in 1:nz
                     full_ss.idx_e > 0 && (v_t[full_ss.idx_e] = full_ss.z_vals[j])
                     for i in 1:I
-                        w_ij = g_use[i, j] * da
+                        w_ij = m_use[i, j]
                         w_ij == 0.0 && continue
                         v_t[full_ss.idx_a] = full_ss.a_grid[i]
                         full_ss.idx_c > 0 && (v_t[full_ss.idx_c] = cmat[t][i, j])
@@ -3105,7 +3171,7 @@ function _agent_block_transition_from_ss(
                 end
                 out[oname][t] = acc
             end
-            gcur = gnext
+            mcur = mnext
         end
         return out
     end
@@ -3569,10 +3635,11 @@ function block_steady_state(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}},
     r = T(get(inputs, :r, T(0.03)))
     w = T(get(inputs, :w, one(T)))
     v, c, s, A, a, _ = ct_hjb(m, r, w)
-    da = a[2] - a[1]
-    g = ct_kfe(A, m.I, da)
-    K_val = Float64(sum(a .* vec(sum(g; dims=2))) * da)
-    C_val = Float64(sum(c .* g) * da)
+    w_a = _ct_grid_weights(a)
+    g = ct_kfe(A, m.I, w_a)
+    n_y = size(g, 2)
+    K_val = Float64(sum(a[i] * g[i, j] * w_a[i] for j in 1:n_y, i in 1:m.I))
+    C_val = Float64(sum(c[i, j] * g[i, j] * w_a[i] for j in 1:n_y, i in 1:m.I))
     out = Dict{Symbol,Float64}()
     for o in b.outputs
         out[o] = o in (:C, :c, :consumption) ? C_val : K_val
@@ -3649,10 +3716,11 @@ function block_transition(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}},
     r0 = ss isa AbstractDict && haskey(ss, :r) ? T(ss[:r]) : T(input_paths[:r][end])
     w0 = ss isa AbstractDict && haskey(ss, :w) ? T(ss[:w]) : T(input_paths[:w][end])
     v, c, s, A, a, conv = ct_hjb(m, r0, w0)
-    da = a[2] - a[1]
-    g = ct_kfe(A, m.I, da)
-    K_ss = T(sum(a .* vec(sum(g; dims=2))) * da)
-    L_ss = T(sum(m.income.z[j] * sum(@view g[:, j]) * da for j in 1:2))
+    w_a = _ct_grid_weights(a)
+    g = ct_kfe(A, m.I, w_a)
+    n_y = size(g, 2)
+    K_ss = T(sum(a[i] * g[i, j] * w_a[i] for j in 1:n_y, i in 1:m.I))
+    L_ss = T(sum(m.income.z[j] * sum(g[i, j] * w_a[i] for i in 1:m.I) for j in 1:n_y))
     ct_ss = CTSteadyState{T}(r0, w0, K_ss, L_ss, a, g, v, c, s, A, conv)
     ipaths = Dict{Symbol,Vector{T}}(
         :r => haskey(input_paths, :r) ? T.(input_paths[:r]) : fill(r0, T_horizon),

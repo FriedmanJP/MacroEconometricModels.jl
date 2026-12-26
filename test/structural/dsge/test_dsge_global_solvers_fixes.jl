@@ -401,10 +401,10 @@ end
     k_pos = findfirst(==(findfirst(==(:k), cspec_z.endog)), st_z)
     z_pos = findfirst(==(findfirst(==(:z), cspec_z.endog)), st_z)
     @test k_pos !== nothing && z_pos !== nothing
-    # Endogenous capital IS widened to [0.2*k_ss, 2.0*k_ss]
-    @test bounds_z[k_pos, 1] <= 0.25 * cspec_z.steady_state[st_z[k_pos]]
-    @test bounds_z[k_pos, 2] >= 1.95 * cspec_z.steady_state[st_z[k_pos]]
-    # Exogenous level TFP z_ss = 1.0 stays tightly around 1.0 (NOT [0.2, 2.0]!)
+    # Endogenous capital IS widened to its ±25% collar ([0.75*k_ss, 1.25*k_ss]; #1134)
+    @test bounds_z[k_pos, 1] <= 0.76 * cspec_z.steady_state[st_z[k_pos]]
+    @test bounds_z[k_pos, 2] >= 1.24 * cspec_z.steady_state[st_z[k_pos]]
+    # Exogenous level TFP z_ss = 1.0 stays tightly around 1.0 (NOT widened like capital!)
     @test bounds_z[z_pos, 1] > 0.8
     @test bounds_z[z_pos, 2] < 1.2
 end

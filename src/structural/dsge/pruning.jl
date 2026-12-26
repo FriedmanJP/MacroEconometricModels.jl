@@ -38,7 +38,7 @@ second-order decision rules.
 - `T_periods`: number of periods to simulate
 
 # Keyword Arguments
-- `shock_draws`: `T_periods x n_shocks` matrix of pre-drawn shocks (default: N(0,1))
+- `shock_draws`: `T_periods x n_shocks` matrix of pre-drawn shocks in units of each shock's declared standard deviation (i.e. unit-variance `Z ~ N(0, 1)`, because `sol.hx` / `sol.gx` already incorporate `σ`; default: `nothing`, draws `N(0, 1)`).
 - `rng`: random number generator
 - `antithetic::Bool=false`: if true, use antithetic variates (negate second half of shocks)
 

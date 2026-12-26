@@ -177,7 +177,7 @@ report(ob_two)
 | Keyword | Type | Default | Description |
 |---|---|---|---|
 | `ss` | `Union{Nothing,EconomySteadyState}` | `nothing` | Precomputed steady state reused to linearize the reference and alternative regimes |
-| `n_periods` | `Int` | `size(shock_path, 1)` | Simulation horizon ``T`` (extended automatically if a constraint still binds at ``T``) |
+| `n_periods` | `Int` | `size(shock_path, 1)` | Simulation horizon ``T`` (extended automatically if a constraint still binds at ``T``); `shock_path` entries are in **units of each shock's declared standard deviation** (`1.0` = `1σ` for `ε ~ Normal(0, σ)`) |
 | `max_iter` | `Int` | `100` | Maximum guess-and-verify regime fixed-point iterations |
 | `curb_retrench` | `Bool` | `false` | Restrict regime relaxation to one period per iteration to prevent cycling |
 | `anticipated` | `Bool` | `false` | Treat the full multi-period `shock_path` as perfectly anticipated at ``t = 1`` |

@@ -671,24 +671,30 @@ The output tuple is mapped to the DSGESolution format:
   14(12), 545–548.
 """
 function _ho_kalman(irf_sequence::Vector{Matrix{T}}, n_vars::Int,
-                     n_shocks::Int, n_reduced::Int) where {T<:AbstractFloat}
+                     n_shocks::Int, n_reduced::Int;
+                     rtol::Real=1e-7, use_prefix::Bool=true) where {T<:AbstractFloat}
     T_len = length(irf_sequence)
     T_len >= 2 || throw(ArgumentError(
         "solve (SSJ): Ho-Kalman realization requires at least 2 IRF periods, got T_horizon = $T_len — set T_horizon >= 2."))
 
-    # Use h[1], h[2], ..., h[T-1] (skip h[0] which is the direct impact D)
+    # Use h[1], h[2], ..., h[T_use-1] (skip h[0] which is the direct impact D).
+    # For finite-horizon sequence-space IRFs (T_len >= 20), exclude the
+    # terminal 15% boundary zone where the finite-horizon BVP truncation
+    # dX_{T+1} = 0 excites backward-growing turnpike reflections μ^{-(T-t)}.
+    T_use = (use_prefix && T_len >= 20) ? max(12, floor(Int, 0.85 * T_len)) : T_len
+
     # Build block-Hankel matrix:
     #   H = [h[1]   h[2]   ... h[p]  ]
     #       [h[2]   h[3]   ... h[p+1]]
     #       [  ⋮                 ⋮    ]
     #       [h[p]   h[p+1] ... h[2p-1]]
-    # where p = floor(T_len/2)
+    # where p = floor((T_use - 1) / 2)
 
-    p = div(T_len - 1, 2)
+    p = div(T_use - 1, 2)
     p = max(p, 1)
 
     # Ensure we have enough IRF periods
-    n_hankel = min(2 * p, T_len - 1)
+    n_hankel = min(2 * p, T_use - 1)
     p = div(n_hankel, 2)
     p = max(p, 1)
 
@@ -718,8 +724,15 @@ function _ho_kalman(irf_sequence::Vector{Matrix{T}}, n_vars::Int,
     F = svd(H)
     k = min(n_reduced, length(F.S), p * n_vars, p * n_shocks)
 
-    # Prevent zero singular values from causing issues
-    s_thresh = max(F.S[1] * T(1e-12), T(1e-30))
+    # Guard against identically-zero IRFs and finite-difference fake-news noise
+    # floor (dx = 1e-4 => ~1e-8 noise). Default rtol = 1e-7 filters out spurious
+    # boundary/FD noise modes while preserving all physical dynamic modes.
+    D = Matrix{T}(irf_sequence[1])   # n_vars × n_shocks
+    if isempty(F.S) || F.S[1] <= T(1e-30)
+        return zeros(T, 1, 1), zeros(T, 1, n_shocks), zeros(T, 1),
+               [1, 1], ComplexF64[0.0], zeros(T, n_vars, 1), D
+    end
+    s_thresh = max(F.S[1] * T(rtol), T(1e-30))
     k = max(count(s -> s > s_thresh, F.S[1:k]), 1)
 
     U_k = F.U[:, 1:k]
@@ -764,12 +777,7 @@ function _ho_kalman(irf_sequence::Vector{Matrix{T}}, n_vars::Int,
     rho = maximum(abs, eigenvalues)
     eu = rho <= one(T) + T(1e-6) ? [1, 1] : [0, 0]
 
-    # Direct feed-through D = h[0] — the impact IRF element the block-Hankel
-    # deliberately skips (idx+1 indexing above starts at h[1]). Carrying it (with
-    # the output map C_mat) lets `irf`/`fevd`/`simulate` report the aggregate
-    # C·A^(h-1)·B + D response in (K, r, Y, …) coordinates instead of discarding it.
-    D = Matrix{T}(irf_sequence[1])   # n_vars × n_shocks
-
+    # Direct feed-through D = h[0] already extracted above.
     return G1, impact, C_sol, eu, eigenvalues, C_mat, D
 end
 
@@ -1170,6 +1178,41 @@ function _ssj_realize_recon_relerr(G1::AbstractMatrix{T}, impact::AbstractMatrix
     return sqrt(err_sq) / ref_norm
 end
 
+function _ssj_realize_recon_relerr_seq(G1::AbstractMatrix{T}, impact::AbstractMatrix{T},
+                                       C_mat::AbstractMatrix{T}, D::AbstractMatrix{T},
+                                       irf_seq::Vector{Matrix{T}},
+                                       T_eval::Int=length(irf_seq)) where {T<:AbstractFloat}
+    Th = min(T_eval, length(irf_seq))
+    Th <= 0 && return zero(T)
+    n_obs, n_shk = size(D)
+    ref_sq = zero(T)
+    err_sq = zero(T)
+    X = zeros(T, size(G1, 1), n_shk)
+    @inbounds for t in 1:Th
+        M_ref = irf_seq[t]
+        if t == 1
+            for j in 1:n_shk, i in 1:n_obs
+                r = M_ref[i, j]
+                ref_sq += r * r
+                d = D[i, j] - r
+                err_sq += d * d
+            end
+            copyto!(X, impact)
+        else
+            Y_t = C_mat * X
+            for j in 1:n_shk, i in 1:n_obs
+                r = M_ref[i, j]
+                ref_sq += r * r
+                d = Y_t[i, j] - r
+                err_sq += d * d
+            end
+            X = G1 * X
+        end
+    end
+    ref_sq <= zero(T) && return zero(T)
+    return sqrt(err_sq / ref_sq)
+end
+
 function _ssj_schur_stable_projection(G1::AbstractMatrix{T},
                                       impact::AbstractMatrix{T},
                                       C_mat::AbstractMatrix{T},
@@ -1189,56 +1232,62 @@ function _ssj_schur_stable_projection(G1::AbstractMatrix{T},
     catch
         return nothing
     end
-    Qs = So.Z[:, 1:ns]
-    G1_s = Matrix{T}(So.T[1:ns, 1:ns])
-    imp_s = Matrix{T}(Qs' * impact)
-    Cm_s = Matrix{T}(C_mat * Qs)
+    Q1 = So.Z[:, 1:ns]
+    Q2 = So.Z[:, (ns + 1):n]
+    A11 = Matrix{T}(So.T[1:ns, 1:ns])
+    A12 = Matrix{T}(So.T[1:ns, (ns + 1):n])
+    A22 = Matrix{T}(So.T[(ns + 1):n, (ns + 1):n])
+    B1 = Matrix{T}(Q1' * impact)
+    B2 = Matrix{T}(Q2' * impact)
+    # Exact real Riesz spectral decoupling via Sylvester equation:
+    #   A11 * X - X * A22 + A12 = 0  =>  block-diagonalizes [A11 A12; 0 A22]
+    #   so C * A^(h-1) * B = (C*Q1) * A11^(h-1) * (B1 + X*B2) + anti-causal term
+    # preserving all causal eigenvalues and residues to machine precision (#1129).
+    imp_s = try
+        X = LinearAlgebra.sylvester(A11, -A22, A12)
+        all(isfinite, X) ? Matrix{T}(B1 + X * B2) : B1
+    catch
+        B1
+    end
+    Cm_s = Matrix{T}(C_mat * Q1)
     eig_s = Complex{T}.(So.values[1:ns])
     C_sol_s = zeros(T, ns)
-    return (G1=G1_s, impact=imp_s, C_sol=C_sol_s, eu=[1, 1], eig=eig_s, C_mat=Cm_s)
+    return (G1=A11, impact=imp_s, C_sol=C_sol_s, eu=[1, 1], eig=eig_s, C_mat=Cm_s)
 end
 
-function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
-                      irf_mat::AbstractMatrix{T},
-                      obs_names::Vector{String},
-                      jacobians::Dict{Symbol,Matrix{T}},
-                      T_horizon::Int, n_reduced::Int;
-                      explained_variance::T=one(T)) where {T<:AbstractFloat}
-    n_obs = size(irf_mat, 1)
-    irf_seq = [reshape(T[irf_mat[i, t] for i in 1:n_obs], n_obs, 1) for t in 1:T_horizon]
-    k = max(min(n_reduced, div(T_horizon, 2) - 1), 1)
-    G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, n_obs, 1, k)
+function _ssj_realize_stable_mats(irf_seq::Vector{Matrix{T}},
+                                  n_obs::Int, nZ::Int, k::Int;
+                                  T_horizon::Int=length(irf_seq)) where {T<:AbstractFloat}
+    G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, n_obs, nZ, k)
     stab_tol = one(T) + T(1e-6)
-    max_eig = maximum(abs.(eig))
+    max_eig = isempty(eig) ? zero(T) : maximum(abs, eig)
 
-    # No silent eigenvalue rescaling (#234, #1069): finite-horizon SSJ truncation
-    # (imposing dX_{T+1} = 0 at T_horizon) excites an O(β^T) forward turnpike mode
-    # (|λ| ≈ 1/β > 1) that over-parameterized Ho-Kalman ranks capture faithfully.
-    # Search unscaled lower Hankel ranks k_try < k AND exact stable-subspace Schur
-    # projections (ordschur keeping strictly |λ| <= 1 modes without rescaling any
-    # eigenvalue) and accept the lowest-error stable candidate ONLY if it faithfully
-    # reconstructs irf_mat. On genuinely explosive IRFs no stable candidate passes,
-    # so G1 is returned unscaled with @warn and eu = [0, 0].
+    # No silent eigenvalue rescaling (#234, #1069, #1129): finite-horizon SSJ
+    # truncation (dX_{T+1} = 0 at T_horizon) can excite an O(β^T) anti-causal
+    # turnpike mode (|λ| > 1). Strip anti-causal modes via exact Riesz-Schur
+    # Sylvester decoupling and unscaled lower Hankel ranks, accepting a stable
+    # candidate ONLY if it accurately reproduces the interior sequence response.
+    # Genuinely explosive IRFs fail the reconstruction gate and return unscaled
+    # with @warn and eu = [0, 0].
     if max_eig > stab_tol
-        recon_tol = T_horizon < 80 ? T(0.05) : T(0.02)
+        T_eval = T_horizon >= 20 ? max(12, floor(Int, 0.80 * T_horizon)) : max(4, floor(Int, 0.75 * T_horizon))
+        recon_tol = T_horizon < 40 ? T(0.10) : (T_horizon < 80 ? T(0.05) : T(0.02))
         best_err = T(Inf)
         best_cand = nothing
 
-        # Candidate 1: exact stable Schur-subspace projection of rank-k Ho-Kalman
         proj0 = _ssj_schur_stable_projection(G1, impact, C_mat, stab_tol)
         if proj0 !== nothing
-            rel0 = _ssj_realize_recon_relerr(proj0.G1, proj0.impact, proj0.C_mat, D, irf_mat)
+            rel0 = _ssj_realize_recon_relerr_seq(proj0.G1, proj0.impact, proj0.C_mat, D, irf_seq, T_eval)
             if rel0 < best_err
                 best_err = rel0
                 best_cand = (proj0.G1, proj0.impact, proj0.C_sol, proj0.eu, proj0.eig, proj0.C_mat, D)
             end
         end
 
-        # Candidate 2: lower Hankel ranks k_try < k (and their stable Schur projections)
         for k_try in (min(size(G1, 1), k) - 1):-1:1
-            G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t = _ho_kalman(irf_seq, n_obs, 1, k_try)
-            if maximum(abs.(eig_t)) <= stab_tol
-                rel_err = _ssj_realize_recon_relerr(G1_t, imp_t, Cm_t, D_t, irf_mat)
+            G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t = _ho_kalman(irf_seq, n_obs, nZ, k_try)
+            if isempty(eig_t) || maximum(abs, eig_t) <= stab_tol
+                rel_err = _ssj_realize_recon_relerr_seq(G1_t, imp_t, Cm_t, D_t, irf_seq, T_eval)
                 if rel_err < best_err
                     best_err = rel_err
                     best_cand = (G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t)
@@ -1246,7 +1295,7 @@ function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
             else
                 proj_t = _ssj_schur_stable_projection(G1_t, imp_t, Cm_t, stab_tol)
                 if proj_t !== nothing
-                    rel_t = _ssj_realize_recon_relerr(proj_t.G1, proj_t.impact, proj_t.C_mat, D_t, irf_mat)
+                    rel_t = _ssj_realize_recon_relerr_seq(proj_t.G1, proj_t.impact, proj_t.C_mat, D_t, irf_seq, T_eval)
                     if rel_t < best_err
                         best_err = rel_t
                         best_cand = (proj_t.G1, proj_t.impact, proj_t.C_sol, proj_t.eu, proj_t.eig, proj_t.C_mat, D_t)
@@ -1263,6 +1312,20 @@ function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
             eu = [0, 0]
         end
     end
+    return G1, impact, C_sol, eu, eig, C_mat, D
+end
+
+function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
+                      irf_mat::AbstractMatrix{T},
+                      obs_names::Vector{String},
+                      jacobians::Dict{Symbol,Matrix{T}},
+                      T_horizon::Int, n_reduced::Int;
+                      explained_variance::T=one(T)) where {T<:AbstractFloat}
+    n_obs = size(irf_mat, 1)
+    irf_seq = [reshape(T[irf_mat[i, t] for i in 1:n_obs], n_obs, 1) for t in 1:T_horizon]
+    k = max(min(n_reduced, div(T_horizon, 2) - 1), 1)
+    G1, impact, C_sol, eu, eig, C_mat, D = _ssj_realize_stable_mats(
+        irf_seq, n_obs, 1, k; T_horizon=T_horizon)
     return _wrap_hadsge_solution(spec, ss, G1, impact, C_sol, eu, eig,
                                  C_mat, D, jacobians, T_horizon, :ssj;
                                  explained_variance=explained_variance,

@@ -9,9 +9,19 @@ Stochastic simulation and IRF/FEVD bridge for DSGE solutions.
 """
 
 
+function _check_dsge_sol_determinacy(sol::DSGESolution, op::AbstractString,
+                                      allow_indeterminate::Bool)
+    (allow_indeterminate || is_determined(sol)) && return nothing
+    reason = sol.eu[1] == 0 ?
+        "no stable rational-expectations equilibrium exists (eu = $(sol.eu))." :
+        "equilibrium is indeterminate (eu = $(sol.eu), sunspot continuum); pass allow_indeterminate=true to evaluate the particular QZ solution."
+    throw(DSGESolveError("$op: cannot evaluate on a non-determinate DSGESolution — $reason"))
+end
+
 """
     simulate(sol::DSGESolution{T}, T_periods::Int;
-             shock_draws=nothing, seed=nothing, rng=Random.default_rng()) -> Matrix{T}
+             shock_draws=nothing, seed=nothing, rng=Random.default_rng(),
+             allow_indeterminate=false) -> Matrix{T}
 
 Simulate the solved DSGE model: `y_t = G1 * y_{t-1} + impact * e_t + C_sol`.
 
@@ -22,14 +32,17 @@ Returns `T_periods x n_endog` matrix of levels (steady state + deviations).
 - `T_periods`: number of periods to simulate
 
 # Keyword Arguments
-- `shock_draws`: `T_periods x n_shocks` matrix of pre-drawn shocks (default: `nothing`, draws from N(0,1))
+- `shock_draws`: `T_periods x n_shocks` matrix of pre-drawn shocks in units of each shock's declared standard deviation (i.e. `Z ~ N(0, 1)`, because `sol.impact` already incorporates `σ`; default: `nothing`, draws `N(0, 1)`).
 - `seed`: if given, owns the RNG (a fresh `Xoshiro(seed)`); wins over `rng`
 - `rng`: random number generator (default: `Random.default_rng()`)
+- `allow_indeterminate::Bool=false`: allow simulation when `!is_determined(sol)` (default throws `DSGESolveError`)
 """
 function simulate(sol::DSGESolution{T}, T_periods::Int;
                   shock_draws::Union{Nothing,AbstractMatrix}=nothing,
                   seed::Union{Nothing,Integer}=nothing,
-                  rng=Random.default_rng()) where {T<:AbstractFloat}
+                  rng=Random.default_rng(),
+                  allow_indeterminate::Bool=false) where {T<:AbstractFloat}
+    _check_dsge_sol_determinacy(sol, "simulate", allow_indeterminate)
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(sol)
     n_e = nshocks(sol)
@@ -77,10 +90,13 @@ Returns an `ImpulseResponse{T}` compatible with `plot_result()`.
 - `horizon`: number of IRF periods
 
 # Keyword Arguments
-- `ci_type::Symbol=:none`: confidence interval type (`:none` for analytical DSGE)
+- `ci_method::Symbol=:none`: confidence interval method (`:none` for analytical DSGE)
+- `allow_indeterminate::Bool=false`: allow evaluating impulse responses on non-unique or non-existent (`eu != [1, 1]`) linear solutions rather than throwing `SpecificationError`
 """
 function irf(sol::DSGESolution{T}, horizon::Int;
-             ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
+             ci_method::Symbol=:none,
+             allow_indeterminate::Bool=false, kwargs...) where {T<:AbstractFloat}
+    _check_dsge_sol_determinacy(sol, "irf", allow_indeterminate)
     n = nvars(sol)
     n_e = nshocks(sol)
 
@@ -149,17 +165,22 @@ function _fevd_accumulate(ir::ImpulseResponse{T}) where {T<:AbstractFloat}
 end
 
 """
-    fevd(sol::DSGESolution{T}, horizon::Int) -> FEVD{T}
+    fevd(sol::DSGESolution{T}, horizon::Int; allow_indeterminate::Bool=false) -> FEVD{T}
 
 Compute forecast error variance decomposition from a solved DSGE model.
 
 Uses the analytical IRFs from the solution to compute the proportion of
 h-step forecast error variance attributable to each structural shock.
 
+# Keyword Arguments
+- `allow_indeterminate::Bool=false`: allow evaluating FEVDs on non-unique or non-existent (`eu != [1, 1]`) linear solutions rather than throwing `SpecificationError`.
+
 Returns a `FEVD{T}` compatible with `plot_result()`.
 """
-function fevd(sol::DSGESolution{T}, horizon::Int) where {T<:AbstractFloat}
-    irf_result = irf(sol, horizon)
+function fevd(sol::DSGESolution{T}, horizon::Int;
+              allow_indeterminate::Bool=false) where {T<:AbstractFloat}
+    _check_dsge_sol_determinacy(sol, "fevd", allow_indeterminate)
+    irf_result = irf(sol, horizon; allow_indeterminate=allow_indeterminate)
     n_vars = length(irf_result.variables)
     n_e = nshocks(sol)
 

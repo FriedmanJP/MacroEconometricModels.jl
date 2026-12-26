@@ -204,7 +204,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
                            r_bounds::Tuple{T,T}=(T(-0.01), T(0.04)),
                            max_iter::Int=200,
                            tol::Real=T(1e-8),
-                           rtol::Real=T(1e-8),
+                           rtol::Union{Nothing,Real}=nothing,
                            r_atol::Real=T(1e-13),
                            grid_check::Symbol=:none,
                            ceiling_mass_tol::Real=T(1e-6),
@@ -233,6 +233,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         "individual problems only (got n_asset_dims = $(ip.n_asset_dims))."))
 
     tol_T = T(tol)
+    rtol_eff = rtol === nothing ? min(T(1e-8), tol_T) : T(rtol)
     r_lo, r_hi = r_bounds
     has_labor = ip.labor !== nothing
 
@@ -298,12 +299,20 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
                                                    init_value=warm_V,
                                                    init_policy=warm)
             else
+                one_m_b = clamp(one(T) - ip.beta, T(1e-5), T(0.5))
+                imp_gap = clamp(min(one_m_b, one(T) - ip.beta * (one(T) + r)), T(5e-4), T(0.5))
+                eff_max_iter = max(1000, min(50_000, ceil(Int, 25.0 / Float64(imp_gap))))
+                base_egm_tol = clamp(tol_T * T(1e-2), T(1e-13), T(1e-10))
+                eff_egm_tol = max(T(1e-13), base_egm_tol * min(one(T), imp_gap / T(0.02)))
                 c_pol, a_pol, _ = _egm_solve(ip, grid, income, prices;
-                                             max_iter=1000, tol=T(1e-10),
+                                             max_iter=eff_max_iter, tol=eff_egm_tol,
                                              init_policy=warm)
             end
             Lambda = _build_transition_matrix(a_pol, grid, income)
-            dist, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=T(1e-12))
+            one_m_b_d = clamp(one(T) - ip.beta, T(1e-5), T(0.5))
+            dist_max_iter = max(10_000, min(50_000, ceil(Int, 50.0 / Float64(one_m_b_d))))
+            dist_tol = min(T(1e-12), max(T(1e-14), clamp(tol_T * T(1e-2), T(1e-13), T(1e-10)) * T(0.1)))
+            dist, _ = _stationary_dist_young(Lambda; max_iter=dist_max_iter, tol=dist_tol)
             K_s = _aggregate(dist, grid; var_index=1)
             has_labor || break
 
@@ -388,7 +397,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
     warm_V = (res_lo.value_fn !== nothing && (res_hi.value_fn === nothing || abs(res_lo.excess) <= abs(res_hi.excess))) ?
              res_lo.value_fn : res_hi.value_fn
 
-    if isfinite(best_excess) && abs(best_excess) <= max(tol_T, T(rtol) * max(one(T), abs(best_K_d)))
+    if isfinite(best_excess) && abs(best_excess) <= max(tol_T, rtol_eff * max(one(T), abs(best_K_d)))
         converged = true
     end
 
@@ -529,7 +538,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         end
 
         # Check convergence (scale-free threshold).
-        if abs(excess) <= max(tol_T, T(rtol) * max(one(T), abs(res.K_d)))
+        if abs(excess) <= max(tol_T, rtol_eff * max(one(T), abs(res.K_d)))
             converged = true
             break
         end

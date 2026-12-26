@@ -506,17 +506,17 @@ function vfi_solver(spec::_CompiledSpec{T};
             else
                 for _h in 1:howard_steps
                     copyto!(Vh, V_new)
-                    let Vh = Vh, V_new = V_new, u_howard = u_howard,
+                    Veval_h = _vfi_make_veval(nothing, Vh, grids, state_bounds_T)
+                    let Veval_h = Veval_h, V_new = V_new, u_howard = u_howard,
                         finite_howard = finite_howard, xp_howard = xp_howard,
                         active_q = active_q, n_qa = n_qa, quad_weights = quad_weights,
-                        grids = grids, state_bounds_T = state_bounds_T, β = β
+                        β = β
                         _parallel_for(n_nodes; threaded=threaded) do j
                             finite_howard[j] || return nothing
                             ev = zero(T)
                             @inbounds for aq in 1:n_qa
                                 wq = quad_weights[active_q[aq]]
-                                ev += wq * _vfi_multilinear_scalar(
-                                    grids, Vh, @view(xp_howard[:, aq, j]), state_bounds_T)
+                                ev += wq * Veval_h(@view(xp_howard[:, aq, j]))
                             end
                             V_new[j] = u_howard[j] + β * ev
                             return nothing
@@ -601,12 +601,18 @@ function vfi_solver(spec::_CompiledSpec{T};
         _warn_nonconvergence("vfi_solver", iter, max_iter; metric=sup_norm)
     end
 
+    # Static auxiliary/multiplier equations (e.g., `@optimize` λ_budget = 1/c)
+    # solved cleanly during policy export so max_euler_error sees exact multipliers (#1134).
+    aux_ctx = _vfi_build_aux_static_spec(spec, ctrl_idx, state_idx;
+                                         has_outcome=(outcome !== nothing))
+
     if use_smolyak
         y_nodes = zeros(T, n_nodes, n_eq)
         for j in 1:n_nodes
             x = nodes_phys[j, :]
             y_nodes[j, :] = _vfi_pack_y(x, a_pol[j, :], spec, outcome, ctrl_idx,
-                                       state_idx, transition, θ, ε_zero; part=part)
+                                       state_idx, transition, θ, ε_zero;
+                                       part=part, aux_ctx=aux_ctx)
         end
         coeffs = Matrix{T}(transpose(smolyak_cache.F \ (y_nodes .- transpose(ss))))
         V_coeffs = Vector{T}(smolyak_cache.F \ vec(V))
@@ -614,20 +620,30 @@ function vfi_solver(spec::_CompiledSpec{T};
         grid_out = :smolyak
         degree_out = maximum(smolyak_levels)
     else
-        # Export Chebyshev policy (and Chebyshev copy of V) using single factorization of basis_cheb
+        # Export Chebyshev policy by polishing directly at each Chebyshev physical node
+        # against the converged smooth C² value interpolant (eliminating grid-to-Chebyshev
+        # policy interpolation loss; #1134).
+        Veval_final = _vfi_make_veval(nothing, V, grids, state_bounds_T)
         n_cheb = size(nodes_phys_cheb, 1)
         y_cheb = zeros(T, n_cheb, n_eq)
         V_cheb = zeros(T, n_cheb)
         a_pol_views = [reshape(@view(a_pol[:, kc]), V_shape) for kc in 1:n_ctrl]
-        a_tmp = Vector{T}(undef, n_ctrl)
+        a_seed = Vector{T}(undef, n_ctrl)
         for j in 1:n_cheb
             x = Vector{T}(@view nodes_phys_cheb[j, :])
             for kc in 1:n_ctrl
-                a_tmp[kc] = _vfi_multilinear_scalar(grids, a_pol_views[kc], x, state_bounds_T)
+                a_seed[kc] = _vfi_multilinear_scalar(grids, a_pol_views[kc], x, state_bounds_T)
             end
-            y_cheb[j, :] = _vfi_pack_y(x, a_tmp, spec, outcome, ctrl_idx, state_idx,
-                                       transition, θ, ε_zero; part=part)
-            V_cheb[j] = _vfi_interp_V(V, grids, state_bounds_T, x)
+            _, a_star = _vfi_maximize(
+                x, a_seed, spec, utility, consumption,
+                transition, control_bounds, outcome, ctrl_idx, state_idx,
+                β, θ, ε_zero, Veval_final,
+                quad_nodes, quad_weights, n_choice;
+                optimizer=optimizer, optimizer_opts=optimizer_opts, part=part)
+            a_use = all(isfinite, a_star) ? a_star : a_seed
+            y_cheb[j, :] = _vfi_pack_y(x, a_use, spec, outcome, ctrl_idx, state_idx,
+                                       transition, θ, ε_zero; part=part, aux_ctx=aux_ctx)
+            V_cheb[j] = Veval_final(x)
         end
         F_cheb = factorize(basis_cheb)
         coeffs = Matrix{T}(transpose(F_cheb \ (y_cheb .- transpose(ss))))
@@ -659,6 +675,7 @@ function vfi_solver(spec::_CompiledSpec{T};
         value_fn=reshape(vec(V), n_nodes, 1),
         value_coefficients=V_coeffs,
         smolyak_levels=smolyak_levels,
+        state_timing=:post_shock,
     )
 end
 
@@ -724,12 +741,14 @@ function _vfi_state_bounds(spec::_CompiledSpec{T}, ld, state_idx, scale;
     for (i, si) in enumerate(state_idx)
         si in endo_set || continue
         is_log = scales !== nothing && scales[si] === :log
+        # Respect caller's `scale` box when ergodic variance is non-trivial, applying only
+        # a well-conditioned ±25% collar so log-utility/capital curvature stays smooth (#1134).
         if is_log
-            bounds[i, 1] = min(bounds[i, 1], ss[si] + log(T(0.2)))
-            bounds[i, 2] = max(bounds[i, 2], ss[si] + log(T(2.0)))
+            bounds[i, 1] = min(bounds[i, 1], ss[si] + log(T(0.75)))
+            bounds[i, 2] = max(bounds[i, 2], ss[si] + log(T(1.25)))
         elseif ss[si] > zero(T)
-            bounds[i, 1] = min(bounds[i, 1], T(0.2) * ss[si])
-            bounds[i, 2] = max(bounds[i, 2], T(2.0) * ss[si])
+            bounds[i, 1] = min(bounds[i, 1], T(0.75) * ss[si])
+            bounds[i, 2] = max(bounds[i, 2], T(1.25) * ss[si])
         end
     end
     return bounds
@@ -796,7 +815,167 @@ function evaluate_value(sol::ProjectionSolution{T}, x_state::AbstractVector) whe
     grids = [collect(range(sol.state_bounds[d, 1], sol.state_bounds[d, 2];
                            length=n_grid)) for d in 1:nx]
     V = reshape(sol.value_fn, ntuple(_ -> n_grid, nx)...)
-    return _vfi_interp_V(V, grids, sol.state_bounds, Vector{T}(x_state))
+    itp = _vfi_make_veval(nothing, V, grids, sol.state_bounds)
+    return itp(Vector{T}(x_state))
+end
+
+# =============================================================================
+# Smooth C² Not-a-Knot Uniform Cubic B-Spline Tensor Interpolant (#1134)
+# =============================================================================
+
+struct _VCubicTensorInterpolant{T<:AbstractFloat,N}
+    coeffs::Array{T,N}
+    grids::Vector{Vector{T}}
+    lo::Vector{T}
+    inv_h::Vector{T}
+    span::Vector{T}
+    m::Int
+end
+
+function _vfi_cubic_bspline_lu(::Type{T}, m::Int) where {T<:AbstractFloat}
+    n = m + 2
+    M = zeros(T, n, n)
+    # Row 1: not-a-knot at knot 2 (S'''_0 == S'''_1)
+    M[1, 1] = one(T); M[1, 2] = -T(4); M[1, 3] = T(6); M[1, 4] = -T(4); M[1, 5] = one(T)
+    # Rows 2..(m+1): interpolation (c[i] + 4 c[i+1] + c[i+2]) / 6 == y[i]
+    inv6 = one(T) / T(6)
+    four6 = T(4) / T(6)
+    @inbounds for i in 1:m
+        M[i + 1, i] = inv6
+        M[i + 1, i + 1] = four6
+        M[i + 1, i + 2] = inv6
+    end
+    # Row m+2: not-a-knot at knot m-1 (S'''_{m-3} == S'''_{m-2})
+    M[n, n - 4] = one(T); M[n, n - 3] = -T(4); M[n, n - 2] = T(6)
+    M[n, n - 1] = -T(4); M[n, n] = one(T)
+    return lu(M)
+end
+
+function _vfi_cubic_prefilter(V::AbstractArray{T,N}, F_1d) where {T<:AbstractFloat,N}
+    m = size(V, 1)
+    n = m + 2
+    cur = Array{T}(V)
+    rhs = zeros(T, n)
+    for dim in 1:N
+        pre = n^(dim - 1)
+        post = m^(N - dim)
+        src = reshape(cur, pre, m, post)
+        dst = Array{T,3}(undef, pre, n, post)
+        @inbounds for p in 1:post, q in 1:pre
+            rhs[1] = zero(T)
+            for i in 1:m
+                rhs[i + 1] = src[q, i, p]
+            end
+            rhs[n] = zero(T)
+            sol = F_1d \ rhs
+            for i in 1:n
+                dst[q, i, p] = sol[i]
+            end
+        end
+        cur = dst
+    end
+    return reshape(cur, ntuple(_ -> n, N))
+end
+
+@inline function _vfi_cubic_weights_1d(lo::T, inv_h::T, span::T, m::Int, xd::T) where {T<:AbstractFloat}
+    hi = lo + span
+    pen = zero(T)
+    if xd < lo
+        pen = T(50) * (lo - xd) / max(span, eps(T))
+        u = zero(T)
+    elseif xd > hi
+        pen = T(50) * (xd - hi) / max(span, eps(T))
+        u = T(m - 1)
+    else
+        u = (xd - lo) * inv_h
+    end
+    k = clamp(floor(Int, u) + 1, 1, m - 1)
+    t = clamp(u - T(k - 1), zero(T), one(T))
+    om = one(T) - t
+    t2 = t * t
+    t3 = t2 * t
+    inv6 = one(T) / T(6)
+    w0 = (om * om * om) * inv6
+    w1 = (T(3) * t3 - T(6) * t2 + T(4)) * inv6
+    w2 = (-T(3) * t3 + T(3) * t2 + T(3) * t + one(T)) * inv6
+    w3 = t3 * inv6
+    return k, w0, w1, w2, w3, pen
+end
+
+function (itp::_VCubicTensorInterpolant{T,N})(x::AbstractVector{T}) where {T<:AbstractFloat,N}
+    C = itp.coeffs
+    m = itp.m
+    s2 = m + 2
+    @inbounds if N == 1
+        k1, w0, w1, w2, w3, p1 = _vfi_cubic_weights_1d(itp.lo[1], itp.inv_h[1], itp.span[1], m, x[1])
+        return w0 * C[k1] + w1 * C[k1 + 1] + w2 * C[k1 + 2] + w3 * C[k1 + 3] - p1
+    elseif N == 2
+        k1, a0, a1, a2, a3, p1 = _vfi_cubic_weights_1d(itp.lo[1], itp.inv_h[1], itp.span[1], m, x[1])
+        k2, b0, b1, b2, b3, p2 = _vfi_cubic_weights_1d(itp.lo[2], itp.inv_h[2], itp.span[2], m, x[2])
+        c0 = (k2 - 1) * s2 + k1
+        r0 = a0 * C[c0] + a1 * C[c0 + 1] + a2 * C[c0 + 2] + a3 * C[c0 + 3]
+        c1 = c0 + s2
+        r1 = a0 * C[c1] + a1 * C[c1 + 1] + a2 * C[c1 + 2] + a3 * C[c1 + 3]
+        c2 = c1 + s2
+        r2 = a0 * C[c2] + a1 * C[c2 + 1] + a2 * C[c2 + 2] + a3 * C[c2 + 3]
+        c3 = c2 + s2
+        r3 = a0 * C[c3] + a1 * C[c3 + 1] + a2 * C[c3 + 2] + a3 * C[c3 + 3]
+        return b0 * r0 + b1 * r1 + b2 * r2 + b3 * r3 - (p1 + p2)
+    elseif N == 3
+        k1, a0, a1, a2, a3, p1 = _vfi_cubic_weights_1d(itp.lo[1], itp.inv_h[1], itp.span[1], m, x[1])
+        k2, b0, b1, b2, b3, p2 = _vfi_cubic_weights_1d(itp.lo[2], itp.inv_h[2], itp.span[2], m, x[2])
+        k3, d0, d1, d2, d3, p3 = _vfi_cubic_weights_1d(itp.lo[3], itp.inv_h[3], itp.span[3], m, x[3])
+        s3 = s2 * s2
+        acc = zero(T)
+        dw = (d0, d1, d2, d3)
+        bw = (b0, b1, b2, b3)
+        for o3 in 0:3
+            base3 = (k3 - 1 + o3) * s3 + (k2 - 1) * s2 + k1
+            plane = zero(T)
+            for o2 in 0:3
+                c_b = base3 + o2 * s2
+                plane += bw[o2 + 1] * (a0 * C[c_b] + a1 * C[c_b + 1] + a2 * C[c_b + 2] + a3 * C[c_b + 3])
+            end
+            acc += dw[o3 + 1] * plane
+        end
+        return acc - (p1 + p2 + p3)
+    else
+        # General N >= 4 fallback
+        ks = Vector{Int}(undef, N)
+        ws = Matrix{T}(undef, 4, N)
+        pen = zero(T)
+        for d in 1:N
+            kd, w0, w1, w2, w3, pd = _vfi_cubic_weights_1d(itp.lo[d], itp.inv_h[d], itp.span[d], m, x[d])
+            ks[d] = kd
+            ws[1, d] = w0; ws[2, d] = w1; ws[3, d] = w2; ws[4, d] = w3
+            pen += pd
+        end
+        strides_c = Vector{Int}(undef, N)
+        sc = 1
+        for d in 1:N
+            strides_c[d] = sc
+            sc *= s2
+        end
+        base_idx = 1
+        for d in 1:N
+            base_idx += (ks[d] - 1) * strides_c[d]
+        end
+        val = zero(T)
+        ntot = 1 << (2 * N)
+        for mask in 0:(ntot - 1)
+            wt = one(T)
+            lin = base_idx
+            rem = mask
+            for d in 1:N
+                o = rem & 3
+                rem >>= 2
+                lin += o * strides_c[d]
+                wt *= ws[o + 1, d]
+            end
+            val += wt * C[lin]
+        end
+        return val - pen
+    end
 end
 
 function _vfi_interp_V(V::AbstractArray{T}, grids::Vector{Vector{T}},
@@ -808,10 +987,23 @@ end
     _vfi_make_veval(cache, V, grids, state_bounds) -> evaluator
 
 Build the continuation-value evaluator over the current `V` iterate, fresh
-every outer VFI iteration BEFORE the threaded node loop.
+every outer VFI iteration BEFORE the threaded node loop. On `:tensor` grids
+with `n_grid >= 4`, constructs a smooth C² not-a-knot cubic B-spline tensor
+interpolant (#1134); falls back to multilinear interpolation for `n_grid < 4`.
 """
-function _vfi_make_veval(::Nothing, V::AbstractArray{T}, grids::Vector{Vector{T}},
-                         state_bounds::AbstractMatrix{T}) where {T}
+function _vfi_make_veval(::Nothing, V::AbstractArray{T,N}, grids::Vector{Vector{T}},
+                         state_bounds::AbstractMatrix{T}) where {T<:AbstractFloat,N}
+    m = isempty(grids) ? 0 : length(grids[1])
+    if m >= 4 && all(g -> length(g) == m, grids) && all(isfinite, V)
+        lo = T[grids[d][1] for d in 1:N]
+        span = T[grids[d][end] - grids[d][1] for d in 1:N]
+        if all(>(eps(T)), span)
+            inv_h = T[T(m - 1) / span[d] for d in 1:N]
+            F_1d = _vfi_cubic_bspline_lu(T, m)
+            C_bs = _vfi_cubic_prefilter(V, F_1d)
+            return _VCubicTensorInterpolant{T,N}(C_bs, grids, lo, inv_h, span, m)
+        end
+    end
     return xp -> _vfi_interp_V(V, grids, state_bounds, xp)
 end
 function _vfi_make_veval(cache::VFISmolyakCache{T}, V::AbstractArray{T},
@@ -1014,33 +1206,108 @@ function _vfi_reward(x, a, spec::_CompiledSpec{T}, utility, consumption,
     return val
 end
 
-function _vfi_pack_y(x, a, spec::_CompiledSpec{T}, outcome, ctrl_idx, state_idx,
-                     transition, θ, ε::AbstractVector{T}; part=nothing) where {T}
-    if outcome !== nothing
-        return Vector{T}(outcome(x, a, θ))
-    end
-    y = copy(spec.steady_state)
-    @inbounds for (i, ci) in enumerate(ctrl_idx)
-        i <= length(a) && (y[ci] = a[i])
-    end
-    if part !== nothing && !isempty(part.exog_pos)
-        # Exogenous state is observed post-shock in period t: y[exog] = x[exog_pos] (#1060)
-        @inbounds for (r, ii) in enumerate(part.exog_pos)
-            ii <= length(x) && (y[part.exog_idx[r]] = x[ii])
+function _vfi_expr_mentions_any(ex, syms::Set{Symbol})::Bool
+    ex isa Symbol && return ex in syms
+    if ex isa SymExpr
+        (ex.kind === :var || ex.kind === :ref) && ex.name in syms && return true
+        for a in ex.args
+            _vfi_expr_mentions_any(a, syms) && return true
         end
-        if !isempty(part.endo_pos)
-            xp = transition(x, a, ε, θ)
-            all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
-            @inbounds for (r, ii) in enumerate(part.endo_pos)
-                ii <= length(xp) && (y[part.endo_idx[r]] = xp[ii])
+        return false
+    elseif ex isa Expr
+        for a in ex.args
+            _vfi_expr_mentions_any(a, syms) && return true
+        end
+    end
+    return false
+end
+
+function _vfi_build_aux_static_spec(spec::_CompiledSpec{T},
+                                    ctrl_idx::Vector{Int},
+                                    state_idx::Vector{Int};
+                                    has_outcome::Bool=false) where {T}
+    known = Set{Int}(vcat(ctrl_idx, state_idx))
+    aux_free = Int[i for i in 1:spec.n_endog if !(i in known)]
+    isempty(aux_free) && return nothing
+    ctx = _build_dsge_kernel_ctx(spec)
+    use_sparsity = spec.compiled isa CompiledEconomy
+    # When `outcome` comes from `vfi_solver(::Economy)` (`out_fn`), non-auxiliary
+    # static variables (e.g. output y, labor n) are already solved by non-FOC
+    # equations, while auxiliary FOC multipliers (e.g. λ_budget) remain at SS.
+    # Isolate static equations mentioning `ce.is_auxiliary` variables first.
+    if has_outcome && use_sparsity
+        ce = spec.compiled::CompiledEconomy
+        aux_only = Int[i for i in aux_free if ce.is_auxiliary[i]]
+        if !isempty(aux_only)
+            foc_eqs = Int[ieq for ieq in 1:spec.n_endog
+                          if !ctx.has_lead[ieq] &&
+                             any(i -> ce.sparsity.S_cur[ieq, i], aux_only)]
+            if length(foc_eqs) == length(aux_only)
+                return (ctx=ctx, aux_eqs=foc_eqs, aux_free=aux_only)
             end
         end
-        return y
     end
-    xp = transition(x, a, ε, θ)
-    all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
-    @inbounds for (i, si) in enumerate(state_idx)
-        i <= length(xp) && (y[si] = xp[i])
+    aux_syms = Set{Symbol}(spec.endog[i] for i in aux_free)
+    aux_eqs = Int[ieq for ieq in 1:spec.n_endog
+                  if !ctx.has_lead[ieq] && (
+                      use_sparsity ?
+                      any(i -> spec.compiled.sparsity.S_cur[ieq, i], aux_free) :
+                      _vfi_expr_mentions_any(spec.equations[ieq].expr, aux_syms)
+                  )]
+    length(aux_eqs) == length(aux_free) || return nothing
+    return (ctx=ctx, aux_eqs=aux_eqs, aux_free=aux_free)
+end
+
+function _vfi_pack_y(x, a, spec::_CompiledSpec{T}, outcome, ctrl_idx, state_idx,
+                     transition, θ, ε::AbstractVector{T};
+                     part=nothing, aux_ctx=nothing) where {T}
+    if outcome !== nothing
+        y = Vector{T}(outcome(x, a, θ))
+        if aux_ctx === nothing || !all(isfinite, y)
+            return y
+        end
+    else
+        y = copy(spec.steady_state)
+        @inbounds for (i, ci) in enumerate(ctrl_idx)
+            i <= length(a) && (y[ci] = a[i])
+        end
+        if part !== nothing && !isempty(part.exog_pos)
+            # Exogenous state is observed post-shock in period t: y[exog] = x[exog_pos] (#1060)
+            @inbounds for (r, ii) in enumerate(part.exog_pos)
+                ii <= length(x) && (y[part.exog_idx[r]] = x[ii])
+            end
+            if !isempty(part.endo_pos)
+                xp = transition(x, a, ε, θ)
+                all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
+                @inbounds for (r, ii) in enumerate(part.endo_pos)
+                    ii <= length(xp) && (y[part.endo_idx[r]] = xp[ii])
+                end
+            end
+        else
+            xp = transition(x, a, ε, θ)
+            all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
+            @inbounds for (i, si) in enumerate(state_idx)
+                i <= length(xp) && (y[si] = xp[i])
+            end
+        end
+    end
+    # Solve static auxiliary/multiplier FOC equations (e.g. λ_budget = 1/c; #1134)
+    if aux_ctx !== nothing
+        y_lag = copy(spec.steady_state)
+        if part !== nothing && !isempty(part.endo_pos)
+            @inbounds for (r, ii) in enumerate(part.endo_pos)
+                ii <= length(x) && (y_lag[part.endo_idx[r]] = x[ii])
+            end
+        else
+            @inbounds for (i, si) in enumerate(state_idx)
+                i <= length(x) && (y_lag[si] = x[i])
+            end
+        end
+        y_sol, ok_aux = _vfi_newton_keep_status(
+            y, y_lag, spec, ε, aux_ctx.aux_eqs, aux_ctx.aux_free; ctx=aux_ctx.ctx)
+        if ok_aux && all(isfinite, y_sol)
+            y = y_sol
+        end
     end
     return y
 end
@@ -1216,62 +1483,84 @@ function _vfi_maximize_grid1d(x, a_guess, spec::_CompiledSpec{T}, utility, consu
     step = (hi - lo) / T(max(n_choice - 1, 1))
     glo = max(lo, best_a[1] - step)
     ghi = min(hi, best_a[1] + step)
-    φ = T(0.5) * (sqrt(T(5)) - one(T))
-    a1 = ghi - φ * (ghi - glo)
-    a2 = glo + φ * (ghi - glo)
-    a_buf[1] = a1
-    f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
-                          outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                          Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
-    a_buf[1] = a2
-    f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
-                          outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                          Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
-    for _ in 1:20
-        (ghi - glo) < T(1e-8) * max(one(T), abs(best_a[1])) && break
-        if !isfinite(f1) && isfinite(f2)
-            glo = a1; a1 = a2; f1 = f2
-            a2 = glo + φ * (ghi - glo)
-            a_buf[1] = a2
-            f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
-                                  outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                                  Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
-        elseif isfinite(f1) && !isfinite(f2)
-            ghi = a2; a2 = a1; f2 = f1
-            a1 = ghi - φ * (ghi - glo)
-            a_buf[1] = a1
-            f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
-                                  outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                                  Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
-        elseif f1 < f2
-            glo = a1
-            a1 = a2
-            f1 = f2
-            a2 = glo + φ * (ghi - glo)
-            a_buf[1] = a2
-            f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption,
-                                  transition, outcome, ctrl_idx, state_idx,
-                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights;
-                                  part=part, t_buf=t_buf)
+
+    # Brent's parabolic + golden-section 1D maximization polish (converges superlinearly
+    # to 1e-11 on smooth C² cubic-spline Bellman RHS; #1134).
+    c_gold = T(0.5) * (T(3) - sqrt(T(5)))
+    a_br = glo
+    b_br = ghi
+    x_br = best_a[1]
+    w_br = x_br
+    v_br = x_br
+    fx = best_val
+    fw = fx
+    fv = fx
+    d_br = zero(T)
+    e_br = zero(T)
+    for _ in 1:40
+        xm = T(0.5) * (a_br + b_br)
+        tol1 = T(1e-11) * abs(x_br) + T(1e-13)
+        tol2 = T(2) * tol1
+        abs(x_br - xm) <= (tol2 - T(0.5) * (b_br - a_br)) && break
+        use_golden = true
+        u_br = xm
+        if abs(e_br) > tol1 && isfinite(fx) && isfinite(fw) && isfinite(fv)
+            r = (x_br - w_br) * (fx - fv)
+            q = (x_br - v_br) * (fx - fw)
+            p = (x_br - v_br) * q - (x_br - w_br) * r
+            q = T(2) * (q - r)
+            if q > zero(T)
+                p = -p
+            else
+                q = -q
+            end
+            etemp = e_br
+            e_br = d_br
+            if abs(p) < abs(T(0.5) * q * etemp) &&
+               p > q * (a_br - x_br) && p < q * (b_br - x_br)
+                d_br = p / q
+                u_br = x_br + d_br
+                if (u_br - a_br) < tol2 || (b_br - u_br) < tol2
+                    d_br = x_br < xm ? tol1 : -tol1
+                end
+                use_golden = false
+            end
+        end
+        if use_golden
+            e_br = x_br >= xm ? (a_br - x_br) : (b_br - x_br)
+            d_br = c_gold * e_br
+        end
+        u_br = abs(d_br) >= tol1 ? (x_br + d_br) : (x_br + (d_br > zero(T) ? tol1 : -tol1))
+        u_br = clamp(u_br, lo, hi)
+        a_buf[1] = u_br
+        fu = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
+                              outcome, ctrl_idx, state_idx, β, θ, ε_zero,
+                              Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
+        if isfinite(fu) && fu >= fx
+            if u_br >= x_br
+                a_br = x_br
+            else
+                b_br = x_br
+            end
+            v_br = w_br; fv = fw
+            w_br = x_br; fw = fx
+            x_br = u_br; fx = fu
         else
-            ghi = a2
-            a2 = a1
-            f2 = f1
-            a1 = ghi - φ * (ghi - glo)
-            a_buf[1] = a1
-            f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption,
-                                  transition, outcome, ctrl_idx, state_idx,
-                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights;
-                                  part=part, t_buf=t_buf)
+            if u_br < x_br
+                a_br = u_br
+            else
+                b_br = u_br
+            end
+            if isfinite(fu) && (fu >= fw || w_br == x_br)
+                v_br = w_br; fv = fw
+                w_br = u_br; fw = fu
+            elseif isfinite(fu) && (fu >= fv || v_br == x_br || v_br == w_br)
+                v_br = u_br; fv = fu
+            end
         end
     end
-    if isfinite(f1) && (!isfinite(f2) || f1 >= f2) && f1 > best_val
-        best_val = f1
-        best_a[1] = a1
-    elseif isfinite(f2) && f2 > best_val
-        best_val = f2
-        best_a[1] = a2
-    end
+    best_a[1] = x_br
+    best_val = fx
     return best_val, best_a
 end
 

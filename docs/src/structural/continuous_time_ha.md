@@ -256,7 +256,8 @@ Because illiquid capital adjusts sluggishly through portfolio deposits, the liqu
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `I` | `Int` | `500` | Wealth grid node count in `CTAiyagari` |
+| `I` | `Int` | `500` | Wealth grid node count in `CTAiyagari` (when `a_grid === nothing`) |
+| `a_grid` | `Union{Nothing,AbstractVector}` | `nothing` | Optional strictly increasing (possibly non-uniform) wealth grid vector in `CTAiyagari`, e.g., `build_grid(GeometricGrid(150), 0.0, 30.0)` |
 | `Delta` | `Real` | `1000.0` | Implicit pseudo-time step in `ct_hjb` and `ct_two_asset_solve` |
 | `hjb_tol` | `Real` | `1e-6` | Sup-norm value-function convergence tolerance for inner HJB solves |
 | `dt` | `Real` | `0.25` | Time-step discretization in `ct_mit_shock`, `ct_two_asset_mit`, and `transition` |
@@ -299,6 +300,7 @@ At each HJB iteration ``n``, forward differences ``\partial_a^+ v`` and backward
 where:
 - ``A^n`` is the sparse infinitesimal generator whose rows sum identically to zero,
 - symbolic sparsity patterns and invariant KFE operators ``I - \Delta_{\text{kfe}} A^{\top}`` are factorized via hoisted sparse `lu`, eliminating repeated symbolic analysis across iterations,
+- one-asset continuous-time Aiyagari (`CTAiyagari` and `@time continuous` `@agent`) supports arbitrary non-uniform grids (`GeometricGrid`, `PowerGrid`, `DoubleExpGrid`, or `a_grid=`) via exact finite-volume upwind spacing and dual cell weights ``w_i`` solving the probability-mass adjoint ``A^{\top} m = 0`` (`g[i, j] = m[i, j] / w[i]`), preserving exact mass conservation and Walras's law ``C + \delta K = Y``; because uniform upwind finite differences converge at first order ``\mathcal{O}(\Delta a)`` near the borrowing constraint, prefer `GeometricGrid(120)`–`GeometricGrid(200)` or `PowerGrid` over coarse `UniformGrid` when targeting sub-percent accuracy on ``K``,
 - two-asset integrals apply exact trapezoidal cell weights `bdelta` and `adelta` matching power-spaced grids so probability mass integrates identically to unity even with dense node clustering near ``b = 0``.
 
 ### Error Diagnostics

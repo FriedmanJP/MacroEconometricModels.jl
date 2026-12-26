@@ -216,7 +216,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
     begin
         try
             ss0 = compute_steady_state(spec)
-            sol0 = solve(ss0; method=:gensys)
+            sol0 = solve(ss0; method=:gensys, silent=true)
             if is_determined(sol0)
                 m0 = vec(irf(sol0, irf_horizon).values)
                 length(m0) == n_moments || throw(DimensionMismatch(
@@ -242,7 +242,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
         new_spec = _respec(spec, new_pv)
         try
             new_spec = compute_steady_state(new_spec)
-            sol = solve(new_spec; method=:gensys)
+            sol = solve(new_spec; method=:gensys, silent=true)
             if !is_determined(sol)
                 return fill(T(1e6), n_moments)
             end
@@ -602,7 +602,7 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
         new_spec = _respec(spec, new_pv)
         try
             new_spec = compute_steady_state(new_spec)
-            sol = solve(new_spec; method=:gensys)
+            sol = solve(new_spec; method=:gensys, silent=true)
             if !is_determined(sol)
                 return _get_smm_penalty(T_periods)
             end
@@ -769,7 +769,9 @@ function _estimate_dsge_analytical_gmm(
         try
             new_spec = compute_steady_state(new_spec)
             if use_perturbation
-                sol = solve(new_spec; method=:perturbation, order=solve_order)
+                sol = _with_silent_determinacy() do
+                    solve(new_spec; method=:perturbation, order=solve_order)
+                end
                 if !is_determined(sol) || !is_stable(sol)
                     return fill(T(1e6), 1, n_moments)
                 end
@@ -780,7 +782,9 @@ function _estimate_dsge_analytical_gmm(
                     observable_indices=observable_indices,
                 )
             else
-                sol = solve(new_spec; method=solve_method)
+                sol = _with_silent_determinacy() do
+                    solve(new_spec; method=solve_method)
+                end
                 if !is_determined(sol) || !is_stable(sol)
                     return fill(T(1e6), 1, n_moments)
                 end

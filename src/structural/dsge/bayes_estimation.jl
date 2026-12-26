@@ -271,7 +271,9 @@ function _build_nonlinear_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vec
                 new_spec = compute_steady_state(new_spec)
             end
 
-            sol = solve(new_spec; method=eff_solver, eff_kwargs...)
+            sol = _with_silent_determinacy() do
+                solve(new_spec; method=eff_solver, eff_kwargs...)
+            end
             if !is_determined(sol)
                 Threads.atomic_add!(failures, 1)
                 return T(-Inf)
@@ -1672,14 +1674,30 @@ function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
         "Converged"  => _yesno(pm.converged),
         "Iterations" => pm.n_iterations,
     ]
-    right_pairs = Pair{String,Any}[
-        "Log posterior"  => _fmt(pm.log_posterior),
-        "Log likelihood" => _fmt(pm.log_likelihood),
-        "Laplace log-ML" => _fmt(pm.laplace_log_ml),
-    ]
-    banner = pm.converged ? nothing :
-        "Warning: Posterior mode optimization did not converge after $(pm.n_iterations) iterations."
-    _estimation_header(io, "DSGE Posterior Mode (Laplace)", left_pairs, right_pairs;
+    if pm.is_mle
+        right_pairs = Pair{String,Any}[
+            "Log likelihood" => _fmt(pm.log_likelihood),
+        ]
+        header_title = "DSGE Maximum Likelihood"
+        table_title = "Maximum Likelihood Estimates"
+        est_col = "Estimate"
+        sd_col = "Std (inverse Hessian)"
+        banner = pm.converged ? nothing :
+            "Warning: Maximum likelihood optimization did not converge after $(pm.n_iterations) iterations."
+    else
+        right_pairs = Pair{String,Any}[
+            "Log posterior"  => _fmt(pm.log_posterior),
+            "Log likelihood" => _fmt(pm.log_likelihood),
+            "Laplace log-ML" => _fmt(pm.laplace_log_ml),
+        ]
+        header_title = "DSGE Posterior Mode (Laplace)"
+        table_title = "Posterior Mode"
+        est_col = "Mode"
+        sd_col = "Std (Laplace)"
+        banner = pm.converged ? nothing :
+            "Warning: Posterior mode optimization did not converge after $(pm.n_iterations) iterations."
+    end
+    _estimation_header(io, header_title, left_pairs, right_pairs;
                        banner_warning=banner)
 
     sds = [(isfinite(pm.inv_hessian[i, i]) && pm.inv_hessian[i, i] > zero(T)) ?
@@ -1691,8 +1709,8 @@ function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
         mode_data[i, 3] = _fmt(sds[i])
     end
     _pretty_table(io, mode_data;
-        title="Posterior Mode",
-        column_labels=["Parameter", "Mode", "Std (Laplace)"],
+        title=table_title,
+        column_labels=["Parameter", est_col, sd_col],
         alignment=[:l, :r, :r])
 end
 
@@ -1926,7 +1944,9 @@ function _build_solution_at_theta(spec::_CompiledSpec{T}, param_names::Vector{Sy
     new_spec = _respec(spec, new_pv)
 
     new_spec = compute_steady_state(new_spec)
-    sol = solve(new_spec; method=solver, solver_kwargs...)
+    sol = _with_silent_determinacy() do
+        solve(new_spec; method=solver, solver_kwargs...)
+    end
 
     # Posterior-draw rebuilds for irf/fevd/simulate only need the solution —
     # skip the observation equation (it throws on stochastic singularity when
@@ -2423,7 +2443,7 @@ function posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
         new_spec = _respec(spec, new_pv)
         try
             new_spec = compute_steady_state(new_spec)
-            sol = solve(new_spec; method=:gensys)
+            sol = solve(new_spec; method=:gensys, silent=true)
             if is_determined(sol)
                 sim = simulate(sol, n_periods; rng=local_rng)  # n_periods × n_vars
                 slots[s] = Matrix{T}(sim)
@@ -2582,7 +2602,9 @@ function _predictive_stats_loop(spec::_CompiledSpec{T}, thetas::AbstractMatrix{T
             end
             new_spec = _respec(spec, new_pv)
             new_spec = compute_steady_state(new_spec)
-            sol = solve(new_spec; method=solver, eff_solver_kwargs...)
+            sol = _with_silent_determinacy() do
+                solve(new_spec; method=solver, eff_solver_kwargs...)
+            end
             if sol isa DSGESolution && !is_determined(sol)
                 return nothing
             end

@@ -732,6 +732,7 @@ Posterior mode result for Bayesian DSGE estimation via gradient/Newton mode opti
 - `param_names::Vector{Symbol}` — parameter names (sorted, matching `DSGEPrior`)
 - `converged::Bool` — optimizer convergence flag
 - `n_iterations::Int` — optimizer iteration count
+- `is_mle::Bool` — `true` when estimated by pure maximum likelihood without priors (`estimate(prob, MLE())` with `prob.priors === nothing`), controlling display labels (`#1144`)
 """
 struct PosteriorMode{T<:AbstractFloat}
     mode::Vector{T}
@@ -743,4 +744,12 @@ struct PosteriorMode{T<:AbstractFloat}
     param_names::Vector{Symbol}
     converged::Bool
     n_iterations::Int
+    is_mle::Bool
+
+    function PosteriorMode{T}(mode, inv_hessian, hessian, log_posterior, log_likelihood,
+                              laplace_log_ml, param_names, converged, n_iterations,
+                              is_mle::Bool=false) where {T<:AbstractFloat}
+        new{T}(mode, inv_hessian, hessian, log_posterior, log_likelihood,
+               laplace_log_ml, param_names, converged, n_iterations, is_mle)
+    end
 end

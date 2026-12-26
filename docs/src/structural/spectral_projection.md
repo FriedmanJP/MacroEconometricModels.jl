@@ -19,7 +19,7 @@ proj = collocation_solver(econ::Economy; ss=nothing, degree=5, grid=:auto,
                           seed=nothing)
 
 # Policy evaluation, physical collocation nodes, and Euler accuracy
-y_x  = evaluate_policy(proj::ProjectionSolution, x_state)
+y_x  = evaluate_policy(proj::ProjectionSolution, x_state; timing=:native)
 pts  = physical_nodes(proj::ProjectionSolution)
 err  = max_euler_error(proj::ProjectionSolution; n_test=1000,
                        rng=Random.default_rng(), seed=nothing)
@@ -180,7 +180,7 @@ report(girf_proj)
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `ProjectionSolution{T}` | `coefficients::Matrix{T}`, `state_bounds::Matrix{T}`, `grid_type::Symbol`, `degree::Int`, `collocation_nodes::Matrix{T}`, `residual_norm::T`, `n_basis::Int`, `multi_indices::Matrix{Int}`, `quadrature::Symbol`, `impact::Matrix{T}`, `steady_state::Vector{T}`, `state_indices`, `control_indices`, `converged::Bool`, `iterations::Int`, `method::Symbol`, `euler_error::T`, `smolyak_levels::Matrix{Int}`, `refinements::Int` | `report`, `evaluate_policy`, `physical_nodes`, `max_euler_error`, `irf`, `simulate`, `nvars`, `nstates`, `ncontrols`, `nshocks`, `is_determined`, `is_stable` |
+| `ProjectionSolution{T}` | `coefficients::Matrix{T}`, `state_bounds::Matrix{T}`, `grid_type::Symbol`, `degree::Int`, `collocation_nodes::Matrix{T}`, `residual_norm::T`, `n_basis::Int`, `multi_indices::Matrix{Int}`, `quadrature::Symbol`, `impact::Matrix{T}`, `steady_state::Vector{T}`, `state_indices`, `control_indices`, `converged::Bool`, `iterations::Int`, `method::Symbol`, `euler_error::T`, `smolyak_levels::Matrix{Int}`, `refinements::Int`, `state_timing::Symbol` | `report`, `evaluate_policy`, `physical_nodes`, `max_euler_error`, `irf`, `simulate`, `nvars`, `nstates`, `ncontrols`, `nshocks`, `is_determined`, `is_stable` |
 
 ## Methodology
 

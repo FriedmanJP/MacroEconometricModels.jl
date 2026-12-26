@@ -133,7 +133,7 @@ Structural `Economy` definitions contain zero data, prefilters, observation equa
 
 ```julia
 obs = @observe USMacro begin
-    @parameters mu_y = 0.4, sigma_me = 0.01
+    @parameters mu_y = 0.4 sigma_me = 0.01
     dy_obs[t]     ~ 100 * (y[t] - y[t - 1]) + mu_y + Normal(0, sigma_me)
     pi_exp_obs[t] ~ 𝔼[π_inf[t + 1] | :firms] + Normal(0, 0.05)
 end
@@ -332,7 +332,7 @@ ha_econ = Economy(firms, hh_aiy, clearing;
 ha_ss = steady_state(ha_econ; tol=1e-10, max_iter=80)
 report(ha_ss)
 
-ha_sol = solve(ha_econ, SSJ(; T_horizon=35, n_reduced=8); ss=ha_ss)
+ha_sol = solve(ha_econ, SSJ(; T_horizon=80, n_reduced=8); ss=ha_ss)
 report(irf(ha_sol, 12))
 ```
 

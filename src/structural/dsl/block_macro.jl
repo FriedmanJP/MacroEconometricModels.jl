@@ -99,7 +99,23 @@ end
 # Sub-Block Parsers -> Quoted Pure-Data IR Construction Expressions
 # =============================================================================
 
+function _is_comma_param_assign(ex)::Bool
+    ex isa Expr || return false
+    if ex.head === :(=) && length(ex.args) == 2
+        lhs, rhs = ex.args[1], ex.args[2]
+        lhs isa Expr && lhs.head === :tuple && return true
+        return _is_comma_param_assign(rhs)
+    end
+    return false
+end
+
 function _parse_param_stmt(stmt, mod)
+    if _is_comma_param_assign(stmt)
+        throw(SpecificationError(
+            "@parameters: comma-separated assignments like `a = 1.0, b = 2.0` are parsed by Julia as tuple assignment (`$stmt`). " *
+            "Use space-separated `@parameters a = 1.0 b = 2.0` or a `@parameters begin ... end` block.";
+            context="@parameters"))
+    end
     if stmt isa Expr && stmt.head === :tuple
         out = Any[]
         for el in stmt.args

@@ -266,12 +266,46 @@ estimate_tv_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
 nowcast(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
     nowcast(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
 
+function _dsgevar_model_obs_syms(sys_or_sol)::Union{Nothing,Set{Symbol}}
+    if sys_or_sol isa DSGESolution || sys_or_sol isa PerturbationSolution
+        return Set{Symbol}(sys_or_sol.spec.endog)
+    elseif sys_or_sol isa _CompiledSpec
+        return Set{Symbol}(sys_or_sol.endog)
+    elseif sys_or_sol isa ABCDSystem
+        return Set{Symbol}(Symbol.(sys_or_sol.obs_names))
+    elseif sys_or_sol isa SSJEconomySolution
+        return Set{Symbol}(Symbol.(sys_or_sol.obs_names))
+    elseif sys_or_sol isa HADSGESolution
+        return Set{Symbol}(Symbol.(_ha_obs_names(sys_or_sol)))
+    elseif sys_or_sol isa Economy
+        ce = _ensure_compiled(sys_or_sol)
+        return Set{Symbol}(ce.endog)
+    end
+    return nothing
+end
+
+function _dsgevar_ts_observables(sys_or_sol, d::TimeSeriesData, observables)
+    observables !== nothing && return observables
+    syms = Symbol.(d.varnames)
+    isempty(syms) && return nothing
+    avail = _dsgevar_model_obs_syms(sys_or_sol)
+    avail === nothing && return nothing
+    return all(s -> s in avail, syms) ? syms : nothing
+end
+
 marginal_likelihood(prior::DSGEVARPrior, d::TimeSeriesData) =
     marginal_likelihood(prior, to_matrix(d))
 
-marginal_likelihood(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
-                    d::TimeSeriesData, p::Int, lambda::Real; kwargs...) =
-    marginal_likelihood(sys_or_sol, to_matrix(d), p, lambda; kwargs...)
+function marginal_likelihood(
+    sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,
+                      StateSpaceModel,_CompiledSpec,Economy,SSJEconomySolution},
+    d::TimeSeriesData, p::Int, lambda::Real;
+    observables=nothing, kwargs...,
+)
+    obs_use = _dsgevar_ts_observables(sys_or_sol, d, observables)
+    return marginal_likelihood(sys_or_sol, to_matrix(d), p, lambda;
+                               observables=obs_use, kwargs...)
+end
 
 smoother(ss::DSGEStateSpace, d::TimeSeriesData; kwargs...) =
     smoother(ss, to_matrix(d); dates=_ts_dates(d), kwargs...)
@@ -282,13 +316,27 @@ smoother(sol::DSGESolution, d::TimeSeriesData, observables::Vector{Symbol}; kwar
 particle_smoother(nss::NonlinearStateSpace, d::TimeSeriesData; kwargs...) =
     particle_smoother(nss, to_matrix(d); dates=_ts_dates(d), kwargs...)
 
-select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
-                       d::TimeSeriesData, p::Int; kwargs...) =
-    select_dsge_var_lambda(sol_or_sys, to_matrix(d), p; kwargs...)
+function select_dsge_var_lambda(
+    sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,
+                      StateSpaceModel,_CompiledSpec,Economy,SSJEconomySolution},
+    d::TimeSeriesData, p::Int;
+    observables=nothing, kwargs...,
+)
+    obs_use = _dsgevar_ts_observables(sol_or_sys, d, observables)
+    return select_dsge_var_lambda(sol_or_sys, to_matrix(d), p;
+                                  observables=obs_use, kwargs...)
+end
 
-estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
-                  d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_dsge_var(sol_or_sys, to_matrix(d), p; dates=_ts_dates(d), kwargs...)
+function estimate_dsge_var(
+    sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,
+                      StateSpaceModel,_CompiledSpec,Economy,SSJEconomySolution},
+    d::TimeSeriesData, p::Int;
+    observables=nothing, kwargs...,
+)
+    obs_use = _dsgevar_ts_observables(sol_or_sys, d, observables)
+    return estimate_dsge_var(sol_or_sys, to_matrix(d), p;
+                             observables=obs_use, dates=_ts_dates(d), kwargs...)
+end
 
 bai_ng_q(d::TimeSeriesData, r::Int; kwargs...) =
     bai_ng_q(to_matrix(d), r; kwargs...)

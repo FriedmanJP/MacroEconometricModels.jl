@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.2.0` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.2.1` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg

@@ -153,7 +153,7 @@ ce_beh_demo = apply_behavioral(menu_re([0.05]); m=0.65, theta=0.20)
 report(ce_beh_demo)
 ```
 
-Applying behavioral operators to private-sector block Jacobians (`cognitive_discounting`, `sticky_expectations`) prior to general-equilibrium closure is exact; applying `apply_behavioral` to a GE-closed menu provides a fast reduced-form behavioral sensitivity benchmark.
+Applying behavioral operators to private-sector block Jacobians (`cognitive_discounting`, `sticky_expectations`) prior to general-equilibrium closure is exact; applying `apply_behavioral` to a GE-closed menu provides a fast reduced-form behavioral sensitivity benchmark. By default (`decouple=true`), `apply_behavioral` discounts the open-loop instrument transmission Jacobian ``J_{\text{open}} = \Theta_x \Theta_z^{-1}`` and post-multiplies by the **undiscounted** policy-instrument announcement map ``\Theta_z`` (``\tilde{\Theta}_x = \mathcal{B}(\Theta_x \Theta_z^{-1})\Theta_z``) so McKay–Wolf baseline-rule immateriality is preserved. Because ``\Theta_z`` itself is not discounted under `decouple=true`, long-horizon columns of ``\tilde{\Theta}_x`` for ``m < 1`` can reverse sign and grow in magnitude at large forward-guidance horizons ``k``; pass `decouple=false` (or apply `cognitive_discounting` directly to private-sector blocks before GE closure) when direct monotonic attenuation of menu columns is intended.
 
 ### Model-Averaged Counterfactuals
 

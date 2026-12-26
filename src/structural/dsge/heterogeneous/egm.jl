@@ -262,8 +262,10 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
     # Initialize consumption policy. When a previous solution is supplied
     # (`init_policy`, #238), warm-start from it — successive EGM solves at nearby
-    # prices then reach the fixed point in far fewer iterations. Otherwise fall
-    # back to the cold 5%-of-cash-on-hand seed.
+    # prices then reach the fixed point in far fewer iterations. Otherwise seed
+    # from the asymptotic CRRA permanent-income MPC `1 - β^(1/γ) R^(1/γ - 1)`
+    # rather than a fixed 5% of cash-on-hand, which is 40x too high at high
+    # frequency (Δ -> 0, β -> 1; #1133).
     c_pol = zeros(T, n_a, n_e)
     if init_policy !== nothing && size(init_policy) == (n_a, n_e)
         copyto!(c_pol, init_policy)
@@ -271,10 +273,28 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             c_pol[i, j] = max(c_pol[i, j], T(1e-10))
         end
     else
-        for j in 1:n_e
+        R_est = clamp(sum(gross_R) / T(n_e), T(0.5), T(10.0))
+        up1 = u_prime(one(T))
+        gamma_est = if isfinite(up1) && up1 > zero(T)
+            du = (u_prime(T(1.001)) - u_prime(T(0.999))) / (T(0.002) * up1)
+            isfinite(du) ? clamp(-du, T(0.2), T(20.0)) : T(2.0)
+        else
+            T(2.0)
+        end
+        one_m_b = max(one(T) - beta, T(1e-5))
+        mpc_asym = if beta * R_est < one(T) - T(1e-12)
+            clamp(one(T) - (beta^(one(T) / gamma_est)) * (R_est^(one(T) / gamma_est - one(T))),
+                  one_m_b, T(0.5))
+        else
+            one_m_b
+        end
+        @inbounds for j in 1:n_e
+            inc_j = max(net_inc[j], zero(T))
             for i in 1:n_a
                 coh = coh_at(a_grid[i], j)
-                c_pol[i, j] = max(coh * T(0.05), T(1e-10))
+                c_hi = max(coh - a_min, T(1e-10))
+                c_pi = mpc_asym * max(a_grid[i] - a_min, zero(T)) + inc_j
+                c_pol[i, j] = clamp(c_pi, T(1e-10), c_hi)
             end
         end
     end

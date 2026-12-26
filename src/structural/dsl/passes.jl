@@ -543,6 +543,30 @@ function run_pass(::ScopePortCheckPass, st::_CompileState)
         end
     end
 
+    # Reject duplicate equation and constraint labels (#1140)
+    seen_eq_labels = Set{Symbol}()
+    for eq in eqs
+        eq.label === nothing && continue
+        if eq.label in seen_eq_labels
+            throw(SpecificationError(
+                "Duplicate equation label `:$(eq.label)` in EconomyIR `:$(ir.name)`. " *
+                "Equation labels must be unique (they identify diagnostics and Lagrange multipliers `λ_<label>`).";
+                context="ScopePortCheckPass"))
+        end
+        push!(seen_eq_labels, eq.label)
+    end
+    seen_con_labels = Set{Symbol}()
+    for c in st.constraints
+        c.label === nothing && continue
+        if c.label in seen_con_labels
+            throw(SpecificationError(
+                "Duplicate constraint label `:$(c.label)` in EconomyIR `:$(ir.name)`. " *
+                "Constraint labels must be unique.";
+                context="ScopePortCheckPass"))
+        end
+        push!(seen_con_labels, c.label)
+    end
+
     # Check cross-category symbol collisions (variable vs shock vs parameter)
     var_set = Set{Symbol}(v.name for v in st.variables)
     shock_set = Set{Symbol}(s.name for s in st.shocks)

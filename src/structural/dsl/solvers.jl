@@ -4664,7 +4664,7 @@ expressions, nonlinear inequalities, and complementarity bounds).
 
 # Arguments
 - `econ::Economy`: single-block or multi-block macroeconomic model.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock sequence (`T` vector or `T × n_shocks` matrix), or initial `n × n` prior error covariance `Sigma_init` on LQG Rational Inattention models.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock sequence (`T` vector or `T × n_shocks` matrix) in units of each shock's declared standard deviation (`1.0` = `1σ` when declared `ε ~ Normal(0, σ)`), or initial `n × n` prior error covariance `Sigma_init` on LQG Rational Inattention models.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); solved automatically when `nothing`.
@@ -4730,7 +4730,7 @@ for an [`Economy`](@ref), lowering unified `@constraints` or explicit
 
 # Arguments
 - `econ::Economy`: baseline structural economy.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) in units of each shock's declared standard deviation (`1.0` = `1σ` when declared `ε ~ Normal(0, σ)`) when inferring constraints from `@constraints`.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
@@ -5353,7 +5353,7 @@ for an [`Economy`](@ref), lowering unified `@constraints` or explicit
 
 # Arguments
 - `econ::Economy`: baseline structural economy.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) in units of each shock's declared standard deviation (`1.0` = `1σ` when declared `ε ~ Normal(0, σ)`) when inferring constraints from `@constraints`.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
@@ -5395,7 +5395,7 @@ for an [`Economy`](@ref), lowering unified `@constraints` or explicit
 
 # Arguments
 - `econ::Economy`: baseline structural economy.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) in units of each shock's declared standard deviation (`1.0` = `1σ` when declared `ε ~ Normal(0, σ)`) when inferring constraints from `@constraints`.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
@@ -5433,7 +5433,7 @@ for an [`Economy`](@ref), lowering unified `@constraints` or explicit
 
 # Arguments
 - `econ::Economy`: baseline structural economy.
-- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) in units of each shock's declared standard deviation (`1.0` = `1σ` when declared `ε ~ Normal(0, σ)`) when inferring constraints from `@constraints`.
 
 # Keyword Arguments
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.

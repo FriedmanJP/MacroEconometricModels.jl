@@ -137,8 +137,10 @@ function _build_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Symbol
                 new_spec = compute_steady_state(new_spec)
             end
 
-            # Solve model
-            sol = solve(new_spec; method=solver, solver_kwargs...)
+            # Solve model (silent determinacy warning inside SMC likelihood evaluations; #1132)
+            sol = _with_silent_determinacy() do
+                solve(new_spec; method=solver, solver_kwargs...)
+            end
             if !is_determined(sol)
                 Threads.atomic_add!(failures, 1)
                 return T(-Inf)
@@ -1895,7 +1897,9 @@ function _solve_and_build_state_space(spec::_CompiledSpec{T}, param_names::Vecto
         end
         new_spec = _respec(spec, new_pv)
         new_spec = compute_steady_state(new_spec)
-        sol = solve(new_spec; method=solver, solver_kwargs...)
+        sol = _with_silent_determinacy() do
+            solve(new_spec; method=solver, solver_kwargs...)
+        end
         if !is_determined(sol)
             return nothing, nothing
         end
@@ -2261,7 +2265,9 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         # Trial solve to get nx, nv dimensions
         try
             trial_spec = compute_steady_state(spec)
-            trial_sol = solve(trial_spec; method=solver, eff_solver_kwargs...)
+            trial_sol = _with_silent_determinacy() do
+                solve(trial_spec; method=solver, eff_solver_kwargs...)
+            end
             if trial_sol isa PerturbationSolution
                 pf_nx = length(trial_sol.state_indices)
                 pf_nv = pf_nx + n_shocks
@@ -2276,7 +2282,9 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     elseif solver in (:projection, :pfi)
         try
             trial_spec = compute_steady_state(spec)
-            trial_sol = solve(trial_spec; method=solver, eff_solver_kwargs...)
+            trial_sol = _with_silent_determinacy() do
+                solve(trial_spec; method=solver, eff_solver_kwargs...)
+            end
             if trial_sol isa ProjectionSolution
                 pf_proj_nx = length(trial_sol.state_indices)
                 pf_proj_n_basis = trial_sol.n_basis

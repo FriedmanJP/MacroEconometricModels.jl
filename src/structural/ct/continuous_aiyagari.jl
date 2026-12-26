@@ -220,6 +220,7 @@ Solve stationary equilibrium directly via [`ct_steady_state`](@ref) or
 - `a_min::Real=0.0`: lower wealth grid bound.
 - `a_max::Real=30.0`: upper wealth grid bound.
 - `I::Int=500`: number of wealth grid points.
+- `a_grid::Union{Nothing,AbstractVector}=nothing`: optional custom (possibly non-uniform, strictly increasing) wealth grid vector (e.g. `build_grid(GeometricGrid(150), 0.0, 30.0)`). When supplied, overrides `a_min`, `a_max`, and `I`.
 """
 struct CTAiyagari{T<:AbstractFloat}
     alpha::T
@@ -231,19 +232,71 @@ struct CTAiyagari{T<:AbstractFloat}
     a_min::T
     a_max::T
     I::Int
+    a_grid::Vector{T}
+    function CTAiyagari{T}(alpha::T, rho::T, sigma::T, delta::T, Z::T,
+                           income::CTPoissonIncome{T}, a_min::T, a_max::T,
+                           I::Int, a_grid::Vector{T}) where {T<:AbstractFloat}
+        I >= 2 || throw(ArgumentError("CTAiyagari: I must be >= 2, got $I."))
+        length(a_grid) == I || throw(ArgumentError(
+            "CTAiyagari: length(a_grid) ($(length(a_grid))) must equal I ($I)."))
+        all(i -> a_grid[i + 1] > a_grid[i], 1:(I - 1)) || throw(ArgumentError(
+            "CTAiyagari: a_grid must be strictly increasing."))
+        return new{T}(alpha, rho, sigma, delta, Z, income, a_min, a_max, I, a_grid)
+    end
+end
+
+function CTAiyagari{T}(alpha::T, rho::T, sigma::T, delta::T, Z::T,
+                       income::CTPoissonIncome{T}, a_min::T, a_max::T,
+                       I::Int) where {T<:AbstractFloat}
+    a_vec = collect(T, range(a_min, a_max; length=I))
+    return CTAiyagari{T}(alpha, rho, sigma, delta, Z, income, a_min, a_max, I, a_vec)
 end
 
 function CTAiyagari(; alpha::Real=0.36, rho::Real=0.05, sigma::Real=2.0, delta::Real=0.05,
                       Z::Real=1.0, z::AbstractVector=[0.1, 0.2],
                       lambda::AbstractVecOrMat=[0.5, 0.5],
-                      a_min::Real=0.0, a_max::Real=30.0, I::Int=500)
+                      a_min::Real=0.0, a_max::Real=30.0, I::Int=500,
+                      a_grid::Union{Nothing,AbstractVector}=nothing)
     T = promote_type(typeof(alpha), typeof(rho), typeof(sigma), typeof(delta),
-                     typeof(Z), eltype(z), eltype(lambda), typeof(a_min), typeof(a_max), Float64)
+                     typeof(Z), eltype(z), eltype(lambda), typeof(a_min), typeof(a_max),
+                     a_grid === nothing ? Float64 : eltype(a_grid), Float64)
     inc = lambda isa AbstractMatrix ?
         CTPoissonIncome{T}(collect(T, z), Matrix{T}(lambda)) :
         CTPoissonIncome{T}(collect(T, z), collect(T, lambda))
+    if a_grid !== nothing
+        a_vec = collect(T, a_grid)
+        return CTAiyagari{T}(T(alpha), T(rho), T(sigma), T(delta), T(Z), inc,
+                             a_vec[1], a_vec[end], length(a_vec), a_vec)
+    end
     return CTAiyagari{T}(T(alpha), T(rho), T(sigma), T(delta), T(Z), inc,
                           T(a_min), T(a_max), I)
+end
+
+# Finite-volume dual cell widths for uniform and non-uniform wealth grids (#1145).
+# On uniform grids returns constant `fill(da, I)` (preserving exact uniform-grid
+# density normalization `sum(g) * da == 1`); on non-uniform grids returns
+# trapezoidal dual widths `w[1] = (a[2]-a[1])/2`, `w[i] = (a[i+1]-a[i-1])/2`,
+# `w[I] = (a[I]-a[I-1])/2` satisfying `sum(w) == a[end] - a[1]`.
+function _ct_grid_weights(a::AbstractVector{T}) where {T<:AbstractFloat}
+    I = length(a)
+    I >= 2 || return ones(T, I)
+    da0 = a[2] - a[1]
+    span = max(one(T), abs(a[end] - a[1]))
+    is_unif = true
+    @inbounds for i in 2:(I - 1)
+        if abs((a[i + 1] - a[i]) - da0) > T(100) * eps(T) * span
+            is_unif = false
+            break
+        end
+    end
+    is_unif && return fill(da0, I)
+    w = Vector{T}(undef, I)
+    w[1] = T(0.5) * (a[2] - a[1])
+    @inbounds for i in 2:(I - 1)
+        w[i] = T(0.5) * (a[i + 1] - a[i - 1])
+    end
+    w[I] = T(0.5) * (a[I] - a[I - 1])
+    return w
 end
 
 """
@@ -332,26 +385,29 @@ function _ct_policy_and_generator(m::CTAiyagari{T}, v::AbstractMatrix{T}, r::T, 
     sizehint!(rows, 3 * n)
     sizehint!(cols, 3 * n)
     sizehint!(vals, 3 * n)
-    inv_da = one(T) / da
     @inbounds for j in 1:n_y
         off = (j - 1) * I
         wzj = w * z[j]
         for i in 1:I
             c0 = wzj + r * a[i]
             if i < I
-                dVf = (v[i+1, j] - v[i, j]) * inv_da
+                inv_daf = one(T) / (a[i + 1] - a[i])
+                dVf = (v[i+1, j] - v[i, j]) * inv_daf
                 cf = _ct_uprime_inv(max(dVf, T(1e-12)), σ)
                 sf = c0 - cf
             else
+                inv_daf = zero(T)
                 dVf = _ct_uprime(max(c0, T(1e-10)), σ)
                 cf = max(c0, T(1e-10))
                 sf = zero(T)
             end
             if i > 1
-                dVb = (v[i, j] - v[i-1, j]) * inv_da
+                inv_dab = one(T) / (a[i] - a[i - 1])
+                dVb = (v[i, j] - v[i-1, j]) * inv_dab
                 cb = _ct_uprime_inv(max(dVb, T(1e-12)), σ)
                 sb = c0 - cb
             else
+                inv_dab = zero(T)
                 dVb = _ct_uprime(max(c0, T(1e-10)), σ)
                 cb = max(c0, T(1e-10))
                 sb = zero(T)
@@ -372,8 +428,8 @@ function _ct_policy_and_generator(m::CTAiyagari{T}, v::AbstractMatrix{T}, r::T, 
             ci = max(cf * If + cb * Ib + c0 * I0, T(1e-10))
             c[i, j] = ci
             s[i, j] = c0 - ci
-            X = -min(sb, zero(T)) * inv_da
-            Z_ = max(sf, zero(T)) * inv_da
+            X = -min(sb, zero(T)) * inv_dab
+            Z_ = max(sf, zero(T)) * inv_daf
             k = i + off
             push!(rows, k); push!(cols, k); push!(vals, -X - Z_)
             i > 1 && (push!(rows, k); push!(cols, k - 1); push!(vals, X))
@@ -417,7 +473,7 @@ function ct_hjb(m::CTAiyagari{T}, r::T, w::T; max_iter::Int=100, tol::Real=1e-6,
     σ = m.sigma
     ρ = m.rho
 
-    a = collect(range(m.a_min, m.a_max; length=I))
+    a = copy(m.a_grid)
     da = a[2] - a[1]
     Δ = T(Delta)
     inv_Δ = one(T) / Δ
@@ -513,7 +569,9 @@ Selects the highest-mass pivot node via a short implicit KFE probe and builds th
 system in `O(nnz)` COO form without dense CSC row scans, avoiding singular/ill-conditioned
 pins when node 1 carries negligible mass.
 """
-function ct_kfe(A::SparseMatrixCSC{T,Int}, I::Int, da::T) where {T<:AbstractFloat}
+function ct_kfe(A::SparseMatrixCSC{T,Int}, I::Int, w_a::AbstractVector{T}) where {T<:AbstractFloat}
+    length(w_a) == I || throw(ArgumentError(
+        "ct_kfe: weight vector length $(length(w_a)) must equal I=$I."))
     n = size(A, 1)
     (size(A, 2) == n && I >= 1 && n % I == 0) || throw(ArgumentError(
         "ct_kfe: generator A ($(size(A))) must be square with dimension a multiple of I=$I."))
@@ -557,11 +615,11 @@ function ct_kfe(A::SparseMatrixCSC{T,Int}, I::Int, da::T) where {T<:AbstractFloa
     b = zeros(T, n)
     b[pin] = one(T)
 
-    # Sparse LU on the SparseMatrixCSC directly — never materialise the dense
-    # n×n matrix (#242). A degenerate coarse-grid generator can be exactly
-    # singular here (platform-dependent factorization path, #837): surface a
-    # typed error instead of leaking the raw `SingularException`.
-    g_vec = try
+    # Solve Aᵀ m = 0 for discrete cell probability masses m (∑ m = 1), then
+    # convert to density g[i, j] = m[i, j] / w_a[i] so ∑ g[i, j] w_a[i] = 1
+    # and exact finite-volume Walras's law ∑ s m = aᵀ Aᵀ m = 0 holds on any
+    # uniform or non-uniform grid (#1145).
+    m_vec = try
         F_kfe = T === Float64 ? SparseArrays.lu(AT_pin) : LinearAlgebra.factorize(AT_pin)
         F_kfe \ b
     catch e
@@ -571,16 +629,27 @@ function ct_kfe(A::SparseMatrixCSC{T,Int}, I::Int, da::T) where {T<:AbstractFloa
             " (coarse grids can yield a degenerate generator;" *
             " try a finer asset grid)"))
     end
-    all(isfinite, g_vec) || throw(SingularSystemError(
+    all(isfinite, m_vec) || throw(SingularSystemError(
         "ct_kfe: KFE solve produced non-finite density on a grid with I=$I."))
     @inbounds for k in 1:n
-        g_vec[k] = max(g_vec[k], zero(T))
+        m_vec[k] = max(m_vec[k], zero(T))
     end
-    mass = sum(g_vec) * da
+    mass = sum(m_vec)
     mass > zero(T) || throw(SingularSystemError(
         "ct_kfe: KFE solve produced zero total mass on a grid with I=$I."))
-    g_vec ./= mass
-    return reshape(g_vec, I, n_y)
+    m_vec ./= mass
+    g = Matrix{T}(undef, I, n_y)
+    @inbounds for j in 1:n_y
+        off = (j - 1) * I
+        for i in 1:I
+            g[i, j] = m_vec[off + i] / w_a[i]
+        end
+    end
+    return g
+end
+
+function ct_kfe(A::SparseMatrixCSC{T,Int}, I::Int, da::T) where {T<:AbstractFloat}
+    return ct_kfe(A, I, fill(da, I))
 end
 
 # =============================================================================
@@ -650,13 +719,12 @@ function ct_steady_state(m::CTAiyagari{T};
                                         max_iter=hjb_max_iter, tol=eff_hjb_tol,
                                         Delta=Delta, v_init=v_warm[])
         hjb_ok && (v_warm[] = v)
-        da = a[2] - a[1]
-        g = ct_kfe(A, m.I, da)
+        w_a = _ct_grid_weights(a)
+        g = ct_kfe(A, m.I, w_a)
         K_s = zero(T)
         @inbounds for j in 1:n_y, i in 1:m.I
-            K_s += a[i] * g[i, j]
+            K_s += a[i] * g[i, j] * w_a[i]
         end
-        K_s *= da
         excess = K_s - K_d
         ss_cur = CTSteadyState{T}(r_val, w, K_s, L, a, g, v, c, s, A, hjb_ok)
         if abs(excess) < best_abs_excess[]
@@ -772,16 +840,18 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
     relax_T = T(damping)
     tol_T = T(tol)
     a = ss0.a; da = a[2] - a[1]; I = m.I; L = ss0.L
+    w_a = _ct_grid_weights(a)
     n_y = length(m.income.z)
     n_st = n_y * I
     Aswitch = _ct_aswitch(m)
     avec = repeat(a, n_y)
+    w_vec = repeat(w_a, n_y)
 
     firm_r(Zt, Kt) = m.alpha * Zt * (Kt / L)^(m.alpha - one(T)) - m.delta
     firm_w(Zt, Kt) = (one(T) - m.alpha) * Zt * (Kt / L)^m.alpha
 
     K = fill(ss0.K, Np1)
-    g0 = vec(ss0.g)
+    m0 = vec(ss0.g) .* w_vec
     vT = vec(ss0.v)
 
     Avec = Vector{SparseMatrixCSC{T,Int}}(undef, Np1)
@@ -838,19 +908,19 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
         iters = outer
         _run_hjb_sweep!(K)
 
-        # ── Forward KFE: g(·,0) = ss0.g ──
-        gcur = copy(g0)
-        K_new[1] = dot(avec, gcur) * da
+        # ── Forward KFE on probability masses m_t = g_t .* w_vec ──
+        mcur = copy(m0)
+        K_new[1] = dot(avec, mcur)
         for n in 1:N
             B = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
             F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
-            gnext = F_kfe \ gcur
+            mnext = F_kfe \ mcur
             @inbounds for k in 1:n_st
-                gnext[k] = max(gnext[k], zero(T))
+                mnext[k] = max(mnext[k], zero(T))
             end
-            gnext ./= (sum(gnext) * da)
-            gcur = gnext
-            K_new[n + 1] = dot(avec, gcur) * da
+            mnext ./= sum(mnext)
+            mcur = mnext
+            K_new[n + 1] = dot(avec, mcur)
         end
 
         diff = zero(T)
@@ -904,19 +974,18 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
     end
 
     Cpath = zeros(T, Np1)
-    gcur = copy(g0)
+    mcur = copy(m0)
     for n in 1:Np1
-        gmat = reshape(gcur, I, n_y)
-        Cpath[n] = sum(cmat[n] .* gmat) * da
+        Cpath[n] = dot(vec(cmat[n]), mcur)
         if n <= N
             B = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
             F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
-            gnext = F_kfe \ gcur
+            mnext = F_kfe \ mcur
             @inbounds for k in 1:n_st
-                gnext[k] = max(gnext[k], zero(T))
+                mnext[k] = max(mnext[k], zero(T))
             end
-            gnext ./= (sum(gnext) * da)
-            gcur = gnext
+            mnext ./= sum(mnext)
+            mcur = mnext
         end
     end
 
@@ -965,9 +1034,11 @@ function _ct_pe_path(m::CTAiyagari{T}, ss::CTSteadyState{T},
     n_st = n_y * I
     a = ss.a
     da = a[2] - a[1]
+    w_a = _ct_grid_weights(a)
     inv_dt = one(T) / dt
     Aswitch = _ct_aswitch(m)
     avec = repeat(a, n_y)
+    w_vec = repeat(w_a, n_y)
     Avec = Vector{SparseMatrixCSC{T,Int}}(undef, Th)
     cmat = Vector{Matrix{T}}(undef, Th)
     V = vec(copy(ss.v))
@@ -994,22 +1065,21 @@ function _ct_pe_path(m::CTAiyagari{T}, ss::CTSteadyState{T},
     end
     Aout = zeros(T, Th)
     Cout = zeros(T, Th)
-    gcur = vec(copy(ss.g))
+    mcur = vec(copy(ss.g)) .* w_vec
     F_kfe_ref = Ref{Any}(nothing)
     cp_kfe_ref = Ref{Vector{Int}}(Int[])
     rv_kfe_ref = Ref{Vector{Int}}(Int[])
     for t in 1:Th
-        gmat = reshape(gcur, I, n_y)
-        Cout[t] = sum(cmat[t] .* gmat) * da
+        Cout[t] = dot(vec(cmat[t]), mcur)
         B = LinearAlgebra.I - dt * copy(transpose(Avec[t]))
         F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
-        gnext = F_kfe \ gcur
+        mnext = F_kfe \ mcur
         @inbounds for k in 1:n_st
-            gnext[k] = max(gnext[k], zero(T))
+            mnext[k] = max(mnext[k], zero(T))
         end
-        gnext ./= (sum(gnext) * da)
-        Aout[t] = dot(avec, gnext) * da
-        gcur = gnext
+        mnext ./= sum(mnext)
+        Aout[t] = dot(avec, mnext)
+        mcur = mnext
     end
     return Aout, Cout
 end
@@ -1062,11 +1132,13 @@ function _ct_fake_news_jacobian(m::CTAiyagari{T}, ss::CTSteadyState{T},
     n_st = n_y * I
     a = ss.a
     da = a[2] - a[1]
+    w_a = _ct_grid_weights(a)
     inv_dt = one(T) / dt
     inv_dx = one(T) / dx
     Aswitch = _ct_aswitch(m)
     avec = repeat(a, n_y)
-    g_ss = vec(copy(ss.g))
+    w_vec = repeat(w_a, n_y)
+    m_ss = vec(copy(ss.g)) .* w_vec
     V_ss = vec(copy(ss.v))
 
     # ── 1. Baseline unperturbed backward HJB sweep (cancels finite hjb_tol drift) ──
@@ -1105,12 +1177,12 @@ function _ct_fake_news_jacobian(m::CTAiyagari{T}, ss::CTSteadyState{T},
     want_C = any(o -> get(_HETBLOCK_OUTPUT_KIND, o, nothing) === :consumption, outputs)
     want_A = any(o -> get(_HETBLOCK_OUTPUT_KIND, o, nothing) !== :consumption, outputs)
 
-    # ── 3. Expectation vectors: E_k = (M_ssᵀ)^{k-1} (da · y_ss) ──
-    #   Assets are measured on end-of-step g_t = M_t g_{t-1} ⇒ needs k = 1..Th.
-    #   Consumption is measured on entering g_{t-1} ⇒ needs k = 1..(Th-1).
+    # ── 3. Expectation vectors on probability-mass adjoint: E_k = (M_ssᵀ)^{k-1} y_ss ──
+    #   Assets are measured on end-of-step m_t = M_t m_{t-1} ⇒ needs k = 1..Th.
+    #   Consumption is measured on entering m_{t-1} ⇒ needs k = 1..(Th-1).
     E_A = want_A ? Matrix{T}(undef, n_st, Th) : zeros(T, 0, 0)
     if want_A
-        v_e = da .* avec
+        v_e = copy(avec)
         E_A[:, 1] .= v_e
         for k in 2:Th
             v_e = F_adj_ss \ v_e
@@ -1119,7 +1191,7 @@ function _ct_fake_news_jacobian(m::CTAiyagari{T}, ss::CTSteadyState{T},
     end
     E_C = want_C ? Matrix{T}(undef, n_st, max(Th - 1, 0)) : zeros(T, 0, 0)
     if want_C && Th >= 2
-        v_e = da .* c_ss_vec
+        v_e = copy(c_ss_vec)
         E_C[:, 1] .= v_e
         for k in 2:(Th - 1)
             v_e = F_adj_ss \ v_e
@@ -1138,12 +1210,12 @@ function _ct_fake_news_jacobian(m::CTAiyagari{T}, ss::CTSteadyState{T},
             wh = (inp === :w && h == 1) ? ss.w + dx : ss.w
             cp, _, Ap = _ct_policy_and_generator(m, reshape(Vp, I, n_y), rh, wh, a, da, Aswitch)
             if want_C
-                dC[h] = dot(vec(cp) .- c_base[h], g_ss) * (da * inv_dx)
+                dC[h] = dot(vec(cp) .- c_base[h], m_ss) * inv_dx
             end
-            # Differentiating (I - dt A_tᵀ) g_t = g_{t-1}:
-            #   ∂(M_t g_ss)/∂x = (I - dt A_ssᵀ)⁻¹ · dt · (∂A_tᵀ/∂x) · g_ss
-            dAT_g = transpose(Ap) * g_ss .- transpose(A_base[h]) * g_ss
-            dD[:, h] .= F_kfe_ss \ ((dt * inv_dx) .* dAT_g)
+            # Differentiating (I - dt A_tᵀ) m_t = m_{t-1}:
+            #   ∂(M_t m_ss)/∂x = (I - dt A_ssᵀ)⁻¹ · dt · (∂A_tᵀ/∂x) · m_ss
+            dAT_m = transpose(Ap) * m_ss .- transpose(A_base[h]) * m_ss
+            dD[:, h] .= F_kfe_ss \ ((dt * inv_dx) .* dAT_m)
             if h < Th
                 @inbounds for j in 1:n_y
                     off = (j - 1) * I
@@ -1223,9 +1295,9 @@ function MitBlock(m::CTAiyagari{T}, ss::CTSteadyState{T};
     outs = collect(Symbol, outputs)
     dtT = T(dt)
     eval_fn = _CTAiyagariEval{T}(m, ss, outs, dtT)
-    da = ss.a[2] - ss.a[1]
+    w_a = _ct_grid_weights(ss.a)
     A_ss = ss.K
-    C_ss = sum(ss.c .* ss.g) * da
+    C_ss = sum(ss.c[i, j] * ss.g[i, j] * w_a[i] for j in 1:size(ss.g, 2), i in 1:size(ss.g, 1))
     ss_out = Dict{Symbol,T}()
     for o in outs
         kind = get(_HETBLOCK_OUTPUT_KIND, o, nothing)
@@ -1246,8 +1318,8 @@ Print the continuous-time Aiyagari steady state: equilibrium prices, aggregates,
 fraction of households at the borrowing constraint, and convergence.
 """
 function report(io::IO, ss::CTSteadyState{T}) where {T}
-    da = ss.a[2] - ss.a[1]
-    constrained = sum(@view ss.g[1, :]) * da
+    w_a = _ct_grid_weights(ss.a)
+    constrained = sum(@view ss.g[1, :]) * w_a[1]
     mean_a = ss.K
     _show_spec_table(io, "Continuous-Time Aiyagari (Achdou et al. 2022) — Steady State",
         ["Interest rate r" => _fmt(ss.r; digits=6), "Wage w" => _fmt(ss.w; digits=6),

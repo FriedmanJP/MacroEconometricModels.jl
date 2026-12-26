@@ -215,7 +215,8 @@ The two-dimensional grid traces the generalized Taylor-principle frontier: passi
 | `cluster_tol` | `Real` | `1e-6` | Warning threshold for eigenvalues clustering near the unit circle |
 | `rank_rtol` | `Real` | `1e-8` | Scale-relative SVD tolerance for Sims existence and uniqueness rank tests |
 | `sparse` | `Union{Bool,Symbol}` | `:auto` | Sparse Newton-GMRES Klein routing (`:auto` activates when post-elimination dynamic pencil size ``n_d + n_{\text{fwd}} \ge 600`` and density ``\le 0.05``) |
-| `shock_size` | `Real` | `1.0` | Impulse size in structural shock standard deviations for `irf` |
+| `shock_size` | `Real` | `1.0` | Impulse size in structural shock standard deviations (`1.0` = `1σ`) for `irf` |
+| `shock_draws` | `Union{Nothing,AbstractMatrix}` | `nothing` | Pre-drawn ``T \times n_\varepsilon`` innovations in **unit-variance (`1σ`) units** (`Z ~ N(0, 1)`) for `simulate`, because `sol.impact` already incorporates declared shock standard deviations ``\sigma`` |
 | `states` | `Symbol` | `:observables` | Series decomposed in `historical_decomposition`: `:observables` or `:all` |
 | `measurement_error` | `Union{Nothing,Symbol,AbstractVector}` | `nothing` | Observation noise SDs, `:auto` (10% of series variance), or `nothing` |
 | `threaded` | `Bool` | `true` | Parallelize parameter grid points across threads in `determinacy_region` |

@@ -428,7 +428,13 @@ Policy instrument announcement maps `ce.Theta_z` are preserved undiscounted, and
 when `decouple=true` (the default) each outcome map is transformed in open-loop
 instrument transmission space ``\\tilde{\\Theta}_x = \\mathcal{B}(\\Theta_x \\Theta_z^{-1}) \\Theta_z``
 so McKay & Wolf (2023) baseline-rule immateriality continues to hold across
-forward-looking and inertial closure rules.
+forward-looking and inertial closure rules. Because ``\\mathcal{B}`` acts on the
+open-loop Jacobian ``\\Theta_x \\Theta_z^{-1}`` while ``\\Theta_z`` remains
+undiscounted, long-horizon columns of ``\\tilde{\\Theta}_x`` on a GE-closed menu
+can reverse sign relative to rational expectations for ``m < 1``; pass
+`decouple=false` (or apply [`cognitive_discounting`](@ref) directly to
+private-sector block Jacobians before GE closure) when direct reduced-form menu
+attenuation is desired.
 
 # Keyword Arguments
 - `m`: cognitive discounting or behavioral attenuation parameter in `(0, 1]`.

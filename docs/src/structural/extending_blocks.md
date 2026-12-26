@@ -227,7 +227,7 @@ econ_regime = Economy(firms_blk, regime_hh, mkt_blk;
 ss_regime = steady_state(econ_regime; tol=1e-9, max_iter=80)
 report(ss_regime)
 
-sol_regime = solve(econ_regime, SSJ(; T_horizon=24, n_reduced=8); ss=ss_regime)
+sol_regime = solve(econ_regime, SSJ(; T_horizon=80, n_reduced=8); ss=ss_regime)
 report(irf(sol_regime, 8))
 ```
 

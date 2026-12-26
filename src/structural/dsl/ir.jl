@@ -544,7 +544,14 @@ struct ParameterDecl
             "ParameterDecl `:$name`: lower bound $lb exceeds upper bound $ub."))
         role ∈ (:free, :derived, :calibrated, :information, :shock) || throw(ArgumentError(
             "ParameterDecl `:$name`: invalid role `:$role`."))
-        new(name, Float64(value), (lb, ub), derived_expr, role, String(description))
+        val = Float64(value)
+        if derived_expr === nothing && !isnan(val) &&
+           ((isfinite(lb) && val < lb) || (isfinite(ub) && val > ub))
+            throw(SpecificationError(
+                "ParameterDecl `:$name`: default value $val lies outside declared bounds ($lb, $ub).";
+                context="@parameters"))
+        end
+        new(name, val, (lb, ub), derived_expr, role, String(description))
     end
 end
 
