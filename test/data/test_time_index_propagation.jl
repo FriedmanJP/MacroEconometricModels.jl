@@ -142,8 +142,8 @@ const M = MacroEconometricModels
         ts_gm_hf = TimeSeriesData(0.5 .* randn(rng, 90); frequency=Monthly,
                                   dates=[Date(2017, 1, 1) + Month(k) for k in 0:89])
         gm_m = estimate_garch_midas(ts_gm_hf, randn(rng, 30); m=3, K=3)
-        @test gm_m.dates !== nothing && length(gm_m.dates) == length(gm_m.y)
-        @test gm_m.dates[end] == "2024-06"
+        @test gm_m.dates !== nothing && length(gm_m.dates) == length(gm_m.ret_idx) == length(gm_m.conditional_variance)
+        @test gm_m.dates[1] == "2017-10" && gm_m.dates[end] == "2024-06"
 
         ts_mg = TimeSeriesData(0.5 .* randn(rng, 70, 2); varnames=["r1", "r2"],
                                frequency=Quarterly, dates=dts_q[1:70])
