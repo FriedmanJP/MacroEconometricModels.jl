@@ -361,4 +361,30 @@ end
         @test_logs (:warn, r"N=7") MEM._po_za_pvalue(-30.0, :constant, 7)
         @test_logs (:warn, r"k=6") MEM._hansen_lc_pvalue(0.5, :constant, 6)
     end
+
+    @testset "EMP-149: exact cointegration zero-residual identity & scale-safe guard" begin
+        rng = Xoshiro(14901)
+        x_id = cumsum(randn(rng, 120))
+        for tr in (:none, :constant, :trend)
+            r_eg = test_engle_granger(copy(x_id), reshape(x_id, :, 1); trend=tr)
+            @test r_eg.statistic == -Inf
+            @test r_eg.pvalue == 0.0
+            r_po = test_phillips_ouliaris(copy(x_id), reshape(x_id, :, 1); trend=tr)
+            @test r_po.statistic == -Inf
+            @test r_po.pvalue == 0.0
+            @test r_po.z_alpha == -Inf
+            @test r_po.z_alpha_pvalue == 0.0
+        end
+        r_eg_aff = test_engle_granger(2.0 .* x_id .+ 5.0, reshape(x_id, :, 1); trend=:constant)
+        @test r_eg_aff.statistic == -Inf
+        @test r_eg_aff.pvalue == 0.0
+
+        # Tiny-scale independent random walks (1e-12) must NOT falsely trip zero-residual shortcut
+        yi_s, xi_s = indep_pair(999, 200)
+        r_small_eg = test_engle_granger(1e-12 .* yi_s, 1e-12 .* reshape(xi_s, :, 1); trend=:constant, lags=1)
+        r_unit_eg = test_engle_granger(yi_s, reshape(xi_s, :, 1); trend=:constant, lags=1)
+        @test isfinite(r_small_eg.statistic)
+        @test r_small_eg.statistic ≈ r_unit_eg.statistic atol=1e-8
+        @test r_small_eg.pvalue ≈ r_unit_eg.pvalue atol=1e-8
+    end
 end

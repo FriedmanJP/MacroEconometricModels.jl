@@ -33,7 +33,7 @@ Unknown `view` → `ArgumentError` (C5).
 """
 function plot_result(ev::ForecastEvaluation{T};
                      view::Symbol=:metrics, metric::Union{String,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     M = length(ev.models)
     # ME is a signed bias — its best value is the one closest to zero, not the smallest.
     # Every other metric in `_FCEVAL_METRICS` is lower-is-better (#592).
@@ -115,7 +115,7 @@ stores no actual/forecast series, so **no scatter of points is drawn** (C6); the
 coefficients and the joint Wald p-value are annotated via `_fmt`/`_format_pvalue` (C9).
 """
 function plot_result(r::MincerZarnowitzResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     xlo, xhi = -3.0, 3.0
     id = _next_plot_id("mz_line")
     rows = Vector{Pair{String,String}}[]
@@ -145,14 +145,15 @@ end
 # not a bar chart of one value — form table).
 function _single_stat_dotwhisker(name::String, point::Real, se::Real, ann::String,
                                  title::String, save_path;
-                                 conf_level::Real=DEFAULT_CI_MACRO)
+                                 conf_level::Real=DEFAULT_CI_MACRO,
+                                 xlabel::String="Loss differential")
     z = _conf_z(conf_level)
     id = _next_plot_id("fc_dm")
     lo = Float64(point) - z * Float64(se)
     hi = Float64(point) + z * Float64(se)
     data = "[{\"name\":$(_json(name)),\"effect\":$(_json(Float64(point)))," *
            "\"ci_lo\":$(_json(lo)),\"ci_hi\":$(_json(hi))}]"
-    js = _render_coef_plot_js(id, data; ref_value=0, xlabel="Loss differential", ylabel="")
+    js = _render_coef_plot_js(id, data; ref_value=0, xlabel=xlabel, ylabel="")
     p = _make_plot([_PanelSpec(id, ann, js)]; title=isempty(title) ? name : title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -167,7 +168,7 @@ a zero line, with the DM statistic and p-value annotated (C9).
 """
 function plot_result(r::DMTestResult{T};
                      conf_level::Real=DEFAULT_CI_MACRO,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     se = sqrt(max(Float64(r.lrvar) / max(r.T_obs, 1), 0.0))
     ann = "DM ($(_ci_pct(lv))% CI): d̄=$(_fmt(r.dbar)), stat=$(_fmt(r.statistic)), p=$(_format_pvalue(r.pvalue))"
@@ -183,7 +184,7 @@ a zero line, with the CW statistic and p-value annotated (C9).
 """
 function plot_result(r::ClarkWestResult{T};
                      conf_level::Real=DEFAULT_CI_MACRO,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     se = sqrt(max(Float64(r.lrvar) / max(r.T_obs, 1), 0.0))
     ann = "CW ($(_ci_pct(lv))% CI): f̄=$(_fmt(r.fbar)), stat=$(_fmt(r.statistic)), p=$(_format_pvalue(r.pvalue))"
@@ -202,7 +203,7 @@ Plot forecast-combination results: a horizontal bar of each model's combination 
 read horizontally) and a horizontal bar of each model's standalone MSE.
 """
 function plot_result(fc::ForecastCombination{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     M = length(fc.models)
     # Panel 1: weights (horizontal, diverging around 0)
     id1 = _next_plot_id("fc_w")
@@ -249,9 +250,9 @@ the response by index or name (Int/String, `_resolve_var`, C3). Integer horizon 
 zero reference line.
 """
 function plot_result(m::StateLPModel{T};
-                     regime::Symbol=:both, var::Union{Int,String,Nothing}=nothing,
+                     regime::Symbol=:both, var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     pct = _ci_pct(lv)
     regime in (:both, :expansion, :recession) ||
@@ -349,7 +350,7 @@ Plot a Local Projection. `view=:irf` (default) builds `irf(m)` (default 68% CI) 
 horizon `horizon` and response variable `var` (PLT-24).
 """
 function plot_result(m::LPModel{T}; view::Symbol=:irf,
-                     var::Union{Int,String,Symbol,Nothing}=nothing, horizon::Int=0,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, horizon::Int=0,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, lags::Int=0,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :irf
@@ -370,7 +371,7 @@ Plot an IV Local Projection. `view=:irf` (default) delegates to the `irf`
 `LPImpulseResponse` plot (default 68% CI); `view=:diagnostics` draws the residual figure (PLT-24).
 """
 function plot_result(m::LPIVModel{T}; view::Symbol=:irf,
-                     var::Union{Int,String,Symbol,Nothing}=nothing, horizon::Int=0,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, horizon::Int=0,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, lags::Int=0,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :irf
@@ -390,9 +391,9 @@ Plot a smooth (penalized) Local Projection — delegates to the `irf`
 `LPImpulseResponse` plot (default 68% CI, PLT-38).
 """
 function plot_result(m::SmoothLPModel{T};
-                     var::Union{Int,String,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                 title=title, save_path=save_path)
 end
@@ -404,9 +405,9 @@ Plot a propensity-score (doubly-robust) Local Projection — delegates to the
 `irf` `LPImpulseResponse` plot (default 68% CI, PLT-38).
 """
 function plot_result(m::PropensityLPModel{T};
-                     var::Union{Int,String,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                 title=title, save_path=save_path)
 end
@@ -425,7 +426,7 @@ clipped cleanly to finite display bounds with an explanatory figure note.
 """
 function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
                      show_wald::Bool=true, share_y::Symbol=:none, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     sel = var !== nothing ? var : vars
     vidxs = if sel === nothing
         collect(1:length(b.response_names))
@@ -525,6 +526,58 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
     ftitle = isempty(title) ? "Weak-IV Robust LP-IV Impulse Responses ($(pct)% AR Band)" : title
     sub = "Shock: $(b.shock_name), crit = $(_fmt(float(b.critical_value); digits=3))"
     p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=note, share_y=share_y)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+# =============================================================================
+# ForecastEncompassingResult & MontielOleaPfluegerF
+# =============================================================================
+
+"""
+    plot_result(r::ForecastEncompassingResult; conf_level=DEFAULT_CI_MACRO, title="",
+                save_path=nothing)
+
+Plot the forecast-encompassing regression slope `b₂` ± its `conf_level` interval
+(`H₀: b₂ = 0`, model 1 encompasses model 2) against a zero reference line, with the
+t-statistic, p-value, and `b₁` annotated.
+"""
+function plot_result(r::ForecastEncompassingResult{T};
+                     conf_level::Real=DEFAULT_CI_MACRO,
+                     title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    lv = _validate_conf_level(conf_level)
+    ann = "Encompassing ($(_ci_pct(lv))% CI): b₁=$(_fmt(r.b1; digits=3)), " *
+          "b₂=$(_fmt(r.b2; digits=3)), t=$(_fmt(r.tstat; digits=3)), " *
+          "p=$(_format_pvalue(r.pvalue))"
+    _single_stat_dotwhisker("b₂ (model 2)", r.b2, r.se_b2, ann, title, save_path;
+                            conf_level=lv, xlabel="Encompassing coefficient b₂")
+end
+
+"""
+    plot_result(r::MontielOleaPfluegerF; title="", save_path=nothing)
+
+Plot the Montiel Olea–Pflueger (2013) weak-instrument effective `F`-statistic against
+the naive `F`-statistic and the worst-case bias critical value at threshold `τ`.
+"""
+function plot_result(r::MontielOleaPfluegerF{T};
+                     title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    id = _next_plot_id("mop_f")
+    labels = ["Effective F", "Naive F"]
+    stats = Float64[r.f_effective, r.f_naive]
+    cvs = fill(Float64(r.critical_value), 2)
+    s_json = _series_json(["F statistic", "CV (τ=$(_fmt(r.tau; digits=2)))"],
+                          [r.weak ? _PLOT_ALERT : _PLOT_SERIES[1], _PLOT_ZERO];
+                          keys=["stat", "cv"])
+    js = _render_bar_js(id, _grouped_stat_cv_json(labels, stats, cvs), s_json;
+                        mode="grouped", orientation="h",
+                        xlabel="F statistic / critical value", ylabel="")
+    verdict = r.weak ? "WEAK instrument" : "not weak"
+    ftitle = isempty(title) ? "Montiel Olea–Pflueger Weak-IV Test" : title
+    sub = "$(verdict) (k=$(r.n_instruments), bw=$(r.bandwidth), τ=$(_fmt(r.tau; digits=2)))"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub,
+                   profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

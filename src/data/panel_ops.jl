@@ -18,6 +18,15 @@ adoption event-time builders (`add_event_time`, `make_event_indicators`).
 
 const _COLLAPSE_STATS = (:mean, :median, :std, :var, :iqr, :p10, :p90, :min, :max, :sum, :count)
 
+function _resolve_panel_vars(pd::PanelData, vars)::Vector{Int}
+    vars === nothing && return collect(1:pd.n_vars)
+    vars isa Bool && throw(ArgumentError("invalid variable selector: $vars of type Bool"))
+    if vars isa Union{Int,Symbol,AbstractString}
+        return Int[_resolve_col_index(pd, vars)]
+    end
+    return collect(Int, _resolve_col_indices(pd, vars))
+end
+
 function _panel_group_sorted_rows(pd::PanelData)::Vector{Vector{Int}}
     buckets = [Int[] for _ in 1:pd.n_groups]
     @inbounds for i in 1:pd.T_obs
@@ -393,7 +402,7 @@ obs_labels(cs)
 """
 function cross_section_at(pd::PanelData{T}, period; vars=nothing) where {T<:AbstractFloat}
     t_val = _panel_resolve_period(pd, period)
-    col_idxs = vars === nothing ? collect(1:pd.n_vars) : collect(_resolve_col_indices(pd, vars))
+    col_idxs = _resolve_panel_vars(pd, vars)
     isempty(col_idxs) && throw(ArgumentError("cross_section_at: vars selection cannot be empty"))
 
     rows = findall(==(t_val), pd.time_id)
@@ -466,7 +475,7 @@ function collapse_panel(pd::PanelData{T}; by::Symbol=:group,
             throw(ArgumentError("Unsupported collapse statistic :$s; expected one of $_COLLAPSE_STATS"))
     end
 
-    col_idxs = vars === nothing ? collect(1:pd.n_vars) : collect(_resolve_col_indices(pd, vars))
+    col_idxs = _resolve_panel_vars(pd, vars)
     isempty(col_idxs) && throw(ArgumentError("collapse_panel: vars selection cannot be empty"))
     w_vec = _resolve_panel_weights(pd, weights)
 
@@ -615,7 +624,7 @@ function transform_within(pd::PanelData{T}; effect::Symbol=:twoway,
     (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be finite and > 0, got $tol"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
 
-    col_idxs = vars === nothing ? collect(1:pd.n_vars) : collect(_resolve_col_indices(pd, vars))
+    col_idxs = _resolve_panel_vars(pd, vars)
     isempty(col_idxs) && throw(ArgumentError("transform_within: vars selection cannot be empty"))
     w_vec = _resolve_panel_weights(pd, weights)
 
@@ -771,7 +780,7 @@ pd_fod = transform_fod(pd)
 ```
 """
 function transform_fod(pd::PanelData{T}; vars=nothing) where {T<:AbstractFloat}
-    col_idxs = vars === nothing ? collect(1:pd.n_vars) : collect(_resolve_col_indices(pd, vars))
+    col_idxs = _resolve_panel_vars(pd, vars)
     isempty(col_idxs) && throw(ArgumentError("transform_fod: vars selection cannot be empty"))
     col_set = Set(col_idxs)
 
@@ -887,7 +896,7 @@ pd_cre = add_mundlak_means(pd; vars=[:x])
 """
 function add_mundlak_means(pd::PanelData{T}; vars=nothing,
                            prefix::String="mean_") where {T<:AbstractFloat}
-    col_idxs = vars === nothing ? collect(1:pd.n_vars) : collect(_resolve_col_indices(pd, vars))
+    col_idxs = _resolve_panel_vars(pd, vars)
     isempty(col_idxs) && throw(ArgumentError("add_mundlak_means: vars selection cannot be empty"))
 
     new_names = String["$(prefix)$(pd.varnames[c])" for c in col_idxs]
@@ -945,7 +954,8 @@ end
     add_event_time(pd::PanelData{T}; name="event_time") -> PanelData{T}
 
 Append relative event-time column `t - g_i` computed from `pd.time_id` and
-`pd.cohort_id`. Never-treated observations (`cohort_id <= 0`) receive `NaN`.
+`pd.cohort_id`. Never-treated observations (`cohort_id == 0`) receive `NaN`.
+Negative adoption periods are valid treated cohorts (matching [`xtset`](@ref)).
 
 # Arguments
 - `pd::PanelData{T}`: input panel data container with `cohort_id !== nothing`.
@@ -970,7 +980,7 @@ function add_event_time(pd::PanelData{T}; name::String="event_time") where {T<:A
     et_col = Vector{T}(undef, pd.T_obs)
     @inbounds for i in 1:pd.T_obs
         cid = pd.cohort_id[i]
-        et_col[i] = cid <= 0 ? T(NaN) : T(pd.time_id[i] - cid)
+        et_col[i] = cid == 0 ? T(NaN) : T(pd.time_id[i] - cid)
     end
 
     new_vd = copy(pd.vardesc)
@@ -994,7 +1004,8 @@ end
 Append staggered-adoption event-study indicator columns from `pd.cohort_id`,
 omitting the reference period `ref`, optionally binning observations outside
 `window` into the endpoint indicators, and mapping never-treated observations
-(`cohort_id <= 0`) to `0.0` on every indicator.
+(`cohort_id == 0`) to `0.0` on every indicator. Negative adoption periods are
+valid treated cohorts (matching [`xtset`](@ref)).
 
 Negative relative times `e < 0` are named `"\$(prefix)m\$(abs(e))"` and
 non-negative times `e >= 0` are named `"\$(prefix)\$(e)"`.
@@ -1040,7 +1051,7 @@ function make_event_indicators(pd::PanelData{T};
     ind_mat = zeros(T, pd.T_obs, n_ev)
     @inbounds for i in 1:pd.T_obs
         cid = pd.cohort_id[i]
-        cid <= 0 && continue
+        cid == 0 && continue
         et = pd.time_id[i] - cid
         for j in 1:n_ev
             e = kept_events[j]

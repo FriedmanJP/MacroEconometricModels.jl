@@ -284,9 +284,17 @@ function _coef_nt(nf::NowcastForecast)
     fc_dts = forecast_dates(nf)
     if v isa AbstractVector
         H = length(v)
-        vname = (nf.varnames !== nothing && nf.target_var !== nothing &&
-                 1 <= nf.target_var <= length(nf.varnames)) ?
-            nf.varnames[nf.target_var] : "target"
+        vname = if nf.varnames !== nothing && !isempty(nf.varnames)
+            if length(nf.varnames) == 1
+                nf.varnames[1]
+            elseif nf.target_var !== nothing && 1 <= nf.target_var <= length(nf.varnames)
+                nf.varnames[nf.target_var]
+            else
+                "target"
+            end
+        else
+            "target"
+        end
         if fc_dts !== nothing && length(fc_dts) == H
             return (horizon=collect(1:H), date=copy(fc_dts), variable=fill(vname, H), value=Float64.(collect(v)))
         end
@@ -411,7 +419,7 @@ end
 function _coef_nt(m::CointRegModel; level::Real=default_ci_level(m))
     k = length(m.coef)
     return _coef_nt_simple(_safe_labels(m.varnames, k, "x"), m.coef,
-                           _diag_se(m.vcov, k), :z, 0; level=level)
+                           _diag_se(m.vcov, k), :t, dof_residual(m); level=level)
 end
 
 function _coef_nt(m::ARDLModel; level::Real=default_ci_level(m))
@@ -424,10 +432,11 @@ end
 _coef_nt(m::NARDLModel; level::Real=default_ci_level(m)) = _coef_nt(m.ardl; level=level)
 
 function _coef_nt(m::MIDASModel; level::Real=default_ci_level(m))
-    k = length(m.beta)
-    dof_r = max(length(m.y) - k, 1)
-    return _coef_nt_simple(_safe_labels(m.varnames, k, "x"), m.beta,
-                           _diag_se(m.vcov_mat, k), :t, dof_r; level=level)
+    names = StatsAPI.coefnames(m)
+    est = Float64.(StatsAPI.coef(m))
+    se = Float64.(StatsAPI.stderror(m))
+    dof_r = max(StatsAPI.dof_residual(m), 1)
+    return _coef_nt_simple(names, est, se, :t, dof_r; level=level)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -477,95 +486,30 @@ function _coef_nt(m::ARFIMAModel)
     return (term=names, estimate=est, std_error=se)
 end
 
-function _vol_nt(names::Vector{String}, est::Vector{Float64}, vcov_mat; level::Real=DEFAULT_CI_MACRO)
-    k = length(est)
-    se = _diag_se(vcov_mat, k)
+function _vol_coef_nt(m; level::Real=default_ci_level(m))
+    names = StatsAPI.coefnames(m)
+    est = Float64.(StatsAPI.coef(m))
+    se = Float64.(StatsAPI.stderror(m))
     return _coef_nt_simple(names, est, se, :z, 0; level=level)
 end
 
-function _coef_nt(m::ARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha))
-    return _vol_nt(names, est, nothing; level=level)
-end
-
-function _coef_nt(m::GARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q], ["beta$i" for i in 1:m.p])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::EGARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q],
-                 ["gamma$i" for i in 1:m.q], ["beta$i" for i in 1:m.p])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha),
-               Float64.(m.gamma), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::GJRGARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q],
-                 ["gamma$i" for i in 1:m.q], ["beta$i" for i in 1:m.p])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha),
-               Float64.(m.gamma), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::IGARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q], ["beta$i" for i in 1:m.p])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::APARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega"], ["alpha$i" for i in 1:m.q],
-                 ["gamma$i" for i in 1:m.q], ["beta$i" for i in 1:m.p], ["delta"])
-    est = vcat([Float64(m.mu), Float64(m.omega)], Float64.(m.alpha),
-               Float64.(m.gamma), Float64.(m.beta), [Float64(m.delta)])
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::FIGARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega", "d"], ["phi$i" for i in eachindex(m.phi)],
-                 ["beta$i" for i in eachindex(m.beta)])
-    est = vcat([Float64(m.mu), Float64(m.omega), Float64(m.d)],
-               Float64.(m.phi), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::FIEGARCHModel; level::Real=default_ci_level(m))
-    names = vcat(["mu", "omega", "d"], ["theta$i" for i in eachindex(m.theta)],
-                 ["gamma$i" for i in eachindex(m.gamma)],
-                 ["phi$i" for i in eachindex(m.phi)],
-                 ["beta$i" for i in eachindex(m.beta)])
-    est = vcat([Float64(m.mu), Float64(m.omega), Float64(m.d)],
-               Float64.(m.theta), Float64.(m.gamma), Float64.(m.phi), Float64.(m.beta))
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::CGARCHModel; level::Real=default_ci_level(m))
-    names = ["mu", "omega", "rho", "phi", "alpha", "beta"]
-    est = Float64[m.mu, m.omega, m.rho, m.phi, m.alpha, m.beta]
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::GARCHMIDASModel; level::Real=default_ci_level(m))
-    names = ["mu", "alpha", "beta", "m_const", "theta", "w"]
-    est = Float64[m.mu, m.alpha, m.beta, m.m_const, m.theta, m.w]
-    return _vol_nt(names, est, m.param_vcov; level=level)
-end
-
-function _coef_nt(m::MGARCHModel; level::Real=default_ci_level(m))
-    k = length(m.params)
-    return _vol_nt(_safe_labels(m.param_names, k, "param"),
-                   Float64.(m.params), m.param_vcov; level=level)
-end
+_coef_nt(m::ARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::GARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::EGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::GJRGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::IGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::APARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::FIGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::FIEGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::CGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::GARCHMIDASModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
+_coef_nt(m::MGARCHModel; level::Real=default_ci_level(m)) = _vol_coef_nt(m; level=level)
 
 function _coef_nt(m::SVModel; level::Real=default_ci_level(m))
     qs = _conf_level_to_quantiles(level)
     q_lo, q_med, q_hi = qs[1], qs[2], qs[3]
-    names = ["mu", "phi", "sigma_eta"]
-    draws = (Float64.(m.mu_post), Float64.(m.phi_post), Float64.(m.sigma_eta_post))
+    names = StatsAPI.coefnames(m)
+    draws = _sv_param_draws(m)
     return (
         parameter=names,
         mean=Float64[mean(d) for d in draws],
@@ -581,29 +525,35 @@ function _coef_nt(m::MSModel; level::Real=default_ci_level(m))
     terms = String[]
     est = Float64[]
     se = Float64[]
+    if m.model_type === :ms_ar
+        for r in 1:m.k_regimes
+            if !isempty(m.mu) && r <= length(m.mu)
+                push!(regimes, r); push!(terms, "mu")
+                push!(est, Float64(m.mu[r]))
+                push!(se, (!isempty(m.se_coefs) && size(m.se_coefs, 1) >= 1 && r <= size(m.se_coefs, 2)) ?
+                          Float64(m.se_coefs[1, r]) : NaN)
+            end
+        end
+        for l in eachindex(m.ar)
+            push!(regimes, 0); push!(terms, "ar$l")
+            push!(est, Float64(m.ar[l]))
+            push!(se, l <= length(m.se_ar) ? Float64(m.se_ar[l]) : NaN)
+        end
+    else
+        for r in 1:m.k_regimes
+            if !isempty(m.coefs) && r <= size(m.coefs, 2)
+                k = size(m.coefs, 1)
+                xn = _safe_labels(m.xnames, k, "x")
+                for j in 1:k
+                    push!(regimes, r); push!(terms, xn[j])
+                    push!(est, Float64(m.coefs[j, r]))
+                    push!(se, (!isempty(m.se_coefs) && j <= size(m.se_coefs, 1) && r <= size(m.se_coefs, 2)) ?
+                              Float64(m.se_coefs[j, r]) : NaN)
+                end
+            end
+        end
+    end
     for r in 1:m.k_regimes
-        if !isempty(m.mu) && r <= length(m.mu)
-            push!(regimes, r); push!(terms, "mu")
-            push!(est, Float64(m.mu[r])); push!(se, NaN)
-        end
-        if !isempty(m.coefs) && r <= size(m.coefs, 2)
-            k = size(m.coefs, 1)
-            xn = _safe_labels(m.xnames, k, "x")
-            for j in 1:k
-                push!(regimes, r); push!(terms, xn[j])
-                push!(est, Float64(m.coefs[j, r]))
-                push!(se, (!isempty(m.se_coefs) && j <= size(m.se_coefs, 1) && r <= size(m.se_coefs, 2)) ?
-                          Float64(m.se_coefs[j, r]) : NaN)
-            end
-        end
-        if !isempty(m.ar) && r <= size(m.ar, 2)
-            for l in 1:size(m.ar, 1)
-                push!(regimes, r); push!(terms, "ar$l")
-                push!(est, Float64(m.ar[l, r]))
-                push!(se, (!isempty(m.se_ar) && l <= size(m.se_ar, 1) && r <= size(m.se_ar, 2)) ?
-                          Float64(m.se_ar[l, r]) : NaN)
-            end
-        end
         if !isempty(m.sigma2) && r <= length(m.sigma2)
             push!(regimes, r); push!(terms, "sigma2")
             push!(est, Float64(m.sigma2[r]))
@@ -661,6 +611,18 @@ function _coef_nt(m::VECMModel)
             push!(block, "Gamma$l"); push!(equation, vn[min(i, n)])
             push!(term, "dL$l.$(vn[min(j, n)])")
             push!(estimate, Float64(Gl[i, j]))
+        end
+    end
+    if !isempty(m.mu)
+        for i in eachindex(m.mu)
+            push!(block, "mu"); push!(equation, vn[min(i, n)])
+            push!(term, _INTERCEPT_LABEL); push!(estimate, Float64(m.mu[i]))
+        end
+    end
+    if !isempty(m.trend)
+        for i in eachindex(m.trend)
+            push!(block, "trend"); push!(equation, vn[min(i, n)])
+            push!(term, "trend"); push!(estimate, Float64(m.trend[i]))
         end
     end
     return (block=block, equation=equation, term=term, estimate=estimate)
@@ -726,6 +688,9 @@ function _coef_nt(m::PVARModel; level::Real=default_ci_level(m))
     vn = _safe_labels(m.varnames, nr, "y")
     tnames = vcat(["L$l.$(vn[v])" for l in 1:m.p for v in 1:nr],
                   String.(m.predet_names), String.(m.exog_names))
+    if m.system_constant && nc > m.m * m.p + m.n_predet + m.n_exog
+        push!(tnames, _INTERCEPT_LABEL)
+    end
     length(tnames) == nc || (tnames = ["coef_$j" for j in 1:nc])
     eq = String[]; term = String[]; est = Float64[]; s = Float64[]
     has_se = size(m.se) == size(m.Phi)
@@ -788,7 +753,11 @@ function _lp_coef_nt(m, B_vec, vcov_vec, level::Real)
             # shock coefficient is row 2 (after intercept) when Bh is matrix
             if Bh isa AbstractMatrix && size(Bh, 1) >= 2 && ri <= size(Bh, 2)
                 push!(est, Float64(Bh[2, ri]))
-                if Vh isa AbstractVector && ri <= length(Vh) && Vh[ri] isa AbstractMatrix && size(Vh[ri], 1) >= 2
+                k = size(Bh, 1)
+                var_idx = (ri - 1) * k + 2
+                if Vh isa AbstractMatrix && size(Vh, 1) >= var_idx && size(Vh, 2) >= var_idx
+                    push!(se, sqrt(max(Float64(Vh[var_idx, var_idx]), 0.0)))
+                elseif Vh isa AbstractVector && ri <= length(Vh) && Vh[ri] isa AbstractMatrix && size(Vh[ri], 1) >= 2
                     push!(se, sqrt(max(Float64(Vh[ri][2, 2]), 0.0)))
                 else
                     push!(se, NaN)
@@ -858,18 +827,26 @@ end
 long_table(m::StructuralLP) = long_table(m.irf)
 _coef_nt(m::StructuralLP) = _df_to_nt(long_table(m.irf))
 
-function _coef_nt(m::SVARModel)
+function _coef_nt(m::SVARModel; level::Real=default_ci_level(m))
     n = size(m.A, 1)
     vn = _safe_labels(m.varnames, n, "y")
     sn = _safe_labels(m.shock_names, n, "shock")
-    matrix = String[]; row = String[]; col = String[]; value = Float64[]
+    has_se = m.se !== nothing && size(m.se) == (n, 2n)
+    matrix = String[]; row = String[]; col = String[]; value = Float64[]; s = Float64[]
     for j in 1:n, i in 1:n
         push!(matrix, "A"); push!(row, vn[i]); push!(col, vn[j]); push!(value, Float64(m.A[i, j]))
+        push!(s, has_se ? Float64(m.se[i, j]) : NaN)
     end
     for j in 1:n, i in 1:n
         push!(matrix, "B"); push!(row, vn[i]); push!(col, sn[j]); push!(value, Float64(m.B[i, j]))
+        push!(s, has_se ? Float64(m.se[i, n + j]) : NaN)
     end
-    return (matrix=matrix, row=row, col=col, value=value)
+    base = _coef_nt_simple(row, value, s, :z, 0; level=level)
+    return (
+        matrix=matrix, row=base.term, col=col, value=base.estimate,
+        std_error=base.std_error, stat=base.stat, p_value=base.p_value,
+        ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+    )
 end
 
 function _coef_nt(r::ProxySVARResult)
@@ -895,18 +872,20 @@ end
 
 function _coef_nt(m::NowcastDFM)
     T_eff, N = size(m.X_sm)
+    vn = m.varnames !== nothing ? _safe_labels(m.varnames, N, "var") : String["var_$j" for j in 1:N]
     period = Int[]; variable = String[]; value = Float64[]
     for j in 1:N, t in 1:T_eff
-        push!(period, t); push!(variable, "var_$j"); push!(value, Float64(m.X_sm[t, j]))
+        push!(period, t); push!(variable, vn[j]); push!(value, Float64(m.X_sm[t, j]))
     end
     return (period=period, variable=variable, smoothed=value)
 end
 
 function _coef_nt(m::NowcastBVAR)
     T_eff, N = size(m.X_sm)
+    vn = m.varnames !== nothing ? _safe_labels(m.varnames, N, "var") : String["var_$j" for j in 1:N]
     period = Int[]; variable = String[]; value = Float64[]
     for j in 1:N, t in 1:T_eff
-        push!(period, t); push!(variable, "var_$j"); push!(value, Float64(m.X_sm[t, j]))
+        push!(period, t); push!(variable, vn[j]); push!(value, Float64(m.X_sm[t, j]))
     end
     return (period=period, variable=variable, smoothed=value)
 end
@@ -1095,9 +1074,36 @@ function _coef_nt(r::ARDLBoundsTest)
     )
 end
 
-function _coef_nt(r::ARDLLongRun; level::Real=DEFAULT_CI_MICRO)
+function _coef_nt(r::ARDLLongRun; level::Real=default_ci_level(r))
     k = length(r.theta)
     return _coef_nt_simple(_safe_labels(r.varnames, k, "x"), r.theta, r.se, :z, 0; level=level)
+end
+
+function _coef_nt(r::NARDLMultipliers)
+    horizon = Int[]; variable = String[]
+    m_pos = Float64[]; m_pos_lo = Float64[]; m_pos_hi = Float64[]
+    m_neg = Float64[]; m_neg_lo = Float64[]; m_neg_hi = Float64[]
+    m_diff = Float64[]; m_diff_lo = Float64[]; m_diff_hi = Float64[]
+    theta_pos = Float64[]; theta_neg = Float64[]; level = Float64[]
+    has_ci = r.nreps > 0
+    for i in eachindex(r.reg_names), (hi, hz) in enumerate(r.horizons)
+        push!(horizon, hz); push!(variable, r.reg_names[i])
+        push!(m_pos, Float64(r.m_pos[i, hi]))
+        push!(m_pos_lo, has_ci ? Float64(r.m_pos_lo[i, hi]) : NaN)
+        push!(m_pos_hi, has_ci ? Float64(r.m_pos_hi[i, hi]) : NaN)
+        push!(m_neg, Float64(r.m_neg[i, hi]))
+        push!(m_neg_lo, has_ci ? Float64(r.m_neg_lo[i, hi]) : NaN)
+        push!(m_neg_hi, has_ci ? Float64(r.m_neg_hi[i, hi]) : NaN)
+        push!(m_diff, Float64(r.m_diff[i, hi]))
+        push!(m_diff_lo, has_ci ? Float64(r.m_diff_lo[i, hi]) : NaN)
+        push!(m_diff_hi, has_ci ? Float64(r.m_diff_hi[i, hi]) : NaN)
+        push!(theta_pos, Float64(r.theta_pos[i]))
+        push!(theta_neg, Float64(r.theta_neg[i]))
+        push!(level, Float64(r.level))
+    end
+    return (; horizon, variable, m_pos, m_pos_lo, m_pos_hi,
+              m_neg, m_neg_lo, m_neg_hi, m_diff, m_diff_lo, m_diff_hi,
+              theta_pos, theta_neg, level)
 end
 
 function _coef_nt(r::NARDLSymmetryTest)
@@ -1276,10 +1282,446 @@ function _coef_nt(acc::DenHaanAccuracy)
     )
 end
 
+# ─────────────────────────────────────────────────────────────────────────────
+# 8. v2.2.2 Universal Coverage: Factor, Structural/LP, Reg, LDV, Causal, IO
+# ─────────────────────────────────────────────────────────────────────────────
+
+function _coef_nt(r::BaiNgQResult)
+    m = length(r.D1)
+    d2 = length(r.D2) == m ? Float64.(r.D2) : fill(NaN, m)
+    return (k=collect(0:(m - 1)), D1=Float64.(r.D1), D2=d2,
+            threshold=fill(Float64(r.threshold), m),
+            q_D1=fill(r.q_D1, m), q_D2=fill(r.q_D2, m), r=fill(r.r, m))
+end
+
+function _coef_nt(r::HallinLiskaResult)
+    m = length(r.c_grid)
+    return (c=Float64.(r.c_grid), q_by_c=Int.(r.q_by_c), S_c=Float64.(r.S_c),
+            q=fill(r.q, m), penalty=fill(string(r.penalty), m))
+end
+
+function _coef_nt(r::AmengualWatsonResult)
+    return (criterion=["IC1", "IC2", "IC3"],
+            r_selected=[r.r_IC1, r.r_IC2, r.r_IC3],
+            q=fill(r.q, 3), p=fill(r.p, 3))
+end
+
+function _coef_nt(m::StructuralDFM)
+    H, nv, ns = size(m.structural_irf)
+    vn = _safe_labels(m.varnames, nv, "y")
+    sn = _safe_labels(m.shock_names, ns, "shock")
+    horizon = Int[]; variable = String[]; shock = String[]; value = Float64[]
+    for h in 1:H, v in 1:nv, s in 1:ns
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
+        push!(value, Float64(m.structural_irf[h, v, s]))
+    end
+    return (; horizon, variable, shock, value)
+end
+
+function _coef_nt(r::MontielOleaPfluegerF)
+    return (
+        test=["Montiel Olea-Pflueger effective F"],
+        f_effective=[Float64(r.f_effective)],
+        critical_value=[Float64(r.critical_value)],
+        tau=[Float64(r.tau)],
+        weak=[r.weak],
+        n_instruments=[r.n_instruments],
+        bandwidth=[r.bandwidth],
+        f_naive=[Float64(r.f_naive)],
+    )
+end
+
+function _coef_nt(r::LPIVARBand)
+    H1, nresp = size(r.point)
+    rn = _safe_labels(r.response_names, nresp, "y")
+    horizon = Int[]; variable = String[]; shock = String[]
+    point = Float64[]; ci_lower = Float64[]; ci_upper = Float64[]
+    wald_lower = Float64[]; wald_upper = Float64[]
+    bounded = Bool[]; is_empty = Bool[]; bandwidth = Int[]
+    for h in 1:H1, j in 1:nresp
+        push!(horizon, h - 1); push!(variable, rn[j]); push!(shock, r.shock_name)
+        push!(point, Float64(r.point[h, j]))
+        push!(ci_lower, Float64(r.lower[h, j])); push!(ci_upper, Float64(r.upper[h, j]))
+        push!(wald_lower, Float64(r.wald_lower[h, j])); push!(wald_upper, Float64(r.wald_upper[h, j]))
+        push!(bounded, r.bounded[h, j]); push!(is_empty, r.is_empty[h, j])
+        push!(bandwidth, r.bandwidths[h, j])
+    end
+    return (; horizon, variable, shock, point, ci_lower, ci_upper,
+              wald_lower, wald_upper, bounded, is_empty, bandwidth)
+end
+
+function _coef_nt(r::InfluenceStats)
+    return (
+        obs=collect(1:r.n),
+        hat=Float64.(r.hat),
+        student_internal=Float64.(r.student_internal),
+        student_external=Float64.(r.student_external),
+        dffits=Float64.(r.dffits),
+        cooksd=Float64.(r.cooksd),
+    )
+end
+
+function _coef_nt(r::WildClusterBootstrap)
+    return (
+        term=[r.coefname],
+        estimate=[Float64(r.estimate)],
+        null_value=[Float64(r.null_value)],
+        t_stat=[Float64(r.t_stat)],
+        p_value=[Float64(r.p_value)],
+        p_value_equaltail=[Float64(r.p_value_equaltail)],
+        p_value_asymptotic=[Float64(r.p_value_asymptotic)],
+        ci_lower=[Float64(r.ci_lower)],
+        ci_upper=[Float64(r.ci_upper)],
+        level=[Float64(r.level)],
+        n_boot=[r.n_boot],
+        n_clusters=[r.n_clusters],
+    )
+end
+
+function _coef_nt(r::AndersonRubinCI)
+    if r.is_empty || isempty(r.intervals)
+        return (
+            parameter=[r.endog_name],
+            estimate=[Float64(r.estimate)],
+            ci_lower=[r.is_whole_line ? -Inf : NaN],
+            ci_upper=[r.is_whole_line ? Inf : NaN],
+            wald_lower=[Float64(r.wald_lower)],
+            wald_upper=[Float64(r.wald_upper)],
+            level=[Float64(r.level)],
+            bounded=[r.bounded],
+            is_empty=[r.is_empty],
+            is_whole_line=[r.is_whole_line],
+        )
+    end
+    m = length(r.intervals)
+    return (
+        parameter=fill(r.endog_name, m),
+        estimate=fill(Float64(r.estimate), m),
+        ci_lower=Float64[Float64(iv[1]) for iv in r.intervals],
+        ci_upper=Float64[Float64(iv[2]) for iv in r.intervals],
+        wald_lower=fill(Float64(r.wald_lower), m),
+        wald_upper=fill(Float64(r.wald_upper), m),
+        level=fill(Float64(r.level), m),
+        bounded=fill(r.bounded, m),
+        is_empty=fill(r.is_empty, m),
+        is_whole_line=fill(r.is_whole_line, m),
+    )
+end
+
+function _coef_nt(r::SelectionResult)
+    m = length(r.selected)
+    keep_set = Set(r.keep)
+    terms = String[(1 <= i <= length(r.varnames)) ? r.varnames[i] : "x$i" for i in r.selected]
+    return (
+        index=collect(r.selected),
+        term=terms,
+        kept=Bool[i in keep_set for i in r.selected],
+        method=fill(string(r.method), m),
+        criterion=fill(string(r.criterion), m),
+    )
+end
+
+function _coef_nt(r::OddsRatio)
+    k = length(r.or)
+    return (
+        term=_safe_labels(r.varnames, k, "x"),
+        ratio=Float64.(r.or),
+        std_error=Float64.(r.se),
+        ci_lower=Float64.(r.ci_lower),
+        ci_upper=Float64.(r.ci_upper),
+        conf_level=fill(Float64(r.conf_level), k),
+        label=fill(r.ratio_label, k),
+    )
+end
+
+function _coef_nt(r::BrantTestResult)
+    c = _test_push!(_new_test_cols(), "Brant parallel-lines", r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (df=[r.df],))
+end
+
+function _coef_nt(r::HausmanIIAResult)
+    c = _test_push!(_new_test_cols(), "Hausman-McFadden IIA (omit $(r.omitted_category))",
+                    r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (df=[r.df],))
+end
+
+function _coef_nt(r::HansenJTestResult)
+    c = _test_push!(_new_test_cols(), "Hansen J", r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (df=[r.df], reject_05=[r.reject_05]))
+end
+
+function _coef_nt(r::HonestDiDResult)
+    m = length(r.post_event_times)
+    return (
+        event_time=collect(r.post_event_times),
+        att=Float64.(r.post_att),
+        robust_ci_lower=Float64.(r.robust_ci_lower),
+        robust_ci_upper=Float64.(r.robust_ci_upper),
+        original_ci_lower=Float64.(r.original_ci_lower),
+        original_ci_upper=Float64.(r.original_ci_upper),
+        Mbar=fill(Float64(r.Mbar), m),
+        breakdown_value=fill(Float64(r.breakdown_value), m),
+        conf_level=fill(Float64(r.conf_level), m),
+        restriction=fill(string(r.restriction), m),
+    )
+end
+
+function _coef_nt(r::NegativeWeightResult)
+    return (
+        cohort=Int[p[1] for p in r.cohort_time_pairs],
+        period=Int[p[2] for p in r.cohort_time_pairs],
+        weight=Float64.(r.weights),
+        is_negative=Bool[w < 0 for w in r.weights],
+    )
+end
+
+function _coef_nt(r::ArellanoBondARTestResult)
+    c = _test_push!(_new_test_cols(), "Arellano-Bond AR($(r.order))",
+                    r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (order=[r.order],))
+end
+
+function _coef_nt(r::PVARStability)
+    n = length(r.eigenvalues)
+    return (
+        eigen_index=collect(1:n),
+        re=Float64[real(e) for e in r.eigenvalues],
+        im=Float64[imag(e) for e in r.eigenvalues],
+        modulus=Float64.(r.moduli),
+        is_stable=fill(r.is_stable, n),
+    )
+end
+
+function _coef_nt(r::SVECResult)
+    n = size(r.B0, 1)
+    k = size(r.B0, 2)
+    vn = _safe_labels(r.vecm.varnames, n, "y")
+    sn = _safe_labels(r.shock_names, k, "shock")
+    matrix = String[]; row = String[]; col = String[]; value = Float64[]
+    for j in 1:k, i in 1:n
+        push!(matrix, "B0"); push!(row, vn[i]); push!(col, sn[j]); push!(value, Float64(r.B0[i, j]))
+    end
+    for j in 1:size(r.Xi, 2), i in 1:size(r.Xi, 1)
+        push!(matrix, "Xi"); push!(row, vn[min(i, n)]); push!(col, vn[min(j, n)])
+        push!(value, Float64(r.Xi[i, j]))
+    end
+    return (; matrix, row, col, value)
+end
+
+function _coef_nt(r::MCARTestResult)
+    c = _test_push!(_new_test_cols(), "Little MCAR", r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (df=[r.df], n_patterns=[r.n_patterns], n_obs=[r.n_obs],
+                     n_vars=[r.n_vars], converged=[r.converged]))
+end
+
+function _coef_nt(r::MIWaldTestResult)
+    c = _test_push!(_new_test_cols(), "MI Wald (D1)", r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (df1=[r.df1], df2=[Float64(r.df2)], riv_bar=[Float64(r.riv_bar)], m=[r.m]))
+end
+
+function _coef_nt(r::ARIMAOrderSelection)
+    np, nq = size(r.aic_matrix)
+    p = Int[]; q = Int[]; aic = Float64[]; bic = Float64[]; aicc = Float64[]; selected = Bool[]
+    has_aicc = size(r.aicc_matrix) == (np, nq)
+    for i in 1:np, j in 1:nq
+        pi = i - 1; qj = j - 1
+        push!(p, pi); push!(q, qj)
+        push!(aic, Float64(r.aic_matrix[i, j]))
+        push!(bic, Float64(r.bic_matrix[i, j]))
+        push!(aicc, has_aicc ? Float64(r.aicc_matrix[i, j]) : NaN)
+        push!(selected, pi == r.best_p && qj == r.best_q)
+    end
+    return (; p, q, aic, bic, aicc, selected)
+end
+
+function _coef_nt(r::ExportDecomposition)
+    n = size(r.by_sector, 1)
+    return (
+        sector=_safe_labels(r.sectors, n, "sector"),
+        dva=Float64.(r.by_sector[:, 1]),
+        rdv=Float64.(r.by_sector[:, 2]),
+        fva=Float64.(r.by_sector[:, 3]),
+        pdc=Float64.(r.by_sector[:, 4]),
+        region=fill(r.region, n),
+        vax_ratio=fill(Float64(r.vax_ratio), n),
+    )
+end
+
+function _coef_nt(r::ExtractionResult)
+    n = length(r.sector_loss)
+    ext_set = Set(r.extracted)
+    return (
+        sector_index=collect(1:n),
+        sector_loss=Float64.(r.sector_loss),
+        extracted=Bool[i in ext_set for i in 1:n],
+        mode=fill(string(r.mode), n),
+        total_loss=fill(Float64(r.total_loss), n),
+        share=fill(Float64(r.share), n),
+        loss_pct_go=fill(Float64(r.loss_pct_go), n),
+        loss_pct_gdp=fill(Float64(r.loss_pct_gdp), n),
+    )
+end
+
+function _coef_nt(r::PriceModelResult)
+    n = length(r.dp)
+    return (
+        sector=_safe_labels(r.sectors, n, "sector"),
+        dp=Float64.(r.dp),
+        p=Float64.(r.p),
+        dv=Float64.(r.dv),
+        mode=fill(string(r.mode), n),
+    )
+end
+
+function _coef_nt(r::ImpactResult)
+    n = length(r.by_sector)
+    return (
+        sector=_safe_labels(r.sectors, n, "sector"),
+        by_sector=Float64.(r.by_sector),
+        dy=Float64.(r.dy),
+        total=fill(Float64(r.total), n),
+        kind=fill(string(r.kind), n),
+        type=fill(string(r.type), n),
+    )
+end
+
+function _coef_nt(r::NetworkStatsResult)
+    n = length(r.domar)
+    return (
+        sector=_safe_labels(r.sectors, n, "sector"),
+        domar=Float64.(r.domar),
+        multipliers=Float64.(r.multipliers),
+        in_degree=Float64.(r.in_degree),
+        out_degree=Float64.(r.out_degree),
+        upstreamness=Float64.(r.upstreamness),
+        downstreamness=Float64.(r.downstreamness),
+        herfindahl=fill(Float64(r.herfindahl), n),
+        multiplier_dispersion=fill(Float64(r.multiplier_dispersion), n),
+    )
+end
+
+function _coef_nt(r::VerticalSpecialization)
+    n = length(r.by_sector)
+    return (
+        sector_index=collect(1:n),
+        by_sector=Float64.(r.by_sector),
+        region=fill(r.region, n),
+        vs=fill(Float64(r.vs), n),
+        vs_share=fill(Float64(r.vs_share), n),
+        vs1=fill(Float64(r.vs1), n),
+        domestic_content=fill(Float64(r.domestic_content), n),
+        dc_share=fill(Float64(r.dc_share), n),
+        gross_exports=fill(Float64(r.gross_exports), n),
+    )
+end
+
+function _coef_nt(r::RASResult)
+    nr, nc = size(r.X)
+    row = Int[]; col = Int[]; value = Float64[]
+    for j in 1:nc, i in 1:nr
+        push!(row, i); push!(col, j); push!(value, Float64(r.X[i, j]))
+    end
+    m = length(value)
+    return (; row, col, value,
+              method=fill(string(r.method), m),
+              iterations=fill(r.iterations, m),
+              converged=fill(r.converged, m))
+end
+
+function _coef_nt(r::BFLocal)
+    n = length(r.first_order)
+    return (
+        sector=_safe_labels(r.sectors, n, "sector"),
+        first_order=Float64.(r.first_order),
+        nests=fill(string(r.nests), n),
+    )
+end
+
+function _coef_nt(r::BFElasticities)
+    nf, n = size(r.dlogw_dlogA)
+    fn = _safe_labels(r.factor_names, nf, "factor")
+    sn = _safe_labels(r.sectors, n, "sector")
+    kind = String[]; row = String[]; col = String[]; value = Float64[]
+    for j in 1:n, i in 1:nf
+        push!(kind, "dlogw_dlogA"); push!(row, fn[i]); push!(col, sn[j])
+        push!(value, Float64(r.dlogw_dlogA[i, j]))
+    end
+    for j in 1:size(r.dlogp_dlogA, 2), i in 1:size(r.dlogp_dlogA, 1)
+        push!(kind, "dlogp_dlogA"); push!(row, sn[min(i, n)]); push!(col, sn[min(j, n)])
+        push!(value, Float64(r.dlogp_dlogA[i, j]))
+    end
+    return (; kind, row, col, value)
+end
+
+function _coef_nt(r::BFShockCurve)
+    m = length(r.shocks)
+    return (
+        shock=Float64.(r.shocks),
+        exact=Float64.(r.exact),
+        hulten=Float64.(r.hulten),
+        second_order=Float64.(r.second_order),
+        sector=fill(r.sector, m),
+        sector_index=fill(r.sector_index, m),
+    )
+end
+
+function _coef_nt(r::BFEquilibrium)
+    n = length(r.sectors)
+    return (
+        sector=copy(r.sectors),
+        dlog_x=Float64.(r.dlog_x),
+        dlog_p=Float64.(r.dlog_p),
+        dlogA=Float64.(r.dlogA),
+        dlogmu=Float64.(r.dlogmu),
+        dlogY=fill(Float64(r.dlogY), n),
+        hulten=fill(Float64(r.hulten), n),
+        technology=fill(Float64(r.technology), n),
+        allocative=fill(Float64(r.allocative), n),
+        converged=fill(r.converged, n),
+    )
+end
+
+function _coef_nt(r::BFWedgeDecomp)
+    return (
+        component=["dlogY", "technology", "allocative", "allocative_mu",
+                   "allocative_factor", "factor_supply"],
+        value=Float64[r.dlogY, r.technology, r.allocative, r.allocative_mu,
+                      r.allocative_factor, r.factor_supply],
+    )
+end
+
+function _coef_nt(r::BFMisallocation)
+    n = length(r.sectors)
+    return (
+        sector=copy(r.sectors),
+        lambda=Float64.(r.lambda),
+        mu=Float64.(r.mu),
+        delta_logmu=Float64.(r.delta_logmu),
+        distance=fill(Float64(r.distance), n),
+        first_order=fill(Float64(r.first_order), n),
+        second_order=fill(Float64(r.second_order), n),
+        point=fill(string(r.point), n),
+    )
+end
+
+function _coef_nt(r::ProductionNetwork)
+    nn = length(r.node_names)
+    outer_set = Set(r.outer_nodes)
+    return (
+        node=copy(r.node_names),
+        lambda=Float64.(r.lambda),
+        lambda_rev=Float64.(r.lambda_rev),
+        parent=Int.(r.parent),
+        is_outer=Bool[i in outer_set for i in 1:nn],
+        nests=fill(string(r.nests), nn),
+    )
+end
+
 const _V200_TABLE_TYPES = (
     NowcastForecast,
     RobustRegModel, HeckmanModel, TobitModel, TruncRegModel, PenalizedRegModel,
     PMGModel, PanelCointRegModel, CointRegModel, ARDLModel, NARDLModel, MIDASModel,
+    NARDLMultipliers,
     ARModel, MAModel, ARMAModel, ARIMAModel, SARIMAModel, ARFIMAModel,
     ARCHModel, GARCHModel, EGARCHModel, GJRGARCHModel, IGARCHModel, APARCHModel,
     FIGARCHModel, FIEGARCHModel, CGARCHModel, GARCHMIDASModel, MGARCHModel, SVModel,
@@ -1299,6 +1741,17 @@ const _V200_TABLE_TYPES = (
     BayesianDSGE, DSGEEstimation, PosteriorMode, ProjectionSolution,
     HADSGESolution, SSJEconomySolution, SSJImpulseResponse, EconomySteadyState,
     KrusellSmithSolution, DenHaanAccuracy,
+    BaiNgQResult, HallinLiskaResult, AmengualWatsonResult,
+    StructuralDFM, MontielOleaPfluegerF, LPIVARBand,
+    InfluenceStats, WildClusterBootstrap, AndersonRubinCI, SelectionResult,
+    OddsRatio, BrantTestResult, HausmanIIAResult, HansenJTestResult,
+    HonestDiDResult, NegativeWeightResult,
+    ArellanoBondARTestResult, PVARStability, SVECResult,
+    MCARTestResult, MIWaldTestResult, ARIMAOrderSelection,
+    ExportDecomposition, ExtractionResult, PriceModelResult, ImpactResult,
+    NetworkStatsResult, VerticalSpecialization, RASResult,
+    BFLocal, BFElasticities, BFShockCurve, BFEquilibrium, BFWedgeDecomp,
+    BFMisallocation, ProductionNetwork,
 )
 
 for MT in _V200_TABLE_TYPES

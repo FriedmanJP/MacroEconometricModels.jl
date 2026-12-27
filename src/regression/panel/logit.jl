@@ -409,8 +409,10 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         idx = group_obs[g]
         T_g = length(idx)
         s_g = round(Int, sum(y[idx]))
-        # log(C(T_g, s_g))
-        loglik_null -= log(T(binomial(BigInt(T_g), BigInt(s_g))))
+        # log(C(T_g, s_g)) computed in log-gamma space (overflow-free for large T_g)
+        loglik_null -= T(SpecialFunctions.loggamma(T_g + 1) -
+                         SpecialFunctions.loggamma(s_g + 1) -
+                         SpecialFunctions.loggamma(T_g - s_g + 1))
     end
 
     pseudo_r2 = one(T) - loglik_final / loglik_null
@@ -418,11 +420,14 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     aic_val = -2 * loglik_final + 2 * T(k_act)
     bic_val = -2 * loglik_final + log(T(n_used)) * T(k_act)
 
-    # For FE, fitted values are conditional probabilities for kept groups
-    # For dropped groups, fitted is 0 or 1 trivially
+    # Slice y, X, and fitted to the active kept observations so length(predict(m)) == nobs(m)
+    kept_idx_sorted = sort(kept_obs_idx)
+    y_kept = y[kept_idx_sorted]
+    X_kept = X[kept_idx_sorted, :]
+    fitted_kept = fitted_all[kept_idx_sorted]
 
     PanelLogitModel{T}(
-        beta, vcov_mat, y, X, fitted_all,
+        beta, vcov_mat, y_kept, X_kept, fitted_kept,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         nothing, nothing,  # sigma_u, rho (not applicable for conditional)
         vn, :fe, cov_type, converged, iterations, n_used, length(keep_groups), pd, depvar_name

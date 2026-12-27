@@ -206,6 +206,55 @@ using MacroEconometricModels: nsectors, nregions
 
         # No-op returns unchanged
         @test io_aggregate(io_3r2s).Z == io_3r2s.Z
+
+        # EMP-143: Region aggregation with unassigned FD column ("ALL_DISC") remaps fd_cats cleanly
+        Z_eu = [10.0 2.0 1.0; 3.0 12.0 2.0; 4.0 5.0 15.0]
+        Y_eu = [20.0  4.0  3.0 1.0;
+                 5.0 22.0  4.0 2.0;
+                11.0 15.0 30.0 0.5]
+        x_eu = vec(sum(Z_eu; dims=2)) .+ vec(sum(Y_eu; dims=2))
+        va_eu = reshape(x_eu .- vec(sum(Z_eu; dims=1)), 1, 3)
+        io_eu = IOData(Z_eu, Y_eu, va_eu;
+                       sectors=["DEU_S", "FRA_S", "USA_S"],
+                       regions=["DEU", "FRA", "USA"],
+                       fd_cats=["DEU_HFCE", "FRA_HFCE", "USA_HFCE", "ALL_DISC"],
+                       va_cats=["VA"], check=true)
+        add_extension!(io_eu, "CO2", [1.0 2.0 3.0]; stressors=["CO2"], unit=["kt"],
+                       F_Y=[0.2 0.3 0.5 0.1])
+        io_agg_eu = io_aggregate(io_eu; region_map=Dict("DEU" => "EU", "FRA" => "EU"))
+        @test io_agg_eu.regions == ["EU", "USA"]
+        @test io_agg_eu.fd_cats == ["EU_HFCE", "USA_HFCE", "ALL_DISC"]
+        @test bilateral_trade(io_agg_eu, "USA", "EU"; kind=:final).final ≈ 26.0 atol=1e-12
+        @test bilateral_trade(io_agg_eu, "USA", "EU"; kind=:intermediate).intermediate ≈ 9.0 atol=1e-12
+        @test gross_exports(io_agg_eu, "USA") ≈ [35.0] atol=1e-12
+        ed_eu = export_decomposition(io_agg_eu, "USA")
+        @test ed_eu.dva + ed_eu.rdv + ed_eu.fva + ed_eu.pdc ≈ 35.0 atol=1e-10
+        @test io_agg_eu.extensions["CO2"].F_Y ≈ [0.5 0.5 0.1] atol=1e-12
+
+        # Suffix-style FD labels with unassigned column + collapse to 1 region
+        io_suff = IOData(Z_eu, Y_eu, va_eu;
+                         sectors=["DEU_S", "FRA_S", "USA_S"],
+                         regions=["DEU", "FRA", "USA"],
+                         fd_cats=["HFCE_DEU", "HFCE_FRA", "HFCE_USA", "ALL_DISC"],
+                         va_cats=["VA"], check=true)
+        agg_suff = io_aggregate(io_suff; region_map=Dict("DEU" => "EU", "FRA" => "EU"))
+        @test agg_suff.fd_cats == ["HFCE_EU", "HFCE_USA", "ALL_DISC"]
+        @test bilateral_trade(agg_suff, "USA", "EU"; kind=:final).final ≈ 26.0 atol=1e-12
+        agg_w = io_aggregate(io_eu; region_map=Dict("DEU" => "W", "FRA" => "W", "USA" => "W"))
+        @test agg_w.fd_cats == ["HFCE", "ALL_DISC"]
+        @test sum(agg_w.Y) ≈ sum(io_eu.Y) atol=1e-12
+
+        # 1-to-1 region rename (G2 == G) remaps fd_cats for both blocked and unassigned layouts
+        io_ren = io_aggregate(io_eu; region_map=Dict("DEU" => "GER"))
+        @test io_ren.regions == ["GER", "FRA", "USA"]
+        @test io_ren.fd_cats == ["GER_HFCE", "FRA_HFCE", "USA_HFCE", "ALL_DISC"]
+        @test bilateral_trade(io_ren, "USA", "GER"; kind=:final).final ≈ 11.0 atol=1e-12
+        @test io_ren.extensions["CO2"].F_Y ≈ [0.2 0.3 0.5 0.1] atol=1e-12
+
+        io_ren_blk = io_aggregate(io_3r2s; region_map=Dict("EUR" => "EU"))
+        @test io_ren_blk.regions == ["USA", "EU", "JPN"]
+        @test io_ren_blk.fd_cats == ["USA_FD", "EU_FD", "JPN_FD"]
+        @test bilateral_trade(io_ren_blk, "USA", "EU"; kind=:final).final ≈ 7.0 atol=1e-12
     end
 
     @testset "5. Regional footprints & single-region edge cases" begin

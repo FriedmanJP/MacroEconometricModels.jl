@@ -74,19 +74,35 @@ function _mi_is_nonneg_int_col(x::AbstractVector{<:Real})::Bool
     return true
 end
 
+function _mi_is_count_col(x::AbstractVector{<:Real})::Bool
+    _mi_is_nonneg_int_col(x) || return false
+    vals = Float64[Float64(v) for v in x if isfinite(v)]
+    length(vals) >= 10 || return false
+    return maximum(vals) <= 500.0 && length(unique(vals)) <= div(length(vals), 2)
+end
+
 function _mi_col_metadata(d::AbstractMacroData, X::Matrix{Float64})
     K = size(X, 2)
     is_bin = falses(K)
     is_int = falses(K)
     is_nonneg_int = falses(K)
+    is_count = falses(K)
     tcode = Vector{Int}(undef, K)
     min_pos = fill(1e-8, K)
     for j in 1:K
         col = @view X[:, j]
+        tc = _mi_col_tcode(d, j)
+        tcode[j] = tc
+        is_log_tc = tc in (4, 5, 6)
         is_bin[j] = _mi_is_binary_col(col)
-        is_int[j] = !is_bin[j] && _mi_is_integer_col(col)
+        # Match imputation.jl discrete integer / count guard so large continuous
+        # integer-valued series (e.g. GDP, income) are never routed to Poisson PMM.
+        obs_vals = Float64[Float64(v) for v in col if isfinite(v)]
+        has_discrete_rep = length(obs_vals) >= 10 && length(unique(obs_vals)) <= div(length(obs_vals), 2)
+        small_int = !isempty(obs_vals) && maximum(abs, obs_vals) <= 500.0
+        is_int[j] = !is_bin[j] && !is_log_tc && _mi_is_integer_col(col) && (small_int || has_discrete_rep)
         is_nonneg_int[j] = is_int[j] && _mi_is_nonneg_int_col(col)
-        tcode[j] = _mi_col_tcode(d, j)
+        is_count[j] = !is_bin[j] && !is_log_tc && _mi_is_count_col(col)
         pos_min = Inf
         @inbounds for v in col
             if isfinite(v) && v > 0 && v < pos_min
@@ -98,7 +114,7 @@ function _mi_col_metadata(d::AbstractMacroData, X::Matrix{Float64})
         end
     end
     return (is_bin=is_bin, is_int=is_int, is_nonneg_int=is_nonneg_int,
-            tcode=tcode, min_pos=min_pos)
+            is_count=is_count, tcode=tcode, min_pos=min_pos)
 end
 
 function _mi_apply_domain!(col::AbstractVector{Float64}, orig_col::AbstractVector{Float64},
@@ -113,12 +129,12 @@ function _mi_apply_domain!(col::AbstractVector{Float64}, orig_col::AbstractVecto
         isfinite(v) || continue
         if is_bin
             col[i] = v >= 0.5 ? 1.0 : 0.0
+        elseif tcode in (4, 5, 6)
+            v <= 0.0 && (col[i] = min_pos)
         elseif is_nonneg_int
             col[i] = max(0.0, round(v))
         elseif is_int
             col[i] = round(v)
-        elseif tcode in (4, 5, 6) && v <= 0.0
-            col[i] = min_pos
         end
     end
     return col
@@ -540,7 +556,7 @@ function _mi_mice_one(rng::AbstractRNG, orig_X::Matrix{Float64},
                     else
                         vals = _mi_logit_bayes_draw(rng, Z_obs, y_obs, Z_mis)
                     end
-                elseif col_meta.is_nonneg_int[j] && !is_pmm_only && n_obs >= 10 && maximum(y_obs) > 0.0
+                elseif col_meta.is_count[j] && !is_pmm_only && n_obs >= 10 && maximum(y_obs) > 0.0
                     vals = _mi_poisson_pmm_draw(rng, Z_obs, y_obs, Z_mis; k_donors=k_donors)
                 elseif continuous_method === :bayes_linear && !is_pmm_only &&
                        !col_meta.is_bin[j] && !col_meta.is_int[j] &&
@@ -1092,6 +1108,7 @@ function _mi_fit_arima_ssm(y_col::Vector{Float64}, p::Int, d::Int, q::Int)
     d <= 2 || throw(ArgumentError("ARIMA differencing order d for :kalman_arima must be 0, 1, or 2, got $d"))
     y_fill = _mi_linear_fill_vec(y_col)
     c_hat = 0.0
+    mu_obs = d == 0 ? mean(y_fill) : 0.0
     phi = zeros(Float64, p)
     theta = zeros(Float64, q)
     sigma2 = max(var(diff(y_fill)), 1e-4)
@@ -1101,6 +1118,10 @@ function _mi_fit_arima_ssm(y_col::Vector{Float64}, p::Int, d::Int, q::Int)
         phi = Float64.(am.phi)
         theta = Float64.(am.theta)
         sigma2 = max(Float64(am.sigma2), 1e-8)
+        if d == 0
+            denom = 1.0 - sum(phi)
+            mu_obs = abs(denom) > 1e-8 ? c_hat / denom : mean(y_fill)
+        end
     catch
         if p >= 1
             yd = d == 0 ? y_fill .- mean(y_fill) : (d == 1 ? diff(y_fill) : diff(diff(y_fill)))
@@ -1110,7 +1131,7 @@ function _mi_fit_arima_ssm(y_col::Vector{Float64}, p::Int, d::Int, q::Int)
                 sigma2 = max(var(yd) * (1.0 - r1 * r1), 1e-6)
             end
         end
-        d == 0 && (c_hat = mean(y_fill))
+        d == 0 && (mu_obs = mean(y_fill))
     end
 
     r = max(p, q + 1, 1)
@@ -1133,7 +1154,7 @@ function _mi_fit_arima_ssm(y_col::Vector{Float64}, p::Int, d::Int, q::Int)
     d_obs = zeros(Float64, 1)
 
     if d == 0
-        d_obs[1] = c_hat
+        d_obs[1] = mu_obs
         for i in 1:r
             Tt[i, 1] = phi_ext[i]
             if i < r
@@ -2256,8 +2277,10 @@ function pool_mi(models::AbstractVector;
         T_jj = max(V_total[j, j], 0.0)
         b_sc = factor * B_jj
         t_stats[j] = (se[j] > 0.0 && isfinite(se[j])) ? beta[j] / se[j] : NaN
+        is_zero_B = all(m -> isequal(theta_draws[m, j], theta_draws[1, j]), 2:M) ||
+                    b_sc <= 100.0 * eps(Float64)^2 * max(W_jj, abs2(beta[j]), floatmin(Float64))
 
-        if b_sc == 0.0
+        if is_zero_B
             riv[j] = 0.0
             lam_j = 0.0
             nu_tilde = nu_com
@@ -2278,7 +2301,9 @@ function pool_mi(models::AbstractVector;
             end
         end
         dof_mi[j] = nu_tilde
-        if !isfinite(riv[j])
+        if is_zero_B
+            fmi[j] = 0.0
+        elseif !isfinite(riv[j])
             fmi[j] = 1.0
         elseif isfinite(nu_tilde)
             fmi[j] = (riv[j] + 2.0 / (nu_tilde + 3.0)) / (riv[j] + 1.0)

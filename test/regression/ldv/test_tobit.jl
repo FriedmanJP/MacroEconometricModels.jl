@@ -366,5 +366,13 @@ end
         @test StatsAPI.predict(m_lo, X_new) ≈ X_new * coef(m_lo) atol = 1e-12
         @test StatsAPI.predict(m_ts, X_ts[1:10, :]) ≈ X_ts[1:10, :] * coef(m_ts) atol = 1e-12
         @test_throws ArgumentError StatsAPI.predict(m_lo, ones(5, 5))
+
+        # 4. EMP-125: cov_type stored and rendered in show
+        mt_hc1 = estimate_tobit(d.y, X; lower = 0.0, cov_type = :hc1)
+        @test mt_hc1.cov_type === :hc1
+        @test occursin("HC1", sprint(show, mt_hc1))
+        mtr_hc1 = estimate_truncreg(y_raw[keep_ts], X_ts[keep_ts, :]; lower = -1.0, upper = 2.0, cov_type = :hc1)
+        @test mtr_hc1.cov_type === :hc1
+        @test occursin("HC1", sprint(show, mtr_hc1))
     end
 end

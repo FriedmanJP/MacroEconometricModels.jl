@@ -407,3 +407,28 @@ end
         @test_throws DataValidationError filter_bandpass(bad, 0.2, 1.5)
     end
 end
+
+@testset "v2.2.2 regressions: EMP-024 test_fisher BigFloat & scale invariance" begin
+    # Flat n = 1000 spectrum (all nonzero Fourier ordinates equal => true p = 1.0, never 0.0)
+    x_flat = [sum(cos(2π * k * t / 1000) for k in 1:499) for t in 0:999]
+    ft_flat = test_fisher(x_flat)
+    @test isapprox(ft_flat.pvalue, 1.0; atol=1e-6)
+
+    # Float32 n = 400 flat spectrum
+    x_flat32 = Float32[sum(cos(2π * k * t / 400) for k in 1:199) for t in 0:399]
+    ft_flat32 = test_fisher(x_flat32)
+    @test ft_flat32 isa MacroEconometricModels.FisherTestResult{Float32}
+    @test ft_flat32.pvalue > 0.99f0
+
+    # Extreme scale invariance for Fisher & Bartlett tests (no 1e-30 cutoff collapse)
+    rng = Xoshiro(222024)
+    y_ar = dgp_arima(rng; phi=[0.7], T=128).y
+    f_lo = test_fisher(1e-10 .* y_ar)
+    f_hi = test_fisher(1e+10 .* y_ar)
+    @test isapprox(f_lo.statistic, f_hi.statistic; rtol=1e-12)
+    @test isapprox(f_lo.pvalue, f_hi.pvalue; atol=1e-10)
+    b_lo = test_bartlett_white_noise(1e-10 .* y_ar)
+    b_hi = test_bartlett_white_noise(1e+10 .* y_ar)
+    @test isapprox(b_lo.statistic, b_hi.statistic; rtol=1e-12)
+    @test isapprox(b_lo.pvalue, b_hi.pvalue; atol=1e-10)
+end

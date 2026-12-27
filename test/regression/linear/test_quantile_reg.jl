@@ -592,4 +592,24 @@ using LinearAlgebra, Statistics, Random, Distributions
         V_ref = tau_tail * (1.0 - tau_tail) .* (XDXinv * (X_q' * X_q) * XDXinv)
         @test m_sw.vcov_mats[1] ≈ V_ref rtol=1e-10
     end
+
+    @testset "EMP-112: Extreme quantiles tau=0.01/0.99 :iid sparsity excludes LP zero basis residuals" begin
+        rng = Xoshiro(903)
+        n_e = 200
+        Xq = hcat(ones(n_e), randn(rng, n_e, 5))
+        yq = Xq * [1.0, 0.5, -0.5, 0.2, 0.0, 0.3] .+ randn(rng, n_e)
+        for tau_ext in (0.01, 0.99)
+            q_iid = estimate_qreg(yq, Xq, tau_ext; cov_type=:iid)
+            q_sw = estimate_qreg(yq, Xq, tau_ext; cov_type=:sandwich)
+            ratio = minimum(stderror(q_iid)) / minimum(stderror(q_sw))
+            @test all(isfinite, stderror(q_iid))
+            @test ratio > 0.1
+            @test ratio < 10.0
+        end
+
+        # Scale equivariance: scaling y by 100 scales :iid SEs by 100 at tau=0.01
+        q_s1 = estimate_qreg(yq, Xq, 0.01; cov_type=:iid)
+        q_s100 = estimate_qreg(100.0 .* yq, Xq, 0.01; cov_type=:iid)
+        @test stderror(q_s100) ≈ 100.0 .* stderror(q_s1) rtol=1e-5
+    end
 end

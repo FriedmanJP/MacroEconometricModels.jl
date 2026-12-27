@@ -72,6 +72,7 @@ when `k < n`).
 - `varnames::Vector{String}`: endogenous VAR variable names.
 - `shock_names::Vector{String}`: structural shock names.
 - `is_partial::Bool`: `true` when `k < n` (only a subset of shocks is identified).
+- `shocks::Vector{Int}`: 1-based column indices in `B0` / `Q` corresponding to the `k` identified proxy shocks.
 
 # See Also
 [`identify_proxy`](@ref), [`proxy_ar_band`](@ref)
@@ -86,16 +87,41 @@ struct ProxySVARResult{T<:AbstractFloat} <: AbstractAnalysisResult
     varnames::Vector{String}
     shock_names::Vector{String}
     is_partial::Bool
+    shocks::Vector{Int}
+end
+
+function _infer_proxy_shock_indices(Q::AbstractMatrix, k::Int, shock_names::Vector{String})
+    n = size(Q, 2)
+    k >= n && return collect(1:n)
+    non_unit = [j for j in 1:n if abs(norm(@view(Q[:, j])) - 1.0) > 1e-6]
+    length(non_unit) == k && return non_unit
+    by_proxy = [j for (j, s) in enumerate(shock_names) if occursin("Proxy", s)]
+    length(by_proxy) == k && return by_proxy
+    by_non_unid = [j for (j, s) in enumerate(shock_names) if !startswith(s, "Unidentified")]
+    length(by_non_unid) == k && return by_non_unid
+    return collect(1:min(k, n))
+end
+
+function ProxySVARResult{T}(Q::Matrix{T}, B0::Matrix{T}, k::Int,
+                            first_stage_F::T, reliability::T,
+                            instrument_names::Vector{String}, varnames::Vector{String},
+                            shock_names::Vector{String}, is_partial::Bool) where {T<:AbstractFloat}
+    return ProxySVARResult{T}(
+        Q, B0, k, first_stage_F, reliability,
+        instrument_names, varnames, shock_names, is_partial,
+        _infer_proxy_shock_indices(Q, k, shock_names),
+    )
 end
 
 function ProxySVARResult(Q::AbstractMatrix{T}, B0::AbstractMatrix{T}, k::Int,
                          first_stage_F::Real, reliability::Real,
                          instrument_names::Vector{String}, varnames::Vector{String},
-                         shock_names::Vector{String}, is_partial::Bool) where {T<:AbstractFloat}
+                         shock_names::Vector{String}, is_partial::Bool,
+                         shocks::AbstractVector{<:Integer}=_infer_proxy_shock_indices(Q, k, shock_names)) where {T<:AbstractFloat}
     return ProxySVARResult{T}(
         Matrix{T}(Q), Matrix{T}(B0), k, T(first_stage_F), T(reliability),
         Vector{String}(instrument_names), Vector{String}(varnames),
-        Vector{String}(shock_names), is_partial,
+        Vector{String}(shock_names), is_partial, Vector{Int}(shocks),
     )
 end
 
@@ -149,7 +175,7 @@ function identify_proxy(model::VARModel{T}, z::AbstractVector;
     (1 <= normalize <= n) || throw(ArgumentError("normalize must be in 1:$n"))
     U = model.U
     T_eff = size(U, 1)
-    z_eff = _align_instrument(z, size(model.Y, 1), model.p, T_eff)
+    z_eff = _align_instrument(z, size(model.Y, 1), model.p, T_eff, T)
     mask = [isfinite(z_eff[t]) && all(isfinite, @view U[t, :]) for t in 1:T_eff]
     count(mask) < 8 && throw(ArgumentError("instrument has too few finite observations"))
     Uu = U[mask, :]
@@ -286,7 +312,7 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
     if Fstat < T(10)
         @warn "Weak instrument: first-stage F = $(round(Fstat, digits=2)) < 10 (Montiel Olea, Stock & Watson 2021)"
     end
-    rel = _proxy_reliability(Suz, model.Sigma, Sigmaz)
+    rel = _proxy_reliability(Suz, Matrix{T}((Uc' * Uc) / df), Sigmaz)
 
     inames = something(instrument_names, ["z$i" for i in 1:k])
     length(inames) == k || throw(ArgumentError("instrument_names must have length k=$k"))
@@ -296,7 +322,7 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
     return ProxySVARResult{T}(
         Matrix{T}(Q), Matrix{T}(B0), k, T(Fstat), T(rel),
         Vector{String}(inames), copy(model.varnames),
-        Vector{String}(snames), k < n,
+        Vector{String}(snames), k < n, Vector{Int}(sh),
     )
 end
 
@@ -342,6 +368,12 @@ function _default_proxy_shock_names(n::Int, k::Int, sh::Vector{Int})
     sn
 end
 
+function _coerce_missing_val(::Type{T}, x) where {T<:AbstractFloat}
+    ismissing(x) && return T(NaN)
+    x isa Real && return T(x)
+    throw(ArgumentError("instrument entries must be Real or Missing, got $(typeof(x))"))
+end
+
 function _proxy_complete_cases(model::VARModel{T}, Z::AbstractMatrix;
                                align::Bool=true) where {T<:AbstractFloat}
     U = model.U
@@ -349,13 +381,12 @@ function _proxy_complete_cases(model::VARModel{T}, Z::AbstractMatrix;
     T_obs = size(model.Y, 1)
     p = model.p
     Z_eff = if align
-        _align_instrument(Z, T_obs, p, T_eff)
+        _align_instrument(Z, T_obs, p, T_eff, T)
     else
         size(Z, 1) == T_eff || throw(ArgumentError(
             "align=false requires instruments with $T_eff rows (residual sample); got $(size(Z, 1))"))
-        float.(Z)
+        T[_coerce_missing_val(T, Z[i, j]) for i in axes(Z, 1), j in axes(Z, 2)]
     end
-    Z_eff = Matrix{T}(Z_eff)
     mask = [all(isfinite, @view Z_eff[t, :]) && all(isfinite, @view U[t, :]) for t in 1:T_eff]
     count(mask) < 8 && throw(ArgumentError("instrument has too few finite observations"))
     Uu = U[mask, :]
@@ -400,20 +431,31 @@ function _place_proxy_columns(Q::AbstractMatrix{T}, shocks::Vector{Int},
     Qout
 end
 
-function _align_instrument(z::AbstractVector, T_obs::Int, p::Int, T_eff::Int)
+function _align_instrument(z::AbstractVector, T_obs::Int, p::Int, T_eff::Int,
+                           ::Type{T}=Float64) where {T<:AbstractFloat}
     n = length(z)
-    n == T_eff && return float.(z)
-    n == T_obs && return float.(z[(p + 1):end])
-    throw(ArgumentError(
-        "instrument length $n must equal residual sample $T_eff or full sample $T_obs"))
+    out = if n == T_eff
+        T[_coerce_missing_val(T, z[i]) for i in eachindex(z)]
+    elseif n == T_obs
+        T[_coerce_missing_val(T, z[i]) for i in (firstindex(z) + p):lastindex(z)]
+    else
+        throw(ArgumentError(
+            "instrument length $n must equal residual sample $T_eff or full sample $T_obs"))
+    end
+    return out
 end
 
-function _align_instrument(Z::AbstractMatrix, T_obs::Int, p::Int, T_eff::Int)
+function _align_instrument(Z::AbstractMatrix, T_obs::Int, p::Int, T_eff::Int,
+                           ::Type{T}=Float64) where {T<:AbstractFloat}
     nrows = size(Z, 1)
-    nrows == T_eff && return float.(Z)
-    nrows == T_obs && return float.(Z[(p + 1):end, :])
-    throw(ArgumentError(
-        "instrument rows $nrows must equal residual sample $T_eff or full sample $T_obs"))
+    if nrows == T_eff
+        return T[_coerce_missing_val(T, Z[i, j]) for i in axes(Z, 1), j in axes(Z, 2)]
+    elseif nrows == T_obs
+        return T[_coerce_missing_val(T, Z[i, j]) for i in (first(axes(Z, 1)) + p):last(axes(Z, 1)), j in axes(Z, 2)]
+    else
+        throw(ArgumentError(
+            "instrument rows $nrows must equal residual sample $T_eff or full sample $T_obs"))
+    end
 end
 
 """Dual-compatible vector recursion `v_h = Φ_h(B) * gamma` for MSW (2021) SVAR-IV AR bands."""
@@ -490,7 +532,11 @@ function proxy_ar_band(model::VARModel{T}, z;
     lv = _validate_conf_level(conf_level)
     horizon >= 0 || throw(ArgumentError("horizon must be ≥ 0, got $horizon"))
     bandwidth >= 0 || throw(ArgumentError("bandwidth must be ≥ 0, got $bandwidth"))
-    Z = z isa AbstractVector ? reshape(collect(float.(z)), :, 1) : Matrix{T}(float.(z))
+    Z = if z isa AbstractVector
+        reshape(T[_coerce_missing_val(T, z[i]) for i in eachindex(z)], :, 1)
+    else
+        T[_coerce_missing_val(T, z[i, j]) for i in axes(z, 1), j in axes(z, 2)]
+    end
     size(Z, 2) == 1 || throw(ArgumentError("Anderson-Rubin bands require k=1 instrument"))
     Y = model.Y
     T_obs = size(Y, 1)
@@ -498,7 +544,7 @@ function proxy_ar_band(model::VARModel{T}, z;
     p = model.p
     T_eff = size(model.U, 1)
     T_eff >= 8 || throw(ArgumentError("proxy_ar_band requires at least 8 effective observations"))
-    Z_eff = _align_instrument(Z, T_obs, p, T_eff)
+    Z_eff = _align_instrument(Z, T_obs, p, T_eff, T)
     any(!isfinite, Z_eff) && throw(ArgumentError(
         "proxy_ar_band requires a fully observed instrument; drop missing rows first"))
     any(!isfinite, Y) && throw(ArgumentError("proxy_ar_band requires fully observed Y"))
@@ -1063,6 +1109,8 @@ Typed ADRR restrictions belong on [`identify_arias`](@ref) / the
 # Keyword Arguments
 - `max_draws::Int=1000`: maximum number of candidate Haar orthogonal draws tested.
 - `store_all::Bool=false`: when `true`, collect every accepted draw into a `SignIdentifiedSet` instead of returning the first valid rotation.
+- `compute_weights::Bool=true`: when `true` (with `store_all=true`), estimate Antolín-Díaz and Rubio-Ramírez (2018) narrative importance weights across accepted draws.
+- `n_narrative_sims::Int=1000`: Monte Carlo structural shock replications per accepted draw used to approximate the narrative likelihood weight.
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for candidate rotations.
@@ -1071,10 +1119,13 @@ function identify_narrative(model::VARModel{T}, sign_check::Function,
                             narrative_check::Function, horizon::Int;
                             max_draws::Int=1000,
                             store_all::Bool=false,
+                            compute_weights::Bool=true,
+                            n_narrative_sims::Int=1000,
                             shock_names::Union{Nothing,Vector{String}}=nothing,
                             seed::Union{Integer,Nothing}=nothing,
                             rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
+    n_narrative_sims >= 1 || throw(ArgumentError("n_narrative_sims must be ≥ 1"))
     n = nvars(model)
     snames = if shock_names !== nothing
         length(shock_names) == n || throw(ArgumentError(
@@ -1114,16 +1165,48 @@ function identify_narrative(model::VARModel{T}, sign_check::Function,
     n_accepted = length(accepted_Q)
     n_accepted == 0 && throw(IdentificationError("No valid Q found after $max_draws draws"))
 
+    T_eff = size(model.U, 1)
+    w_norm = fill(one(T) / T(n_accepted), n_accepted)
+    if compute_weights && T_eff > 0
+        # ADRR (2018) importance weights w_i ∝ 1 / ω(B, Σ, Q_i), where
+        # ω = P_{ε* ~ N(0, I)}(narrative_check(ε*)).
+        w_seeds = rand(rng, UInt64, n_accepted)
+        w_raw = zeros(T, n_accepted)
+        ε_buf = Matrix{T}(undef, T_eff, n)
+        for i in 1:n_accepted
+            omega_rng = Random.Xoshiro(w_seeds[i])
+            n_ok = 0
+            for _ in 1:n_narrative_sims
+                randn!(omega_rng, ε_buf)
+                narrative_check(ε_buf) && (n_ok += 1)
+            end
+            w_raw[i] = n_ok > 0 ? (T(n_narrative_sims) / T(n_ok)) : zero(T)
+        end
+        keep_idx = findall(>(zero(T)), w_raw)
+        if !isempty(keep_idx)
+            if length(keep_idx) < n_accepted
+                accepted_Q = accepted_Q[keep_idx]
+                accepted_irf_list = accepted_irf_list[keep_idx]
+                w_raw = w_raw[keep_idx]
+                n_accepted = length(accepted_Q)
+            end
+            w_norm = w_raw ./ sum(w_raw)
+        else
+            @warn "identify_narrative: Monte Carlo ω̂ was 0 for all accepted draws; falling back to uniform weights. Increase n_narrative_sims."
+        end
+    end
+
     irf_draws = zeros(T, n_accepted, horizon, n, n)
     for (i, irf_i) in enumerate(accepted_irf_list)
         irf_draws[i, :, :, :] = irf_i
     end
 
     acceptance_rate = T(n_accepted) / T(max_draws)
-    w_unif = fill(one(T) / T(n_accepted), n_accepted)
+    ess = T(_effective_sample_size(w_norm))
+    ess_frac = ess / T(n_accepted)
     return SignIdentifiedSet{T}(
         accepted_Q, irf_draws, n_accepted, max_draws, acceptance_rate,
-        model.varnames, snames, w_unif, T(n_accepted), one(T), nothing,
+        model.varnames, snames, w_norm, ess, ess_frac, nothing,
     )
 end
 

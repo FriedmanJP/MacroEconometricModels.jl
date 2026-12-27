@@ -61,13 +61,15 @@ function _humanize_plot_token(tok::Union{Symbol,AbstractString})::String
 end
 
 """Resolve a variable name, symbol, or index to an integer index."""
-function _resolve_var(var::Union{Int,String,Symbol,Nothing}, names::Vector{String}, default::Int=1)
+function _resolve_var(var::Union{Integer,AbstractString,Symbol,Nothing}, names::Vector{String}, default::Int=1)
     var === nothing && return default
-    if var isa Int
-        (1 <= var <= length(names)) ||
-            throw(ArgumentError("Index $var out of range 1:$(length(names))"))
-        return var
+    if var isa Integer && !(var isa Bool)
+        idx_i = Int(var)
+        (1 <= idx_i <= length(names)) ||
+            throw(ArgumentError("Index $idx_i out of range 1:$(length(names))"))
+        return idx_i
     end
+    var isa Bool && throw(ArgumentError("Variable selector cannot be Bool"))
     s = String(var)
     idx = findfirst(==(s), names)
     idx === nothing && throw(ArgumentError("Variable '$s' not found. Available: $names"))

@@ -64,30 +64,36 @@ function _point_metrics(actual::AbstractVector{T}, fc::AbstractVector{T};
     else
         T(NaN)
     end
-    mase = (isfinite(scale) && scale > tol) ? mae / scale : T(NaN)
+    mase = (isfinite(scale) && scale > max(floatmin(T), T(100) * eps(T) * max(maximum(abs, base), floatmin(T)))) ?
+           mae / scale : T(NaN)
 
     # Theil U1 (1966): bounded in [0,1]; 0 = perfect.
     denom_u1 = sqrt(mean(abs2, actual)) + sqrt(mean(abs2, fc))
-    u1 = denom_u1 > tol ? rmse / denom_u1 : T(NaN)
+    u1 = denom_u1 > floatmin(T) ? rmse / denom_u1 : T(NaN)
 
     # Theil U2 (1966): forecast vs one-step naive (no-change) benchmark. Equals 1
     # exactly for the naive forecast fc_t = actual_{t-1}.
+    scale_data = max(maximum(abs, actual), maximum(abs, fc), floatmin(T))
+    std_tol = max(floatmin(T), T(100) * eps(T) * scale_data)
+    mse_tol = max(floatmin(T), std_tol^2)
     num = zero(T); den = zero(T)
     @inbounds for t in 2:n
         a_prev = actual[t-1]
-        if abs(a_prev) > tol
+        if abs(a_prev) > std_tol
             num += ((fc[t]     - actual[t]) / a_prev)^2
             den += ((actual[t] - a_prev)    / a_prev)^2
         end
     end
-    u2 = den > tol ? sqrt(num / den) : T(NaN)
+    u2 = den > floatmin(T) ? sqrt(num / den) : T(NaN)
 
-    # Theil MSE decomposition (proportions sum to 1). Population moments (÷n).
+    # Theil MSE decomposition (proportions sum to 1). Population moments (÷n),
+    # using scale-relative thresholds so small decimal-scale errors decompose cleanly (EMP-069).
     mf = mean(fc); ma = mean(actual)
     sf = sqrt(mean(abs2, fc .- mf))
     sa = sqrt(mean(abs2, actual .- ma))
-    rho = (sf > tol && sa > tol) ? (mean((fc .- mf) .* (actual .- ma)) / (sf * sa)) : zero(T)
-    if mse > tol
+    rho = (sf > std_tol && sa > std_tol) ?
+          clamp(mean((fc .- mf) .* (actual .- ma)) / (sf * sa), -one(T), one(T)) : zero(T)
+    if mse > mse_tol
         bias_prop = (mf - ma)^2 / mse
         var_prop  = (sf - sa)^2 / mse
         cov_prop  = 2 * (1 - rho) * sf * sa / mse

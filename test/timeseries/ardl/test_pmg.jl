@@ -327,4 +327,37 @@ end
         @test_throws DataValidationError estimate_pmg(yv_nan, Xv, id, tm; p=1, q=1, xnames=["x"])
         @test_throws DataValidationError estimate_pmg(yv, Xv_inf, id, tm; p=1, q=1, xnames=["x"])
     end
+
+    @testset "v2.2.2 regression: EMP-068 DFE trend=:none skips unit FE demeaning & +N dof" begin
+        # Build panel with distinct unit intercepts α_i so :none and :constant clearly differ
+        rng = Xoshiro(222068)
+        N_d = 6; T_d = 30
+        ys_d = Vector{Vector{Float64}}(); xs_d = Vector{Matrix{Float64}}()
+        for i in 1:N_d
+            alpha_i = 5.0 * (i - 3.5)
+            x = cumsum(randn(rng, T_d))
+            y = zeros(T_d)
+            for t in 2:T_d
+                y[t] = alpha_i + 0.5 * y[t - 1] + 1.0 * x[t - 1] + 0.3 * (x[t] - x[t - 1]) + 0.4 * randn(rng)
+            end
+            push!(ys_d, y); push!(xs_d, reshape(x, :, 1))
+        end
+        yv_d, Xv_d, id_d, tm_d = _pmg_long(ys_d, xs_d)
+        dfe_none = estimate_pmg(yv_d, Xv_d, id_d, tm_d; p=1, q=1, method=:dfe, trend=:none, xnames=["x"])
+        dfe_const = estimate_pmg(yv_d, Xv_d, id_d, tm_d; p=1, q=1, method=:dfe, trend=:constant, xnames=["x"])
+        @test abs(dfe_none.phi - dfe_const.phi) > 0.05
+        @test MacroEconometricModels.StatsAPI.dof(dfe_none) == MacroEconometricModels.StatsAPI.dof(dfe_const) - N_d
+        @test MacroEconometricModels.StatsAPI.dof(dfe_none) == 1 + 1 + length(dfe_none.sr)
+
+        # Exact pooled OLS oracle (no within-unit demeaning) for trend=:none
+        dy_p = Float64[]; Z_p = Vector{Float64}[]
+        for i in 1:N_d, t in 2:T_d
+            push!(dy_p, ys_d[i][t] - ys_d[i][t - 1])
+            push!(Z_p, [ys_d[i][t - 1], xs_d[i][t - 1, 1], xs_d[i][t, 1] - xs_d[i][t - 1, 1]])
+        end
+        b_ols = reduce(vcat, transpose.(Z_p)) \ dy_p
+        @test dfe_none.phi ≈ b_ols[1] atol=1e-10
+        @test dfe_none.theta[1] ≈ -b_ols[2] / b_ols[1] atol=1e-10
+        @test dfe_none.sr[1] ≈ b_ols[3] atol=1e-10
+    end
 end

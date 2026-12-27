@@ -456,5 +456,16 @@ end
 
         # n <= k + 1 rejected (k+1 parameters including alpha)
         @test_throws ArgumentError estimate_negbin(D.y_nb[1:4], D.X[1:4, :])
+
+        # EMP-126: predict rejects zero, negative, and non-finite exposure with ArgumentError
+        m_p_exp = estimate_poisson(D.y_pois, D.X)
+        m_n_exp = estimate_negbin(D.y_nb, D.X)
+        for m_c in (m_p_exp, m_n_exp)
+            for bad_exp in ([0.0, 1.0], [-1.0, 1.0], [NaN, 1.0], [Inf, 1.0])
+                @test_throws ArgumentError predict(m_c, D.X[1:2, :]; exposure=bad_exp)
+            end
+            @test predict(m_c, D.X[1:2, :]; exposure=[2.0, 3.0]) ≈
+                  [2.0, 3.0] .* exp.(D.X[1:2, :] * coef(m_c)) rtol=1e-12
+        end
     end
 end

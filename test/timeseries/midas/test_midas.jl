@@ -339,4 +339,27 @@ import ForwardDiff
         @test_throws DataValidationError estimate_midas(y_exact, x_inf; m=m_f, K=K_f)
         @test_throws DataValidationError forecast(m_ex, [NaN, 1.0, 2.0, 3.0])
     end
+
+    @testset "v2.2.2 regression: EMP-064 :beta3 normalized log-space weights" begin
+        # Extreme (a, b) = (600, 600) never underflows to NaN and matches :beta2 when θ₃ = 0
+        w_ext = midas_weights([600.0, 600.0, 0.0], 12; kind=:beta3)
+        w_b2 = midas_weights([600.0, 600.0], 12; kind=:beta2)
+        @test all(isfinite, w_ext)
+        @test sum(w_ext) ≈ 1.0 atol=1e-12
+        @test w_ext ≈ w_b2 atol=1e-12
+
+        # Nonzero θ₃ = 0.01 adds to normalized Beta PDF without collapsing shape to uniform 1/12
+        w_pk = midas_weights([20.0, 20.0, 0.01], 12; kind=:beta3)
+        @test sum(w_pk) ≈ 1.0 atol=1e-12
+        @test w_pk[6] > 0.35
+        @test w_pk[1] < 0.02
+
+        # Analytic Jacobian matches ForwardDiff at both moderate and extreme (a, b)
+        for th in ([20.0, 20.0, 0.01], [600.0, 600.0, 0.0], [1.2, 4.0, 0.05])
+            Ja = _midas_weights_jac(th, 12, :beta3)
+            Jf = ForwardDiff.jacobian(t -> _midas_weights(t, 12, :beta3), th)
+            @test all(isfinite, Ja)
+            @test Ja ≈ Jf atol=1e-9
+        end
+    end
 end

@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.2.1` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.2.2` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -104,16 +104,16 @@ save_plot(plot_result(res_irf; shock="Monetary Policy", ncols=2), "uhlig_monetar
   Shocks                                4
   Horizon                  20 (h = 0..19)
   Quantiles                 16%, 50%, 84%
-  Effective draws   1128/1137 (9 dropped)
+  Effective draws   1134/1143 (9 dropped)
 
                           Shock: Monetary Policy (Point)
 
                       h=0        h=1        h=4        h=8       h=12       h=19
 
-  Real GDP         0.2620     0.2619     0.1551     0.0315     0.0227     0.0352
-  GDP Deflator   -0.0880*   -0.1284*   -0.2708*   -0.4236*   -0.5518*   -0.6617*
-  Commodity      -1.3824*   -1.9448*   -2.1611*   -2.4609*   -2.0541*   -1.1627*
-  Fed Funds       0.4109*    0.3972*    0.1920*    -0.0455    -0.1248    -0.0995
+  Real GDP         0.2618     0.2609     0.1511     0.0283     0.0210     0.0346
+  GDP Deflator   -0.0915*   -0.1330*   -0.2804*   -0.4392*   -0.5723*   -0.6874*
+  Commodity      -1.3948*   -1.9695*   -2.2057*   -2.5205*   -2.1063*   -1.2102*
+  Fed Funds       0.4210*    0.4056*    0.1931*    -0.0487    -0.1286    -0.1033
 
   ... (Unidentified 1–3 omitted)
 

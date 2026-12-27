@@ -36,14 +36,15 @@ of `f(x)`, columns = elements of `x`). Used to assemble the QMLE per-observation
 score matrix `S` for the Bollerslev–Wooldridge sandwich, because the fractional
 `_frac_diff_weights` recursion is not ForwardDiff-differentiable.
 """
-function _fd_jacobian(f, x::Vector{T}; step::T=T(1e-5)) where {T}
+function _fd_jacobian(f, x::Vector{T}; step::Real=max(T(1e-5), cbrt(eps(T)))) where {T}
+    h = T(step)
     k = length(x)
     f0 = f(x)
     J = Matrix{T}(undef, length(f0), k)
     @inbounds for j in 1:k
-        xp = copy(x); xp[j] += step
-        xm = copy(x); xm[j] -= step
-        J[:, j] = (f(xp) .- f(xm)) ./ (2step)
+        xp = copy(x); xp[j] += h
+        xm = copy(x); xm[j] -= h
+        J[:, j] = (f(xp) .- f(xm)) ./ (2 * h)
     end
     J
 end
@@ -233,6 +234,7 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
                           max_iter::Int=1000,
                           dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(r, "r")
+    _validate_nonconstant_volatility_series(r, "r")
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
@@ -261,7 +263,7 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
     obj = params -> _figarch_negloglik(params, y, p, q, K)
     res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
     res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
-                                  g_tol=T(1e-8), f_reltol=T(1e-11))
+                                  g_tol=default_abstol(T), f_reltol=max(T(1e-11), T(100) * eps(T)))
     if isfinite(res.minimum) && res.minimum <= res1.minimum
         p_opt = res.minimizer
         negll = res.minimum
@@ -293,9 +295,13 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
     n_neg = _figarch_nonneg_count(lambda)
 
     # Bollerslev–Wooldridge QMLE sandwich (optimization space), finite-difference score
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y : TC.(y)
+    p_cov = TC === T ? p_opt : TC.(p_opt)
+    obj_cov = TC === T ? obj : (params -> _figarch_negloglik(params, y_cov, p, q, K))
     param_vcov = try
-        H = _numerical_hessian(obj, p_opt)
-        S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, y, p, q, K), p_opt)
+        H = _numerical_hessian(obj_cov, p_cov)
+        S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, y_cov, p, q, K), p_cov)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -326,18 +332,20 @@ function StatsAPI.vcov(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    lo, hi = floatmin(T), one(T) - eps(T)
-    p_opt = vcat(m.mu, log(max(m.omega, lo)),
-                 _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
-                 _logit(clamp(m.d, lo, hi)))
+    TC = _vol_cov_eltype(T)
+    lo, hi = floatmin(TC), one(TC) - eps(TC)
+    p_opt = vcat(TC(m.mu), log(max(TC(m.omega), lo)),
+                 _logit.(clamp.(TC.(m.phi), lo, hi)), _logit.(clamp.(TC.(m.beta), lo, hi)),
+                 _logit(clamp(TC(m.d), lo, hi)))
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
-        m.param_vcov
+        TC === T ? m.param_vcov : TC.(m.param_vcov)
     else
-        obj = params -> _figarch_negloglik(params, m.y, p, q, m.truncation)
+        y_cov = TC === T ? m.y : TC.(m.y)
+        obj = params -> _figarch_negloglik(params, y_cov, p, q, m.truncation)
         try
             H = _numerical_hessian(obj, p_opt)
             if cov_type === :robust
-                S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
+                S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, y_cov, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -348,23 +356,26 @@ function StatsAPI.vcov(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
         end
     end
 
-    jac = Vector{T}(undef, k)
-    jac[1] = one(T)                                # μ identity
-    jac[2] = m.omega                               # ω = exp(·)
+    jac = Vector{TC}(undef, k)
+    jac[1] = one(TC)                                # μ identity
+    jac[2] = TC(m.omega)                            # ω = exp(·)
     for i in 1:q
-        jac[2+i] = m.phi[i] * (one(T) - m.phi[i])  # logistic'
+        phi_i = TC(m.phi[i])
+        jac[2+i] = phi_i * (one(TC) - phi_i)        # logistic'
     end
     for j in 1:p
-        jac[2+q+j] = m.beta[j] * (one(T) - m.beta[j])
+        beta_j = TC(m.beta[j])
+        jac[2+q+j] = beta_j * (one(TC) - beta_j)
     end
-    jac[3+q+p] = m.d * (one(T) - m.d)
+    d_c = TC(m.d)
+    jac[3+q+p] = d_c * (one(TC) - d_c)
     V = (jac .* C_opt) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (V .+ V')))
 end
 
 function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 """Standard error of the fractional-integration parameter `d`."""
@@ -520,6 +531,7 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
                            max_iter::Int=1000,
                            dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(r, "r")
+    _validate_nonconstant_volatility_series(r, "r")
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
@@ -548,7 +560,7 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
     obj = params -> _fiegarch_negloglik(params, y, p, q, K)
     res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
     res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
-                                  g_tol=T(1e-8), f_reltol=T(1e-11))
+                                  g_tol=default_abstol(T), f_reltol=max(T(1e-11), T(100) * eps(T)))
     if isfinite(res.minimum) && res.minimum <= res1.minimum
         p_opt = res.minimizer
         negll = res.minimum
@@ -571,9 +583,13 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
     k = 5 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y : TC.(y)
+    p_cov = TC === T ? p_opt : TC.(p_opt)
+    obj_cov = TC === T ? obj : (params -> _fiegarch_negloglik(params, y_cov, p, q, K))
     param_vcov = try
-        H = _numerical_hessian(obj, p_opt)
-        S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, y, p, q, K), p_opt)
+        H = _numerical_hessian(obj_cov, p_cov)
+        S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, y_cov, p, q, K), p_cov)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -604,18 +620,20 @@ function StatsAPI.vcov(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    lo, hi = floatmin(T), one(T) - eps(T)
-    p_opt = vcat(m.mu, m.omega, m.theta, m.gamma,
-                 _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
-                 _logit(clamp(T(2) * m.d, lo, hi)))
+    TC = _vol_cov_eltype(T)
+    lo, hi = floatmin(TC), one(TC) - eps(TC)
+    p_opt = vcat(TC(m.mu), TC(m.omega), TC(m.theta), TC(m.gamma),
+                 _logit.(clamp.(TC.(m.phi), lo, hi)), _logit.(clamp.(TC.(m.beta), lo, hi)),
+                 _logit(clamp(TC(2) * TC(m.d), lo, hi)))
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
-        m.param_vcov
+        TC === T ? m.param_vcov : TC.(m.param_vcov)
     else
-        obj = params -> _fiegarch_negloglik(params, m.y, p, q, m.truncation)
+        y_cov = TC === T ? m.y : TC.(m.y)
+        obj = params -> _fiegarch_negloglik(params, y_cov, p, q, m.truncation)
         try
             H = _numerical_hessian(obj, p_opt)
             if cov_type === :robust
-                S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
+                S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, y_cov, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -626,22 +644,25 @@ function StatsAPI.vcov(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
         end
     end
 
-    jac = ones(T, k)                               # μ, ω, θ, γ identity
+    jac = ones(TC, k)                               # μ, ω, θ, γ identity
     for i in 1:q
-        jac[4+i] = m.phi[i] * (one(T) - m.phi[i])
+        phi_i = TC(m.phi[i])
+        jac[4+i] = phi_i * (one(TC) - phi_i)
     end
     for j in 1:p
-        jac[4+q+j] = m.beta[j] * (one(T) - m.beta[j])
+        beta_j = TC(m.beta[j])
+        jac[4+q+j] = beta_j * (one(TC) - beta_j)
     end
     # d(x) = 0.5 * logistic(x) ⇒ dd/dx = d * (1 - 2d)
-    jac[5+q+p] = m.d * (one(T) - T(2) * m.d)
+    d_c = TC(m.d)
+    jac[5+q+p] = d_c * (one(TC) - TC(2) * d_c)
     V = (jac .* C_opt) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (V .+ V')))
 end
 
 function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 """Standard error of the fractional-integration parameter `d`."""

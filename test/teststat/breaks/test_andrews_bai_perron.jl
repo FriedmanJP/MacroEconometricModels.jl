@@ -508,4 +508,31 @@ end
             @test !occursin(" 0.0 ", sb)
         end
     end
+
+    @testset "Mixed-scale column equilibration (1e12)" begin
+        rng = Xoshiro(14099)
+        n_ms = 120
+        x_ms = randn(rng, n_ms)
+        X1 = hcat(ones(n_ms), x_ms)
+        X_big = hcat(ones(n_ms), 1e12 .* x_ms)
+        y_ms = vcat(1.0 .+ 2.0 .* x_ms[1:60], 4.0 .- 1.0 .* x_ms[61:120]) .+ 0.3 .* randn(rng, n_ms)
+
+        r_and1 = test_andrews(y_ms, X1; test=:supwald)
+        r_and2 = test_andrews(y_ms, X_big; test=:supwald)
+        @test r_and2.break_index == r_and1.break_index
+        @test r_and2.statistic ≈ r_and1.statistic atol=1e-8
+        @test r_and2.pvalue ≈ r_and1.pvalue atol=1e-8
+
+        r_bp1 = test_bai_perron(y_ms, X1; max_breaks=2)
+        r_bp2 = test_bai_perron(y_ms, X_big; max_breaks=2)
+        @test r_bp2.n_breaks == r_bp1.n_breaks
+        @test r_bp2.break_dates == r_bp1.break_dates
+        @test r_bp2.supf_stats ≈ r_bp1.supf_stats atol=1e-8
+        for i in 1:(r_bp1.n_breaks + 1)
+            @test r_bp2.regime_coefs[i][1] ≈ r_bp1.regime_coefs[i][1] atol=1e-8
+            @test r_bp2.regime_coefs[i][2] ≈ r_bp1.regime_coefs[i][2] * 1e-12 rtol=1e-8
+            @test r_bp2.regime_ses[i][1] ≈ r_bp1.regime_ses[i][1] rtol=1e-8
+            @test r_bp2.regime_ses[i][2] ≈ r_bp1.regime_ses[i][2] * 1e-12 rtol=1e-8
+        end
+    end
 end

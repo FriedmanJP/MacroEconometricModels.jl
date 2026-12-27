@@ -33,6 +33,7 @@ using MacroEconometricModels: _frac_diff, _frac_diff_weights, _frac_diff_fft,
 using Statistics
 using Random
 using LinearAlgebra
+using ForwardDiff
 using Distributions: loggamma
 import StatsAPI
 
@@ -468,6 +469,32 @@ end
         @test_throws DataValidationError test_gph(x_inf)
         @test_throws DataValidationError test_local_whittle(x_nan)
         @test_throws DataValidationError test_local_whittle(x_inf)
+    end
+
+    @testset "v2.2.2 Regressions (EMP-041, EMP-043, EMP-046): boundary d_se, Dual weights & trunc" begin
+        # EMP-041: I(1) series saturating d -> +0.5 stays strictly interior and reports d_se = NaN (never 0.0)
+        rng = Xoshiro(4101)
+        y_i1 = cumsum(randn(rng, 200))
+        m_i1 = estimate_arfima(y_i1, 0, 0; method=:css)
+        @test -0.5 < m_i1.d < 0.5
+        if abs(m_i1.d) >= 0.5 - 1e-5
+            @test isnan(m_i1.d_se)
+            @test isnan(StatsAPI.stderror(m_i1)[2])
+        end
+
+        # EMP-043: _frac_diff_weights supports ForwardDiff.Dual without StackOverflowError
+        fd_d = ForwardDiff.derivative(d -> _frac_diff_weights(d, 5)[4], 0.4)
+        fd_num = (_frac_diff_weights(0.4 + 1e-6, 5)[4] - _frac_diff_weights(0.4 - 1e-6, 5)[4]) / 2e-6
+        @test isfinite(fd_d)
+        @test fd_d ≈ fd_num atol=1e-7
+
+        # EMP-046: _arfima_autocov respects user trunc beyond maxlag + 50
+        # Use persistent AR (0.97^200 ≈ 2.3e-3) so tail truncation separates clearly beyond 1e-4
+        g200 = _arfima_autocov(0.35, [0.97], Float64[], 1.0, 20; trunc=200)
+        g500 = _arfima_autocov(0.35, [0.97], Float64[], 1.0, 20; trunc=500)
+        @test g500[1] > g200[1]
+        @test !isapprox(g500[1], g200[1]; atol=1e-4)
+        @test_throws ArgumentError _arfima_autocov(0.35, [0.97], Float64[], 1.0, 20; trunc=0)
     end
 
 end

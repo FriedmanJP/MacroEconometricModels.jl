@@ -544,3 +544,86 @@ end
         @test 0.75 < ratio_lo < 0.90
     end
 end
+
+@testset "v2.2.2 regressions: EMP-025, 026, 030, 031, 032, 034" begin
+    # EMP-025: scale invariance across 1e-8 * x, x, 1e+8 * x for ACF/PACF/CCF/cross-spectrum
+    rng = Xoshiro(222025)
+    x0 = dgp_arima(rng; phi=[0.8], T=256).y
+    y0 = 2.0 .* x0 .+ 0.3 .* randn(rng, 256)
+    acf_ref = acf(x0; lags=5).acf
+    pacf_ref = pacf(x0; lags=5, method=:levinson).pacf
+    ccf_ref = ccf(x0, y0; lags=5).ccf
+    cs_ref = cross_spectrum(x0, y0)
+    for sc in (1e-8, 1e+8)
+        @test acf(sc .* x0; lags=5).acf ≈ acf_ref atol=1e-12
+        @test pacf(sc .* x0; lags=5, method=:levinson).pacf ≈ pacf_ref atol=1e-12
+        @test acf_pacf(sc .* x0; lags=5).acf ≈ acf_ref atol=1e-12
+        @test ccf(sc .* x0, sc .* y0; lags=5).ccf ≈ ccf_ref atol=1e-12
+        cs_sc = cross_spectrum(sc .* x0, sc .* y0)
+        @test cs_sc.coherence ≈ cs_ref.coherence atol=1e-12
+        @test cs_sc.gain ≈ cs_ref.gain atol=1e-12
+        @test cs_sc.phase ≈ cs_ref.phase atol=1e-12
+        @test cs_sc.co_spectrum ≈ (sc^2) .* cs_ref.co_spectrum rtol=1e-11
+    end
+    _, coh_self = coherence(1e-8 .* x0, 1e-8 .* x0)
+    @test all(v -> isapprox(v, 1.0; atol=1e-10), coh_self)
+    # Non-dyadic constant series (fill(0.1)) still detected as constant
+    @test all(iszero, acf(fill(0.1, 200); lags=5).acf)
+
+    # EMP-026: _pacf_ols invariant under huge level shift (1e8 .+ x)
+    p_ols_0 = pacf(x0; lags=5, method=:ols).pacf
+    p_ols_shift = pacf(1e8 .+ x0; lags=5, method=:ols).pacf
+    @test p_ols_shift ≈ p_ols_0 atol=1e-6
+
+    # EMP-030: default Welch estimator is consistent (seg_len grows sublinearly, err drops)
+    rng = Xoshiro(222030)
+    true_spec(w) = abs2(1 + 0.4 * exp(-im * w)) / (2π * abs2(1 - 0.6 * exp(-im * w)))
+    errs_512 = Float64[]
+    errs_8192 = Float64[]
+    nf_512 = 0
+    nf_8192 = 0
+    for _ in 1:8
+        e_long = randn(rng, 8192)
+        y_arma = zeros(8192)
+        for t in 2:8192
+            y_arma[t] = 0.6 * y_arma[t - 1] + e_long[t] + 0.4 * e_long[t - 1]
+        end
+        w_512 = spectral_density(y_arma[1:512]; method=:welch)
+        w_8192 = spectral_density(y_arma; method=:welch)
+        nf_512 = length(w_512.freq)
+        nf_8192 = length(w_8192.freq)
+        push!(errs_512, mean(abs.(log.(w_512.density[2:end] ./ true_spec.(w_512.freq[2:end])))))
+        push!(errs_8192, mean(abs.(log.(w_8192.density[2:end] ./ true_spec.(w_8192.freq[2:end])))))
+    end
+    @test nf_8192 > nf_512
+    @test mean(errs_8192) < 0.75 * mean(errs_512)
+
+    # EMP-031: zero-energy window at segment_length=2 throws ArgumentError; n_freq=1 in :ar is finite
+    @test_throws ArgumentError spectral_density(x0; method=:welch, segment_length=2)
+    @test_throws ArgumentError cross_spectrum(x0, y0; segment_length=2)
+    @test all(isfinite, spectral_density(x0; method=:welch, window=:rectangular, segment_length=2).density)
+    r_ar1 = spectral_density(x0; method=:ar, order=1, n_freq=1)
+    @test r_ar1.freq == [0.0]
+    @test length(r_ar1.density) == 1
+    @test isfinite(r_ar1.density[1])
+    @test_throws ArgumentError spectral_density(x0; method=:ar, n_freq=0)
+
+    # EMP-032: Daniell _spectral_smoothed excludes demeaned zero DC bin & adjusts boundary DOF
+    rng = Xoshiro(222032)
+    dc_vals = [spectral_density(randn(rng, 256); method=:smoothed, bandwidth=1).density[1] for _ in 1:200]
+    @test isapprox(mean(dc_vals), 1.0 / (2π); rtol=0.15)
+    r_sm = spectral_density(x0; method=:smoothed, bandwidth=3, conf_level=0.95)
+    @test r_sm.ci_upper[1] / max(r_sm.density[1], 1e-30) > r_sm.ci_upper[10] / max(r_sm.density[10], 1e-30)
+
+    # EMP-034: transfer_function(:baxter_king; pl=2), DC retention at f_low=0, dates forwarding
+    tf_bk2 = transfer_function(:baxter_king; pl=2, pu=8, K=6)
+    @test all(isfinite, tf_bk2.gain)
+    @test all(iszero, tf_bk2.phase)
+    y_dc = 10.0 .+ x0
+    bp_dc = filter_bandpass(y_dc, 0.0, Float64(π))
+    @test bp_dc.cycle ≈ y_dc atol=1e-10
+    @test maximum(abs, bp_dc.trend) < 1e-10
+    dts = ["t$i" for i in 1:length(x0)]
+    bp_kw = filter_bandpass(x0; f_low=0.2, f_high=1.0, dates=dts)
+    @test bp_kw.dates == dts
+end

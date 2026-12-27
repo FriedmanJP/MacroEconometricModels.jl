@@ -9,6 +9,7 @@ using MacroEconometricModels
 using Statistics
 using LinearAlgebra
 using Random
+using Distributions
 import StatsAPI
 
 @testset "GMM Diagnostics & Overidentification" begin
@@ -296,7 +297,7 @@ end
     Y = dgp_var(rng; A=A, B0=B0, T=2000).Y
     models = MacroEconometricModels.estimate_lp_gmm(Y, 1, 4; lags=1, weighting=:two_step)
     models_id = MacroEconometricModels.estimate_lp_gmm(Y, 1, 4; lags=1, weighting=:identity)
-    IRF = true_var_irf(A, B0, 4)
+    IRF = true_var_irf(A, B0, 5)
     @test length(models) == 5
     for h in 0:4
         @test models[h + 1].theta[2] ≈ IRF[h + 1, 1, 1] atol=0.1
@@ -415,4 +416,26 @@ end
     @test maximum(abs, g_opt) < 1e-6
     H_exact = 2.0 .* (G_t' * W * G_t)
     @test minimum(eigvals(Symmetric(H_exact))) > 0.0
+end
+
+@testset "EMP-127 & EMP-128: Rank-deficient Hansen J effective df & Int theta0" begin
+    rng = Xoshiro(1270)
+    n = 200
+    z1 = randn(rng, n)
+    z2 = randn(rng, n)
+    x = 0.7 .* z1 .+ 0.5 .* z2 .+ 0.4 .* randn(rng, n)
+    y = 1.5 .* x .+ 0.5 .* randn(rng, n)
+    dat = hcat(y, x, z1, z2)
+    # 3 moments with rank 2 (m3 == 2 * m1) and 1 parameter => nominal df = 2, effective df = 1
+    mom_rd(th, d) = begin
+        e = d[:, 1] .- d[:, 2] .* th[1]
+        hcat(d[:, 3] .* e, d[:, 4] .* e, 2.0 .* d[:, 3] .* e)
+    end
+    res_rd = estimate_gmm(mom_rd, [0], dat; weighting=:two_step, hac=false)  # Vector{Int} theta0 (EMP-128)
+    @test res_rd.n_moments == 3
+    @test res_rd.n_params == 1
+    jt = test_hansen_j(res_rd)
+    @test jt.df == 1
+    @test jt.pvalue ≈ ccdf(Chisq(jt.df), jt.statistic) rtol=1e-10
+    @test occursin("Hansen J(1)", sprint(show, res_rd))
 end

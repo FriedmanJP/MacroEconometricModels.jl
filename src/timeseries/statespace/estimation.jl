@@ -85,21 +85,27 @@ function _ss_loglik_from_build(build::Function, θ::AbstractVector, ykern::Matri
     dvec = (d_in === nothing || all(iszero, d_in)) ? nothing : Vector{S}(d_in)
     cvec = (c_in === nothing || all(iszero, c_in)) ? nothing : Vector{S}(c_in)
     G_kern = G_in === nothing ? nothing : Matrix{S}(Rm * Matrix{S}(G_in))
+    use_exact_diffuse = (a1_in === nothing && P1_in === nothing && init_mode === :diffuse)
     a_init, P_init = if a1_in !== nothing && P1_in !== nothing
         Vector{S}(a1_in), Matrix{S}(P1_in)
+    elseif use_exact_diffuse
+        zeros(S, n_state), zeros(S, n_state, n_state)
     else
         _kalman_init(init_mode, Tm, RQR, n_state; kappa=kappa)
     end
     return _kalman_filter!(nothing, ykern, Zm, Tm, RQR, Hm;
                            d=dvec, b=cvec, a0=a_init, P0=P_init,
-                           predict_first=false, G=G_kern)
+                           predict_first=false, G=G_kern,
+                           init_mode=(use_exact_diffuse ? :diffuse : nothing),
+                           kappa=kappa)
 end
 
 # -----------------------------------------------------------------------------
 # Full filter + smoother driver — populates all fit arrays for a materialized spec.
 # Returns a NamedTuple consumed by the finalizers.
 # -----------------------------------------------------------------------------
-function _ss_filter_smooth(spec::StateSpaceModel{T}, y::Matrix{T}) where {T<:AbstractFloat}
+function _ss_filter_smooth(spec::StateSpaceModel{T}, y::Matrix{T};
+                           kappa::Real=1e6) where {T<:AbstractFloat}
     n_obs, n_state = spec.n_obs, spec.n_state
     T_obs = size(y, 1)
     ykern = Matrix{T}(permutedims(y))                    # n_obs × T_obs
@@ -109,9 +115,18 @@ function _ss_filter_smooth(spec::StateSpaceModel{T}, y::Matrix{T}) where {T<:Abs
     cvec = all(iszero, spec.c) ? nothing : spec.c
     G_kern = spec.G === nothing ? nothing : Matrix{T}(spec.R * spec.G)
     store = KalmanFilterStore{T}(n_state, T_obs; innovations=true)
-    ll = _kalman_filter!(store, ykern, spec.Z, spec.Tt, RQR, Hh;
-                         d=dvec, b=cvec, a0=spec.a1, P0=spec.P1,
-                         predict_first=false, G=G_kern)
+    if spec.Z_tv !== nothing && size(spec.Z_tv, 3) == T_obs && spec.G === nothing
+        ll = _tvz_kalman_filter!(store, ykern, spec.Z_tv, spec.Tt, RQR, Hh;
+                                 d=dvec, b=cvec, a0=spec.a1, P0=spec.P1,
+                                 predict_first=false)
+    else
+        use_exact_diffuse = (spec.init_mode === :diffuse)
+        ll = _kalman_filter!(store, ykern, spec.Z, spec.Tt, RQR, Hh;
+                             d=dvec, b=cvec, a0=spec.a1, P0=spec.P1,
+                             predict_first=false, G=G_kern,
+                             init_mode=(use_exact_diffuse ? :diffuse : nothing),
+                             kappa=kappa)
+    end
     a_smooth, P_smooth, _ = _rts_smoother(store, spec.Tt; G=G_kern, y=ykern)
 
     filtered_state = Matrix{T}(permutedims(store.a_filt))   # T_obs × n_state
@@ -145,14 +160,15 @@ end
 function _ss_assemble(spec::StateSpaceModel{T}, y::Matrix{T}, fit, θ::Vector{T},
                       names::Vector{String}, builder, converged::Bool,
                       method::Symbol;
-                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                      dates::Union{Nothing,Vector{String}}=nothing,
+                      Z_tv::Union{Nothing,Array{T,3}}=spec.Z_tv) where {T<:AbstractFloat}
     StateSpaceModel{T}(spec.Z, spec.H, spec.Tt, spec.Q, spec.d, spec.c, spec.R, spec.G,
                        spec.a1, spec.P1, spec.init_mode, y,
                        fit.filtered_state, fit.filtered_cov,
                        fit.smoothed_state, fit.smoothed_cov,
                        fit.innovations, fit.std_residuals, fit.loglik,
                        θ, names, builder, converged, method,
-                       spec.n_obs, spec.n_state, size(y, 1), dates)
+                       spec.n_obs, spec.n_state, size(y, 1), dates, Z_tv)
 end
 
 function _ss_extract_dates(y, dates::Union{Nothing,AbstractVector}, T_obs::Int)
@@ -195,6 +211,7 @@ prediction-error-decomposition log-likelihood.
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 - `param_names=nothing`: Optional parameter labels for `theta`.
 - `theta_transform=identity`: Transformation applied to `θ̂` before display in `report()`.
+- `theta_inverse=nothing`: Optional inverse transformation mapping display-space parameters back to unconstrained `θ` for numerical Jacobian/delta-method standard errors (`nothing` uses finite differences of `theta_transform`).
 - `display_names=nothing`: Optional display labels overriding `param_names` in `report()`.
 - `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
 - `tol::Union{Nothing,Real}=nothing`: Gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
@@ -203,6 +220,7 @@ prediction-error-decomposition log-likelihood.
 function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
                              param_names=nothing, theta_transform=identity,
+                             theta_inverse=nothing,
                              display_names=nothing, max_iter::Int=1000,
                              tol::Union{Nothing,Real}=nothing,
                              dates::Union{Nothing,AbstractVector}=nothing)
@@ -222,14 +240,21 @@ function estimate_statespace(y, build::Function, θ0::AbstractVector;
     θ̂ = res.minimizer
     converged = res.converged
     spec = _ss_from_namedtuple(build(θ̂); init_mode=init_mode, kappa=kappa)
-    fit = _ss_filter_smooth(spec, ydat)
+    fit = _ss_filter_smooth(spec, ydat; kappa=kappa)
     θ_disp = Vector{T}(theta_transform(θ̂))
+    stored_builder = if theta_transform === identity
+        build
+    elseif theta_inverse !== nothing
+        θ -> build(theta_inverse(θ))
+    else
+        nothing
+    end
     names = display_names !== nothing ? collect(String.(display_names)) :
             (param_names !== nothing ? collect(String.(param_names)) :
              ["θ$i" for i in 1:length(θ̂)])
     converged || _warn_nonconvergence("estimate_statespace", res.iterations, max_iter;
                                       metric=res.minimum)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle; dates=dts)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, stored_builder, converged, :mle; dates=dts)
 end
 
 function estimate_statespace(y, ss::StateSpaceModel;
@@ -280,7 +305,9 @@ function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
     θ0 = [log(v0 / 2), log(v0 / 2)]
     dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"],
+                               theta_transform=(θ -> exp.(θ)),
+                               theta_inverse=(θ -> log.(θ)),
+                               display_names=["σ²_ε", "σ²_η"],
                                dates=dts)
 end
 
@@ -317,7 +344,9 @@ function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e
     θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100)]
     dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"],
+                               theta_transform=(θ -> exp.(θ)),
+                               theta_inverse=(θ -> log.(θ)),
+                               display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"],
                                dates=dts)
 end
 
@@ -457,6 +486,7 @@ function estimate_basic_structural(y; s::Union{Nothing,Int}=nothing,
     return estimate_statespace(ydat, build, θ0;
                                init_mode=init_mode, kappa=kappa,
                                theta_transform=(θ -> exp.(θ)),
+                               theta_inverse=(θ -> log.(θ)),
                                display_names=["σ²_ε", "σ²_ξ", "σ²_ζ", "σ²_ω"],
                                max_iter=max_iter, tol=tol, dates=dts)
 end
@@ -522,14 +552,18 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     fit = _tvp_filter_smooth(y_col, Xf, θ̂, Tt, Rr; init_mode=init_mode, kappa=kappa)
     Hh = reshape([exp(θ̂[1])], 1, 1)
     Qq = Matrix(Diagonal(exp.(θ̂[2:end])))
-    # Store most recent covariate row X[end:end, :] so forecast(ss, h) holds latest X_T constant
+    # Store most recent covariate row X[end:end, :] in Z for forecast(ss, h) and full Z_t path in Z_tv
+    Z_tv = Array{Float64,3}(undef, 1, k, Tn)
+    @inbounds for t in 1:Tn, j in 1:k
+        Z_tv[1, j, t] = Xf[t, j]
+    end
     spec = StateSpaceModel(Xf[end:end, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
     θ_disp = exp.(θ̂)
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
     converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, max_iter;
                                       metric=res.minimum)
     dts = _ss_extract_dates(y, dates, Tn)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle; dates=dts)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle; dates=dts, Z_tv=Z_tv)
 end
 
 # Time-varying-Z Kalman: type-generic in θ (supporting ForwardDiff.Dual for exact AD)

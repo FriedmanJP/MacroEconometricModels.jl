@@ -275,8 +275,8 @@ nvars(slp::StructuralLP) = nvars(slp.var_model)
 
 Direct multi-step LP forecast result.
 
-Each horizon ``h`` projects the baseline response from predetermined controls and adds
-the causal shock-path convolution ``\\hat{y}_{T+h} = \\hat{\\alpha}_h + \\hat{\\Gamma}_h \\cdot \\text{controls}_T + \\sum_{m=0}^{h-1} \\hat{\\beta}_m \\cdot \\text{shock}_{h-m}``.
+Each horizon ``h`` projects the baseline response from the forecast-origin shock value ``s_T`` and predetermined controls, and adds
+the causal shock-path convolution ``\\hat{y}_{T+h} = \\hat{\\alpha}_h + \\hat{\\beta}_h s_T + \\hat{\\Gamma}_h \\cdot \\text{controls}_T + \\sum_{m=0}^{h-1} \\hat{\\beta}_m \\cdot \\text{shock}_{h-m}``.
 
 # Fields
 - `forecast::Matrix{T}`: Point forecasts (`H × n_response`).

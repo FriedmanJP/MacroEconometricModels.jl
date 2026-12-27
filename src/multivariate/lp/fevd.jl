@@ -114,7 +114,8 @@ function fevd(slp::StructuralLP{T}, horizon::Int;
             if n_boot > 0
                 bc, se_h, ci_lo, ci_hi, n_fail = _lp_fevd_bootstrap(
                     shock_eps, Y_eff[:, resp], H, lp_lags,
-                    raw_vals, method, n_boot, T(conf_level), var_lags, rng)
+                    raw_vals, method, n_boot, T(conf_level), var_lags, rng;
+                    bias_correct=bias_correct)
 
                 n_req_total += n_boot
                 n_fail_total += n_fail
@@ -342,7 +343,8 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
                              method::Symbol,
                              n_boot::Int, conf_level::T,
                              var_lags_opt::Union{Nothing,Int},
-                             rng::AbstractRNG=Random.default_rng()) where {T}
+                             rng::AbstractRNG=Random.default_rng();
+                             bias_correct::Bool=true) where {T}
     T_obs = length(shock)
 
     # 1. Fit bivariate VAR on w = (z, y)
@@ -406,12 +408,13 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
 
         se_arr[h] = std(valid)
 
-        # Centered bootstrap CIs (Kilian 1998)
+        # Centered bootstrap CIs (Kilian 1998) centered on the reported point estimate
+        center = bias_correct ? bc[h] : raw_vals[h]
         delta = valid .- mean_boot
         q_lo = T(quantile(delta, alpha))
         q_hi = T(quantile(delta, 1 - alpha))
-        ci_lo[h] = clamp(bc[h] + q_lo, zero(T), one(T))
-        ci_hi[h] = clamp(bc[h] + q_hi, zero(T), one(T))
+        ci_lo[h] = clamp(center + q_lo, zero(T), one(T))
+        ci_hi[h] = clamp(center + q_hi, zero(T), one(T))
     end
 
     bc, se_arr, ci_lo, ci_hi, n_failed

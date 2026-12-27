@@ -271,6 +271,7 @@ const M_PAN = MacroEconometricModels
         @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; slope=:bogus)
         @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; cov_type=:bogus)
         @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; n_boot=0)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; cov_type=:bootstrap, n_boot=1)
         @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; tol=-1.0)
         @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; varnames=["only_one"])
         @test_throws DimensionMismatch estimate_panel_qfm(Y_mat, zeros(N + 1, T_obs, p), 1, 0.5)

@@ -45,7 +45,7 @@ function _pacf_levinson(rho::AbstractVector{T}, maxlag::Int) where {T<:AbstractF
         for j in 1:(k-1)
             den -= phi[j] * rho[j]
         end
-        abs(den) < T(1e-15) && break
+        abs(den) <= T(10) * eps(T) && break
         pacf_vals[k] = num / den
 
         # Update phi
@@ -59,29 +59,31 @@ function _pacf_levinson(rho::AbstractVector{T}, maxlag::Int) where {T<:AbstractF
     pacf_vals
 end
 
-"""OLS-based PACF: regress y_t on y_{t-1},...,y_{t-k}, take last coefficient."""
+"""OLS-based PACF: demean and scale y, regress y_t on [1, y_{t-1},...,y_{t-k}] via QR."""
 function _pacf_ols(y::AbstractVector{T}, maxlag::Int) where {T<:AbstractFloat}
     n = length(y)
     pacf_vals = zeros(T, maxlag)
+    yd = y .- mean(y)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return pacf_vals
+    ys = yd ./ ymax
 
     for k in 1:maxlag
         neff = n - k
         neff < k + 1 && break
 
-        # Build design matrix
-        X = ones(T, neff, k + 1)  # intercept + k lags
-        for j in 1:k
-            for t in 1:neff
-                X[t, j + 1] = y[t + k - j]
-            end
+        # Build demeaned, unit-scaled lag design matrix and solve via column-pivoted QR
+        # instead of un-demeaned X'X normal equations (EMP-026).
+        X = Matrix{T}(undef, neff, k + 1)
+        X[:, 1] .= one(T)
+        @inbounds for j in 1:k, t in 1:neff
+            X[t, j + 1] = ys[t + k - j]
         end
-        yy = y[(k+1):n]
+        yy = @view ys[(k + 1):n]
 
-        # OLS (robust_inv guards rank-deficient/constant series)
-        XtX = X' * X
-        Xty = X' * yy
-        beta = robust_inv(XtX) * Xty
-        pacf_vals[k] = beta[end]  # last lag coefficient
+        beta = Vector{T}(qr(X, ColumnNorm()) \ yy)
+        pacf_vals[k] = isfinite(beta[end]) ? beta[end] : zero(T)
     end
     pacf_vals
 end
@@ -150,14 +152,18 @@ function acf(y::AbstractVector{T}; lags::Int=0, conf_level::Real=DEFAULT_CI_MACR
     maxlag = max(1, maxlag)
     lag_idx = collect(1:maxlag)
 
-    # Sample ACF via biased estimator (Bartlett)
-    ymean = mean(y)
-    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-    gamma0 < T(1e-15) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    # Sample ACF via biased estimator (Bartlett), prescaled for exact scale invariance (EMP-025)
+    yd = y .- mean(y)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    ys = yd ./ ymax
+    gamma0 = sum(abs2, ys) / n
+    gamma0 <= floatmin(T) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
 
     rho = zeros(T, maxlag)
     for k in 1:maxlag
-        rho[k] = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / n / gamma0
+        rho[k] = sum(ys[t] * ys[t-k] for t in (k+1):n) / n / gamma0
     end
 
     z_val = T(_conf_z(lv))
@@ -209,18 +215,22 @@ function pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
     z_val = T(_conf_z(lv))
     ci = z_val / sqrt(T(n))
 
-    ymean = mean(y)
-    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-    gamma0 < T(1e-15) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    yd = y .- mean(y)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    ys = yd ./ ymax
+    gamma0 = sum(abs2, ys) / n
+    gamma0 <= floatmin(T) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
 
     if method == :levinson
         rho = zeros(T, maxlag)
         for k in 1:maxlag
-            rho[k] = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / n / gamma0
+            rho[k] = sum(ys[t] * ys[t-k] for t in (k+1):n) / n / gamma0
         end
         pacf_vals = _pacf_levinson(rho, maxlag)
     else
-        pacf_vals = _pacf_ols(y, maxlag)
+        pacf_vals = _pacf_ols(ys, maxlag)
     end
 
     ACFResult{T}(lag_idx, zeros(T, maxlag), pacf_vals, ci, nothing,
@@ -265,18 +275,22 @@ function acf_pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
     maxlag = max(1, maxlag)
     lag_idx = collect(1:maxlag)
 
-    # ACF
-    ymean = mean(y)
-    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-    gamma0 < T(1e-15) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    # ACF (prescaled for scale invariance, EMP-025)
+    yd = y .- mean(y)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    ys = yd ./ ymax
+    gamma0 = sum(abs2, ys) / n
+    gamma0 <= floatmin(T) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
 
     rho = zeros(T, maxlag)
     for k in 1:maxlag
-        rho[k] = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / n / gamma0
+        rho[k] = sum(ys[t] * ys[t-k] for t in (k+1):n) / n / gamma0
     end
 
     # PACF
-    pacf_vals = method == :levinson ? _pacf_levinson(rho, maxlag) : _pacf_ols(y, maxlag)
+    pacf_vals = method == :levinson ? _pacf_levinson(rho, maxlag) : _pacf_ols(ys, maxlag)
 
     z_val = T(_conf_z(lv))
     ci = z_val / sqrt(T(n))
@@ -327,18 +341,28 @@ function ccf(x::AbstractVector{T}, y::AbstractVector{T};
     maxlag = max(1, maxlag)
     lag_idx = collect(-maxlag:maxlag)
 
-    xmean, ymean = mean(x), mean(y)
-    sx = sqrt(sum((x[t] - xmean)^2 for t in 1:n) / n)
-    sy = sqrt(sum((y[t] - ymean)^2 for t in 1:n) / n)
+    xd = x .- mean(x)
+    yd = y .- mean(y)
+    xmax = maximum(abs, xd)
+    ymax = maximum(abs, yd)
+    x_level = max(maximum(abs, x), floatmin(T))
+    y_level = max(maximum(abs, y), floatmin(T))
 
-    (sx < T(1e-15) || sy < T(1e-15)) && return _zero_acf_result(T, lag_idx, n;
-        conf_level=lv, ccf_vals=zeros(T, 2 * maxlag + 1))
+    (xmax <= T(10) * eps(T) * x_level || ymax <= T(10) * eps(T) * y_level) &&
+        return _zero_acf_result(T, lag_idx, n; conf_level=lv, ccf_vals=zeros(T, 2 * maxlag + 1))
+
+    xs = xd ./ xmax
+    ys = yd ./ ymax
+    sx = sqrt(sum(abs2, xs) / n)
+    sy = sqrt(sum(abs2, ys) / n)
+    (sx <= floatmin(T) || sy <= floatmin(T)) &&
+        return _zero_acf_result(T, lag_idx, n; conf_level=lv, ccf_vals=zeros(T, 2 * maxlag + 1))
 
     ccf_vals = zeros(T, 2 * maxlag + 1)
     for k in -maxlag:maxlag
         s = zero(T)
         for t in max(1, 1 - k):min(n, n - k)
-            s += (x[t + k] - xmean) * (y[t] - ymean)
+            s += xs[t + k] * ys[t]
         end
         ccf_vals[k + maxlag + 1] = s / (n * sx * sy)
     end

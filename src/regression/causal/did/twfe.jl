@@ -170,18 +170,20 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
               "identifying event-time effects from staggered timing comparisons across treated cohorts."
     end
 
-    # Event-time grid: [-leads, ..., -1, 0, 1, ..., horizon]
-    # Reference period = -1 (omitted)
-    reference_period = -1
-    event_times_all = collect(-leads:horizon)
+    # Event-time grid respecting panel cadence dt (e.g., biennial dt=2 -> [-4, -2, 0, 2, 4], ref=-2)
+    grid_vals = sort(unique(vcat(unique(pd.time_id), cohorts)))
+    dt = _panel_time_step(grid_vals)
+    reference_period = -dt
+    event_times_all = collect((-leads * dt):dt:(horizon * dt))
     event_times_est = filter(!=(reference_period), event_times_all)
     n_dummies = length(event_times_est)
 
     # Build regression matrices
     # Construct event-time dummies for each observation plus Schmidheiny & Siegloch (2023)
-    # endpoint bin dummies for treated observations outside [-leads, horizon] (strictly
-    # excluding reference_period = -1 so it remains the sole omitted reference baseline).
-    pre_bin_cutoff = min(-leads, reference_period)
+    # endpoint bin dummies for treated observations outside [-leads*dt, horizon*dt] (strictly
+    # excluding reference_period = -dt so it remains the sole omitted reference baseline).
+    pre_bin_cutoff = min(-leads * dt, reference_period)
+    post_bin_cutoff = horizon * dt
     D = zeros(T, N_obs, n_dummies)
     d_pre_bin = zeros(T, N_obs)
     d_post_bin = zeros(T, N_obs)
@@ -198,7 +200,7 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
             if evt < pre_bin_cutoff
                 d_pre_bin[i] = one(T)
                 has_pre_bin = true
-            elseif evt > horizon
+            elseif evt > post_bin_cutoff
                 d_post_bin[i] = one(T)
                 has_post_bin = true
             else
@@ -223,7 +225,7 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     if has_post_bin
         bc += 1
         bin_cols[:, bc] .= d_post_bin
-        push!(bin_names, "e>$horizon")
+        push!(bin_names, "e>$post_bin_cutoff")
     end
 
     # Covariates

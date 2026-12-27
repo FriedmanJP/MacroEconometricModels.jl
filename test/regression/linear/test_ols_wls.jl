@@ -607,4 +607,42 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         @test m_noint.f_pval < 1e-10
     end
 
+    @testset "EMP-110 & EMP-119: leverage-1 singleton HC2/HC3 & cluster F df display" begin
+        rng = Xoshiro(901)
+        n = 60
+        X = hcat(ones(n), randn(rng, n), vcat(1.0, zeros(n - 1)))
+        y_big = X * [1e8, 2.0, 5.0] .+ randn(rng, n)
+        m_hc1 = estimate_reg(y_big, X; cov_type=:hc1)
+        m_hc2 = estimate_reg(y_big, X; cov_type=:hc2)
+        m_hc3 = estimate_reg(y_big, X; cov_type=:hc3)
+        @test all(isfinite, stderror(m_hc2))
+        @test all(isfinite, stderror(m_hc3))
+        @test stderror(m_hc2)[3] < 5.0 * stderror(m_hc1)[3]
+        @test stderror(m_hc3)[3] < 5.0 * stderror(m_hc1)[3]
+
+        # Exact mathematical invariance: singleton dummy SE is identical at y_scale = 1 and 1e8
+        y_small = X * [1.0, 2.0, 5.0] .+ (y_big .- X * [1e8, 2.0, 5.0])
+        m_s3 = estimate_reg(y_small, X; cov_type=:hc3)
+        @test stderror(m_hc3)[3] ≈ stderror(m_s3)[3] rtol=1e-6
+
+        # EMP-119: show(::RegModel) prints F(df_m, G - 1) matching cluster m.f_pval
+        rng = Xoshiro(902)
+        n_c = 200
+        G_c = 8
+        cl = repeat(1:G_c, inner=div(n_c, G_c))
+        Xc = hcat(ones(n_c), randn(rng, n_c, 3))
+        yc = Xc * [1.0, 0.8, -0.5, 0.4] .+ repeat(randn(rng, G_c), inner=div(n_c, G_c)) .+ randn(rng, n_c)
+        m_cl = estimate_reg(yc, Xc; cov_type=:cluster, clusters=cl)
+        s_cl = sprint(show, m_cl)
+        @test occursin("F(3, $(G_c - 1))", s_cl)
+        @test !occursin("F(3, $(n_c - 4))", s_cl)
+        @test m_cl.f_pval ≈ ccdf(FDist(3, G_c - 1), m_cl.f_stat) rtol=1e-10
+
+        # Strong-signal cluster fit (m.f_pval << 1e-12) also recovers exact G - 1 denominator df
+        yc_hi = Xc * [1.0, 20.0, -15.0, 12.0] .+ 0.2 .* randn(rng, n_c)
+        m_cl_hi = estimate_reg(yc_hi, Xc; cov_type=:cluster, clusters=cl)
+        @test m_cl_hi.f_pval < 1e-12
+        @test occursin("F(3, $(G_c - 1))", sprint(show, m_cl_hi))
+    end
+
 end

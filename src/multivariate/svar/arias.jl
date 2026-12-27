@@ -1076,12 +1076,40 @@ function _draw_Q_with_zero_restrictions(r::SVARRestrictions, Phi::Vector{Matrix{
         Q[:, s] = q
         push!(ortho_constraints, q)
     end
-    norm(Q' * Q - I) < 1e-10 || throw(IdentificationError(
+    ortho_tol = max(T(1e-10), T(100) * eps(T))
+    norm(Q' * Q - I) < ortho_tol || throw(IdentificationError(
         "identify_arias: orthogonal draw Q failed orthogonality tolerance (‖Q'Q - I‖ = $(norm(Q' * Q - I)))."))
     Q
 end
 
 # --- Arias et al. (2018) Setup & Volume Element Helpers ---
+
+function _zr_dedup_key(zr::AbstractSVARRestriction)
+    if zr isa ZeroRestriction
+        return (:zero, zr.variable, zr.shock, zr.horizon)
+    elseif zr isa LongRunZeroRestriction
+        return (:lr, zr.variable, zr.shock, -1)
+    elseif zr isa A0ZeroRestriction
+        return (:a0, zr.variable, zr.shock, -1)
+    elseif zr isa AplusZeroRestriction
+        return (:aplus, zr.variable, zr.shock, zr.lag)
+    end
+    return (typeof(zr), 0, 0, 0)
+end
+
+function _zeros_per_shock_effective(restrictions::SVARRestrictions, n::Int;
+                                    Phi=nothing, L=nothing, B=nothing, C1=nothing)
+    if Phi !== nothing && L !== nothing
+        return Int[_matrix_rank(_compute_ZF(restrictions, Phi, L, s; B=B, C1=C1)) for s in 1:n]
+    end
+    seen = [Set{Tuple{Symbol,Int,Int,Int}}() for _ in 1:n]
+    for zr in restrictions.zeros
+        if 1 <= zr.shock <= n
+            push!(seen[zr.shock], _zr_dedup_key(zr))
+        end
+    end
+    return Int[length(seen[s]) for s in 1:n]
+end
 
 """Precomputed auxiliary data for Arias et al. (2018) importance weight computation."""
 struct _AriasSVARSetup{T<:AbstractFloat}
@@ -1093,9 +1121,10 @@ struct _AriasSVARSetup{T<:AbstractFloat}
 end
 
 function _AriasSVARSetup(restrictions::SVARRestrictions, n::Int, ::Type{T};
-                        rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    zeros_per_shock = _zeros_per_shock(restrictions, n)
-    perm = _rwz_shock_order(restrictions, n)
+                        rng::AbstractRNG=Random.default_rng(),
+                        Phi=nothing, L=nothing, B=nothing, C1=nothing) where {T<:AbstractFloat}
+    zeros_per_shock = _zeros_per_shock_effective(restrictions, n; Phi=Phi, L=L, B=B, C1=C1)
+    perm = sortperm(zeros_per_shock; rev=true)
     sphere_dims = [n - (k - 1) - zeros_per_shock[perm[k]] for k in 1:n]
     any(<=(0), sphere_dims) && throw(IdentificationError(
         "Zero restrictions over-constrain Q (sphere_dims=$sphere_dims, shock_order=$perm)"))
@@ -1917,7 +1946,7 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
     # Create setup once for zero restrictions (W matrices fixed for all draws),
     # or reuse a caller-supplied setup (Bayesian pooling).
     if has_zeros && setup === nothing
-        setup = _AriasSVARSetup(restrictions, n, T; rng=rng)
+        setup = _AriasSVARSetup(restrictions, n, T; rng=rng, Phi=Phi, L=L, B=model.B, C1=C1)
     end
 
     max_h_zeros = isempty(restrictions.zeros) ? 0 :
@@ -2124,8 +2153,6 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     if has_narrative
         n_narrative_sims >= 1 || throw(ArgumentError("n_narrative_sims must be ≥ 1"))
     end
-    setup = has_zeros ? _AriasSVARSetup(restrictions, n, T; rng=rng) : nothing
-
     max_h = max(horizon,
         isempty(restrictions.zeros) ? 0 : maximum(_restriction_horizon(zr) for zr in restrictions.zeros) + 1,
         isempty(restrictions.signs) ? 0 : maximum(_restriction_horizon(sr) for sr in restrictions.signs) + 1)
@@ -2134,13 +2161,28 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
 
     # Restriction-pattern diagnosis is a property of the zeros, not of each
     # posterior reduced form. Probe once on the first draw; inner calls skip RNG use.
+    m1_opt = nothing
     if n_samples >= 1
         m1 = parameters_to_model(b_vecs[1, :], sigmas[1, :], p, n, use_data)
+        m1_opt = m1
         _assert_rwz_identified(restrictions, m1; rng=rng)
         if has_narrative
             restrictions = _resolve_narrative_restrictions(restrictions, post.dates, p, size(m1.U, 1))
             _validate_narrative_sample(restrictions, size(m1.U, 1))
         end
+    end
+
+    setup = if has_zeros
+        if m1_opt !== nothing
+            Phi1 = _compute_ma_coefficients(m1_opt, max_h)
+            L1 = safe_cholesky(m1_opt.Sigma)
+            C1_1 = has_lr_zero ? first(_long_run_multiplier(m1_opt.B, m1_opt.Sigma, n, p)) : nothing
+            _AriasSVARSetup(restrictions, n, T; rng=rng, Phi=Phi1, L=L1, B=m1_opt.B, C1=C1_1)
+        else
+            _AriasSVARSetup(restrictions, n, T; rng=rng)
+        end
+    else
+        nothing
     end
 
     mrow = size(b_vecs, 2) ÷ n
@@ -2666,7 +2708,8 @@ function narrative_shock_restriction(shock::Int, dates, sign::Symbol;
                                      dates_ref::Union{Nothing,AbstractVector}=nothing,
                                      lags::Int=0)
     sgn = _parse_sign(sign)
-    items = dates isa Union{AbstractString,Dates.Date,Dates.DateTime} ? Any[dates] : collect(dates)
+    items = (dates isa Union{Integer,AbstractString,Dates.Date,Dates.DateTime} && !(dates isa Bool)) ?
+            Any[dates] : collect(dates)
     isempty(items) && throw(ArgumentError("narrative dates must be nonempty"))
     if all(x -> x isa Integer && !(x isa Bool), items)
         ds = Int[Int(x) for x in items]

@@ -318,7 +318,7 @@ function Base.show(io::IO, m::ThresholdModel{T}) where {T}
                           "Two-Regime Threshold Regression"
     lvl = _ci_pct(m.gamma_ci_level)
     ci_lv = default_ci_level(m)
-    lag_off = m.is_setar ? max(m.p, m.d) : 0
+    lag_off = m.is_setar ? max(m.p, m.d, length(m.y_history)) : 0
 
     left_spec = Pair[
         "Threshold variable q"  => m.qname,

@@ -76,7 +76,7 @@ Type-I Tobit (censored) regression estimated by maximum likelihood. See [`estima
 - `n_censored_left::Int`, `n_censored_right::Int` — censored-observation counts.
 - `dist::Symbol` — latent error law: `:normal` (default, Olsen-reparameterized), `:logistic`,
   or `:extreme_value`.
-- `varnames::Vector{String}`, `method::Symbol` (`:tobit`), `converged::Bool`, `depvar::String`.
+- `varnames::Vector{String}`, `method::Symbol` (`:tobit`), `converged::Bool`, `depvar::String`, `cov_type::Symbol` (`:mle`, `:hc0`–`:hc3`, or `:cluster`).
 
 # References
 - Tobin, J. (1958). *Econometrica* 26(1), 24-36.
@@ -104,6 +104,7 @@ struct TobitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     method::Symbol
     converged::Bool
     depvar::String
+    cov_type::Symbol
 end
 
 TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
@@ -111,7 +112,28 @@ TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
               varnames, method, converged) where {T<:AbstractFloat} =
     TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
                   aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
-                  varnames, method, converged, "y")
+                  varnames, method, converged, "y", :mle)
+
+TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+              aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+              varnames, method, converged, depvar) where {T<:AbstractFloat} =
+    TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                  aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+                  varnames, method, converged, depvar, :mle)
+
+TobitModel(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+           aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+           varnames, method, converged) =
+    TobitModel{eltype(y)}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                          aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+                          varnames, method, converged)
+
+TobitModel(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+           aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+           varnames, method, converged, depvar) =
+    TobitModel{eltype(y)}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                          aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+                          varnames, method, converged, depvar)
 
 """
     TruncRegModel{T} <: StatsAPI.RegressionModel
@@ -140,6 +162,7 @@ censored contribution. See [`estimate_truncreg`](@ref).
 - `method::Symbol`: estimator identifier (`:truncreg`).
 - `converged::Bool`: optimizer convergence flag.
 - `depvar::String`: dependent variable display name.
+- `cov_type::Symbol`: covariance estimator (`:mle`, `:hc0`–`:hc3`, or `:cluster`).
 
 # References
 - Hausman, J. A. & Wise, D. A. (1977). *Econometrica* 45(4), 919-938.
@@ -164,6 +187,7 @@ struct TruncRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     method::Symbol
     converged::Bool
     depvar::String
+    cov_type::Symbol
 end
 
 TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
@@ -171,7 +195,24 @@ TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, logli
                  converged) where {T<:AbstractFloat} =
     TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
                      aic, bic, lower, upper, n_truncated, dist, varnames, method,
-                     converged, "y")
+                     converged, "y", :mle)
+
+TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                 aic, bic, lower, upper, n_truncated, dist, varnames, method,
+                 converged, depvar) where {T<:AbstractFloat} =
+    TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                     aic, bic, lower, upper, n_truncated, dist, varnames, method,
+                     converged, depvar, :mle)
+
+TruncRegModel(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+              aic, bic, lower, upper, n_truncated, dist, varnames, method, converged) =
+    TruncRegModel{eltype(y)}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                             aic, bic, lower, upper, n_truncated, dist, varnames, method, converged)
+
+TruncRegModel(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+              aic, bic, lower, upper, n_truncated, dist, varnames, method, converged, depvar) =
+    TruncRegModel{eltype(y)}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                             aic, bic, lower, upper, n_truncated, dist, varnames, method, converged, depvar)
 
 # =============================================================================
 # Log-likelihoods
@@ -567,7 +608,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
     TobitModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
-                  loglik, aic, bic, L, U, n_left, n_right, dist, vn, :tobit, converged, depvar)
+                  loglik, aic, bic, L, U, n_left, n_right, dist, vn, :tobit, converged, depvar, cov_type)
 end
 
 estimate_tobit(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -684,7 +725,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
     TruncRegModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
-                     loglik, aic, bic, L, U, n, :normal, vn, :truncreg, converged, depvar)
+                     loglik, aic, bic, L, U, n, :normal, vn, :truncreg, converged, depvar, cov_type)
 end
 
 estimate_truncreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -838,7 +879,7 @@ delta-method standard errors (Jacobian through `(β, σ)` by forward-mode autodi
   `:mer` (at representative values supplied in `at::Dict`).
 - `target::Symbol = :unconditional` — `:unconditional` (`∂E[y]/∂xⱼ`), `:conditional`
   (`∂E[y | lower < y < upper]/∂xⱼ`), or `:probability` (`∂P(lower < y < upper)/∂xⱼ`).
-- `at::Union{Nothing,Dict} = nothing` — variable-name or column-index overrides for `type=:mer`.
+- `at::Union{Nothing,AbstractDict} = nothing` — variable-name (`String`/`Symbol`) or column-index overrides for `type=:mer`.
 - `conf_level::Real = DEFAULT_CI_MICRO` — confidence level in `(0, 1)`.
 
 # References
@@ -847,7 +888,7 @@ delta-method standard errors (Jacobian through `(β, σ)` by forward-mode autodi
 """
 function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
                           target::Symbol=:unconditional,
-                          at::Union{Nothing,Dict}=nothing,
+                          at::Union{Nothing,AbstractDict}=nothing,
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     type in (:ame, :mem, :mer) ||
@@ -864,8 +905,16 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
         xbar = Matrix{T}(mean(m.X; dims=1))
         if type === :mer && at !== nothing
             for (key, val) in at
-                idx = key isa Integer ? Int(key) : findfirst(==(string(key)), m.varnames)
-                idx === nothing && throw(ArgumentError("Variable $key not found in model varnames $(m.varnames)"))
+                idx = if key isa Integer
+                    1 <= key <= k || throw(ArgumentError("at key $key out of range [1, $k]"))
+                    Int(key)
+                elseif key isa AbstractString || key isa Symbol
+                    found = findfirst(==(string(key)), m.varnames)
+                    found === nothing && throw(ArgumentError("Variable $key not found in model varnames $(m.varnames)"))
+                    found
+                else
+                    throw(ArgumentError("at keys must be Integer, String, or Symbol; got $(typeof(key))"))
+                end
                 xbar[1, idx] = T(val)
             end
         end
@@ -951,7 +1000,7 @@ function Base.show(io::IO, m::TobitModel{T};
     left_pairs = Pair{String,Any}[
         "Dependent variable" => m.depvar,
         "Estimator"          => "Tobit ($dist_str)",
-        "Cov. type"          => _label(:mle),
+        "Cov. type"          => _label(m.cov_type),
         "Censoring"          => "[$lo, $up]",
         "Converged"          => _yesno(m.converged),
         "Log-likelihood"     => _fmt(m.loglik),
@@ -984,7 +1033,7 @@ function Base.show(io::IO, m::TruncRegModel{T};
     left_pairs = Pair{String,Any}[
         "Dependent variable" => m.depvar,
         "Estimator"          => "Truncated regression (Normal)",
-        "Cov. type"          => _label(:mle),
+        "Cov. type"          => _label(m.cov_type),
         "Truncation"         => "($lo, $up)",
         "Converged"          => _yesno(m.converged),
         "Log-likelihood"     => _fmt(m.loglik),

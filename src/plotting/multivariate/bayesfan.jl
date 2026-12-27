@@ -158,9 +158,9 @@ one variable by `Int` or name (`sim.variables`); otherwise up to `max_panels` va
 are drawn, with any cap surfaced in a figure note (plotrule C7).
 """
 function plot_result(sim::BayesianDSGESimulation{T};
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      stat::Symbol=:median, draws::Int=0, max_panels::Int=12, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     stat in (:median, :mean) ||
         throw(ArgumentError("stat must be :median or :mean, got :$stat"))
     Tn = size(sim.point_estimate, 1)
@@ -270,7 +270,7 @@ Plot posterior draws from a time-varying-parameter VAR ([`TVPVARPosterior`](@ref
 - `shade::Union{AbstractVector,Nothing}=nothing`: optional shaded x-axis intervals.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(post::TVPVARPosterior{T}; view::Symbol=:volatility,
                      var=nothing, vars=nothing, stat::Symbol=:median,
@@ -278,7 +278,7 @@ function plot_result(post::TVPVARPosterior{T}; view::Symbol=:volatility,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:volatility, :coefficients) ||
         throw(ArgumentError("view must be :volatility or :coefficients, got :$view"))
     stat in (:median, :mean) ||
@@ -358,14 +358,14 @@ Defaults to the low-frequency series indexed in `post.low_freq` (or all variable
 - `shade::Union{AbstractVector,Nothing}=nothing`: optional shaded x-axis intervals.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(post::MFVARPosterior{T}; var=nothing, vars=nothing,
                      stat::Symbol=:median, bands::Tuple=(0.68, 0.90), draws::Int=0,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     stat in (:median, :mean) ||
         throw(ArgumentError("stat must be :median or :mean, got :$stat"))
     Tn = post.T_hf
@@ -411,7 +411,7 @@ Plot the selected Giannone–Lenza–Primiceri hierarchical prior hyperparameter
 as a horizontal bar chart with log marginal likelihood comparison in the subtitle.
 """
 function plot_result(r::GLPHyperparameters{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     h = r.hyper
     cats = String["τ (tightness)", "λ (sum-of-coef)", "μ (dummy obs)",
                   "decay (lag)", "ω (covariance)"]

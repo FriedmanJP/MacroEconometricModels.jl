@@ -197,9 +197,8 @@ end
 
 function _gr_mode_positive_diff(diffs::Vector{Int}, is_calendar_dated::Bool)::Int
     isempty(diffs) && return 1
-    if length(diffs) == 1 && is_calendar_dated
-        return 1
-    end
+    # Calendar-dated series always step by 1 canonical calendar unit regardless of gaps.
+    is_calendar_dated && return 1
     counts = Dict{Int,Int}()
     @inbounds for dv in diffs
         counts[dv] = get(counts, dv, 0) + 1

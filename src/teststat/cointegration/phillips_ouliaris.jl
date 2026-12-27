@@ -37,9 +37,11 @@ function _po_pp_stats(resid::AbstractVector{T}; kernel::Symbol=:bartlett,
     nobs = n - 1
 
     Sll = dot(e_lag, e_lag)
+    Sll <= zero(T) && return T(-Inf), T(-Inf), 0
     rho = dot(e_lag, e_curr) / Sll
     xi = e_curr .- rho .* e_lag
     s2 = dot(xi, xi) / nobs                          # short-run variance γ̂₀
+    s2 <= zero(T) && return T(-Inf), T(-Inf), 0
 
     # Resolve the integer truncation lag *before* calling lrvar so the stored
     # bandwidth matches what was actually used (issue #579: :andrews/:nw94
@@ -127,10 +129,16 @@ function test_phillips_ouliaris(y::AbstractVector{T}, X::AbstractMatrix{T};
     regression = _coint_regression(trend)
     resid_vec = _coint_levels_resid(y, X, regression)
 
+    N = k + 1
+    y_scale = regression === :none ? norm(y) : norm(y .- mean(y))
+    if y_scale > zero(T) && norm(resid_vec) <= T(100) * eps(T) * y_scale
+        return PhillipsOuliarisResult(T(-Inf), zero(T), T(-Inf), zero(T),
+                                      regression, kernel, zero(T), k, N, n)
+    end
+
     bw_eff = bandwidth === :auto ? :nw : bandwidth
     zt, za, bw = _po_pp_stats(resid_vec; kernel=kernel, bandwidth=bw_eff)
 
-    N = k + 1
     zt_pval = _mackinnon_coint_pvalue(zt, regression, N)
     za_pval = _po_za_pvalue(za, regression, N; warn_clamp=false)
 

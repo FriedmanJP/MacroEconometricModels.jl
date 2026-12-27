@@ -134,8 +134,10 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             lht = m.omega
             for i in 1:q
                 idx = length(z_buf) - i + 1
-                zt = idx >= 1 ? z_buf[idx] : zero(T)
-                lht += m.alpha[i] * (abs(zt) - E_abs_z) + m.gamma[i] * zt
+                if idx >= 1
+                    zt = z_buf[idx]
+                    lht += m.alpha[i] * (abs(zt) - E_abs_z) + m.gamma[i] * zt
+                end
             end
             for j in 1:p
                 idx = length(lh_buf) - j + 1

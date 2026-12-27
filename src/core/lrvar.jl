@@ -50,15 +50,6 @@ function _lrv_kernel(kernel::Symbol)
         "or :tukey_hanning; got :$kernel"))
 end
 
-"""
-    _resolve_bandwidth(Ud, kernel_internal, bandwidth; prewhiten=false) -> Int
-
-Resolve the `bandwidth` argument of the long-run-variance API to an integer truncation lag.
-
-- a real `bandwidth` is used as-is (rounded to the nearest non-negative integer truncation lag);
-- `:andrews` → Andrews (1991) AR(1) plug-in (`optimal_bandwidth_andrews`);
-- `:nw94`    → Newey–West (1994) automatic bandwidth (`optimal_bandwidth_nw94`).
-"""
 function _validate_lrv_bandwidth(bandwidth)
     if bandwidth isa Symbol
         bandwidth ∈ (:andrews, :nw94) ||
@@ -69,17 +60,27 @@ function _validate_lrv_bandwidth(bandwidth)
     return nothing
 end
 
+"""
+    _resolve_bandwidth(Ud, kernel_internal, bandwidth; prewhiten=false) -> T
+
+Resolve the `bandwidth` argument of the long-run-variance API to a non-negative real
+bandwidth scalar in element type `T`:
+
+- a real `bandwidth` is converted to `T(bandwidth)` directly (preserving fractional bandwidths);
+- `:andrews` → Andrews (1991) AR(1) plug-in (`optimal_bandwidth_andrews`);
+- `:nw94`    → Newey–West (1994) automatic bandwidth (`optimal_bandwidth_nw94`).
+"""
 function _resolve_bandwidth(Ud::AbstractMatrix{T}, kernel_internal::Symbol, bandwidth;
                             prewhiten::Bool=false) where {T<:AbstractFloat}
     _validate_lrv_bandwidth(bandwidth)
     if bandwidth isa Symbol
         if bandwidth === :andrews
-            return optimal_bandwidth_andrews(Ud; kernel=kernel_internal)
+            return T(optimal_bandwidth_andrews(Ud; kernel=kernel_internal))
         else
-            return optimal_bandwidth_nw94(Ud; kernel=kernel_internal, prewhiten=prewhiten)
+            return T(optimal_bandwidth_nw94(Ud; kernel=kernel_internal, prewhiten=prewhiten))
         end
     else
-        return round(Int, bandwidth)
+        return T(bandwidth)
     end
 end
 
@@ -92,13 +93,22 @@ from the (already demeaned) data `Ud` (T×k) in a single pass over lags `1:jmax`
 All three use `Γ_j = T⁻¹ Σ_t U_t U_{t−j}'` (division by `T`, matching
 `long_run_variance`/`long_run_covariance`).
 """
-function _lrv_accumulate(Ud::AbstractMatrix{T}, bw::Int, kernel_internal::Symbol) where {T<:AbstractFloat}
+function _lrv_accumulate(Ud::AbstractMatrix{T}, bw::Real, kernel_internal::Symbol) where {T<:AbstractFloat}
     n, _ = size(Ud)
     G0_raw = Matrix{T}(Ud' * Ud)
     Λ_raw = copy(G0_raw)
-    jmax = bw == 0 ? 0 : min(kernel_internal == :quadratic_spectral ? (n - 1) : bw, n - 1)
+    bw_T = T(bw)
+    jmax = if bw_T <= zero(T)
+        0
+    elseif kernel_internal === :quadratic_spectral
+        n - 1
+    elseif kernel_internal === :bartlett
+        min(floor(Int, bw_T + one(T)), n - 1)
+    else
+        min(floor(Int, bw_T), n - 1)
+    end
     @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, kernel_internal, T)
+        w = kernel_weight(j, bw_T, kernel_internal, T)
         w == zero(T) && continue
         mul!(Λ_raw, @view(Ud[(j + 1):n, :])', @view(Ud[1:(n - j), :]), w, one(T))
     end
@@ -109,15 +119,36 @@ function _lrv_accumulate(Ud::AbstractMatrix{T}, bw::Int, kernel_internal::Symbol
     return Ω, Λ, Γ0
 end
 
+# Solve discrete Lyapunov equation X - A * X * A' = Q via Smith doubling (ρ(A) < 0.97).
+function _lrv_lyapunov(A::AbstractMatrix{T}, Q::AbstractMatrix{T}) where {T<:AbstractFloat}
+    X = Matrix{T}((Q + Q') / T(2))
+    P = Matrix{T}(A)
+    tol = eps(T)
+    for _ in 1:40
+        dX = P * X * P'
+        X .+= dX
+        P = P * P
+        if !all(isfinite, X)
+            return Matrix{T}((Q + Q') / T(2))
+        end
+        scale_X = max(one(T), maximum(abs, X))
+        if maximum(abs, dX) <= tol * scale_X && maximum(abs, P) <= tol
+            break
+        end
+    end
+    return Matrix{T}((X + X') / T(2))
+end
+
 # --- prewhitening recolor ----------------------------------------------------
 # Andrews–Monahan (1992): fit U_t = A U_{t-1} + e_t (0.97 modulus cap via
 # `_prewhiten_moments`), select automatic bandwidth on the prewhitened residuals `e_t`,
 # estimate the residual LRV, and recolor with D = (I − Â)⁻¹.
 #   two-sided:  Ω = D Ω̂_e D'
-#   one-sided:  because the OLS VAR(1) residuals satisfy E[e_t U_{t-1}'] = 0, expanding
-#               (I−A)Λ = Γ₀ + Σ_{j≥1} E[e_t U_{t-j}'] gives the exact general-process
-#               identity Λ = D Γ₀ + D (Λ_e − Γ₀^e) D' (satisfying Ω = Λ + Λ' − Γ₀
-#               for arbitrary stationary processes, not only VAR(1)).
+#   one-sided:  using the exact Lyapunov solution Γ₀^pw - A Γ₀^pw A' = Γ₀^e,
+#               Λ₀ = D Γ₀^pw + D (Λ_e − Γ₀^e) D' satisfies Λ₀ + Λ₀' − Γ₀^pw = Ω
+#               exactly; adding the O(1/T) symmetric boundary term ½(Γ₀^raw − Γ₀^pw)
+#               enforces the exact finite-sample identity Ω = Λ + Λ' − Γ₀^raw across
+#               all kernels while leaving Ω = D Ω̂_e D' untouched.
 
 """
     _lrv_prewhitened(Ud, bandwidth, kernel_internal) -> (Ω, Λ, ok)
@@ -136,9 +167,10 @@ function _lrv_prewhitened(Ud::AbstractMatrix{T}, bandwidth, kernel_internal::Sym
     Ω_e, Λ_e, Γ0_e = _lrv_accumulate(Ehat, bw_e, kernel_internal)
     D = robust_inv(Matrix{T}(I, k, k) - A)
     Ω = D * Ω_e * D'
-    Ω = Matrix{T}((Ω + Ω') / 2)
-    Γ0_raw = (Ud' * Ud) / size(Ud, 1)
-    Λ = D * Matrix{T}(Γ0_raw) + D * (Λ_e - Γ0_e) * D'
+    Ω = Matrix{T}((Ω + Ω') / T(2))
+    Γ0_raw = Matrix{T}((Ud' * Ud) / T(size(Ud, 1)))
+    Γ0_pw = _lrv_lyapunov(A, Γ0_e)
+    Λ = D * Γ0_pw + D * (Λ_e - Γ0_e) * D' + (Γ0_raw - Γ0_pw) / T(2)
     return (Ω, Λ, true)
 end
 
@@ -212,8 +244,9 @@ function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett,
     Uf = float.(U)
     T = eltype(Uf)
     Ud = demean ? Uf .- mean(Uf, dims=1) : Uf
-    n = size(Ud, 1)
-    n < 2 && return Matrix{T}(cov(Ud))
+    n, k = size(Ud)
+    n == 0 && return zeros(T, k, k)
+    n == 1 && return _psd_project(Matrix{T}(Ud' * Ud))
     if prewhiten
         Ω, _, ok = _lrv_prewhitened(Ud, bandwidth, ki)
         ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
@@ -258,8 +291,9 @@ function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett,
     Uf = float.(U)
     T = eltype(Uf)
     Ud = demean ? Uf .- mean(Uf, dims=1) : Uf
-    n = size(Ud, 1)
-    n < 2 && return Matrix{T}(cov(Ud))
+    n, k = size(Ud)
+    n == 0 && return zeros(T, k, k)
+    n == 1 && return Matrix{T}(Ud' * Ud)
     if prewhiten
         _, Λ, ok = _lrv_prewhitened(Ud, bandwidth, ki)
         ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
@@ -304,7 +338,8 @@ function varhac(U::AbstractMatrix; ic::Symbol=:aic, max_lag=:auto, demean::Bool=
     T = eltype(Uf)
     Ud = demean ? Uf .- mean(Uf, dims=1) : Uf
     n, k = size(Ud)
-    n < 3 && return Matrix{T}(cov(Ud))
+    n == 0 && return zeros(T, k, k)
+    n < 3 && return _psd_project(Matrix{T}((Ud' * Ud) / T(n)))
 
     pmax = max_lag === :auto ? floor(Int, n^(one(T) / 3)) : Int(max_lag)
     pmax = max(pmax, 0)

@@ -340,7 +340,9 @@ function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:I
                    type::Symbol=:breakpoint, alpha::Real=0.05) where {T<:AbstractFloat}
     (zero(T) < T(alpha) < one(T)) ||
         throw(ArgumentError("alpha must be in (0, 1); got $alpha"))
-    y, X, _ = _stability_design(m, "test_chow")
+    y, X_full, _ = _stability_design(m, "test_chow")
+    keep_idx = isempty(m.omitted) ? collect(1:size(X_full, 2)) : findall(.!m.omitted)
+    X = X_full[:, keep_idx]
     n, k = size(X)
     breaks = sort(collect(Int, break_index isa Integer ? [break_index] : break_index))
     all(b -> 1 <= b < n, breaks) ||
@@ -427,13 +429,19 @@ For the *unknown* break-date sup-Wald test see [`test_andrews`](@ref).
 - Cook, R. D. (1977). *Technometrics* 19(1), 15–18.
 """
 function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
-    _, X, resid = _stability_design(m, "influence_stats")
+    _, X_full, resid = _stability_design(m, "influence_stats")
+    keep_idx = isempty(m.omitted) ? collect(1:size(X_full, 2)) : findall(.!m.omitted)
+    X = X_full[:, keep_idx]
+    vn_use = isempty(m.omitted) ? copy(m.varnames) : m.varnames[keep_idx]
     n, k = size(X)
     ssr = dot(resid, resid)
     dfres = n - k
     dfres >= 1 || throw(ArgumentError("influence statistics need n > k (got n=$n, k=$k)"))
     sigma2 = ssr / T(dfres)
     sigma = sqrt(max(sigma2, T(0)))
+    y_rms = sqrt(dot(m.y, m.y) / T(n))
+    zero_sig_tol = T(1e-14) * y_rms
+    exact_zero_fit = sigma <= zero_sig_tol
 
     XtXinv = robust_inv(Symmetric(X' * X))
     # Hat diagonals in one pass: h_ii = x_i' (X'X)⁻¹ x_i.
@@ -463,23 +471,31 @@ function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
         end
         ri = resid[i]
         # Internally studentized residual and Cook's D (defined for dfres >= 1).
-        s_int = ri / (sigma * sqrt(omh))
-        student_int[i] = s_int
-        cooksd[i] = (s_int^2 / T(k)) * (hat[i] / omh)
+        if exact_zero_fit || ri == zero(T)
+            student_int[i] = zero(T)
+            cooksd[i] = zero(T)
+        else
+            s_int = ri / (sigma * sqrt(omh))
+            student_int[i] = s_int
+            cooksd[i] = (s_int^2 / T(k)) * (hat[i] / omh)
+        end
         # Leave-one-out variance σ̂²_{(i)} requires dfres >= 2 (n >= k + 2).
         if dfres <= 1
             student_ext[i] = T(NaN)
             dffits[i] = T(NaN)
             dfbetas[i, :] .= T(NaN)
+        elseif exact_zero_fit || ri == zero(T)
+            student_ext[i] = zero(T)
+            dffits[i] = zero(T)
         else
             s2_i = (T(dfres) * sigma2 - ri^2 / omh) / T(dfres - 1)
             s2_i = max(s2_i, T(0))
             sig_i = sqrt(s2_i)
-            s_ext = sig_i > tiny ? ri / (sig_i * sqrt(omh)) : zero(T)
+            s_ext = sig_i > max(zero_sig_tol, zero(T)) ? ri / (sig_i * sqrt(omh)) : zero(T)
             student_ext[i] = s_ext
             dffits[i] = s_ext * sqrt(hat[i] / omh)
             # DFBETAS: column j = (X'X)⁻¹_{·,j}' x_i · r_i / (σ̂_{(i)} √((X'X)⁻¹_{jj} (1−h_ii))).
-            if sig_i > tiny
+            if sig_i > max(zero_sig_tol, zero(T))
                 ci = XtXinv * view(X, i, :)          # (X'X)⁻¹ x_i, length k
                 denom_scale = ri / (sig_i * omh)
                 for j in 1:k
@@ -496,7 +512,7 @@ function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
     influential = findall(d -> isfinite(d) && abs(d) > inf_cut, dffits)
 
     InfluenceStats{T}(hat, student_int, student_ext, dffits, cooksd, dfbetas,
-                      sigma, high_leverage, influential, copy(m.varnames), n, k)
+                      sigma, high_leverage, influential, vn_use, n, k)
 end
 
 # =============================================================================

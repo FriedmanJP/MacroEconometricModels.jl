@@ -248,6 +248,18 @@ using LinearAlgebra, Statistics, Random, Distributions
                 @test !isempty(strip(sprint(show, result)))
             end
         end
+
+        # EMP-129: String/Symbol/Int keys in marginal_effects(...; type=:mer, at=...)
+        me_int = marginal_effects(m_logit; type=:mer, at=Dict(2 => 0.0))
+        me_str = marginal_effects(m_logit; type=:mer, at=Dict(m_logit.varnames[2] => 0.0))
+        me_sym = marginal_effects(m_logit; type=:mer, at=Dict(Symbol(m_logit.varnames[2]) => 0.0))
+        @test isapprox(me_str.effects, me_int.effects; atol=1e-12, nans=true)
+        @test isapprox(me_sym.effects, me_int.effects; atol=1e-12, nans=true)
+        @test_throws ArgumentError marginal_effects(m_logit; type=:mer, at=Dict("no_such_var" => 0.0))
+        m_prob_at = estimate_probit(m_logit.y, m_logit.X; varnames=m_logit.varnames)
+        mp_int = marginal_effects(m_prob_at; type=:mer, at=Dict(2 => 0.0))
+        mp_str = marginal_effects(m_prob_at; type=:mer, at=Dict(m_prob_at.varnames[2] => 0.0))
+        @test isapprox(mp_str.effects, mp_int.effects; atol=1e-12, nans=true)
     end
 
 end

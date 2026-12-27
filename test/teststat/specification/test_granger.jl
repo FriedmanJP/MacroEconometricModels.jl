@@ -310,4 +310,36 @@ end
     @test_throws DataValidationError test_arch_lm(y_nan, 5)
     @test_throws DataValidationError test_ljung_box_squared(y_nan; lags=5)
     @test_throws DataValidationError test_durbin_watson(y_nan)
+
+    # EMP-141 & sibling audit: scale-invariant ARCH-LM, Ljung-Box², LB, BP & DW
+    let rng = Xoshiro(1202)
+        r_arch_u = [randn(rng) * (mod(t, 40) < 20 ? 0.5 : 2.5) for t in 1:400]
+        lb_sq_u = test_ljung_box_squared(r_arch_u; lags=10)
+        arch_u = test_arch_lm(r_arch_u, 5)
+        lb_u = test_ljung_box(r_arch_u; lags=10)
+        bp_u = test_box_pierce(r_arch_u; lags=10)
+        dw_u = test_durbin_watson(r_arch_u)
+        @test lb_sq_u.pvalue < 1e-3
+        for target_sd in (5e-5, 1e-12, 1e12)
+            r_arch_s = r_arch_u .* (target_sd / std(r_arch_u))
+            lb_sq_s = test_ljung_box_squared(r_arch_s; lags=10)
+            arch_s = test_arch_lm(r_arch_s, 5)
+            lb_s = test_ljung_box(r_arch_s; lags=10)
+            bp_s = test_box_pierce(r_arch_s; lags=10)
+            dw_s = test_durbin_watson(r_arch_s)
+            @test lb_sq_s.statistic ≈ lb_sq_u.statistic rtol=1e-10
+            @test lb_sq_s.pvalue ≈ lb_sq_u.pvalue atol=1e-12
+            @test arch_s.statistic ≈ arch_u.statistic rtol=1e-10
+            @test arch_s.pvalue ≈ arch_u.pvalue atol=1e-12
+            @test lb_s.statistic ≈ lb_u.statistic rtol=1e-10
+            @test bp_s.statistic ≈ bp_u.statistic rtol=1e-10
+            @test dw_s.statistic ≈ dw_u.statistic rtol=1e-10
+        end
+    end
+    @test test_ljung_box_squared(fill(5e-5, 30); lags=5).statistic == 0.0
+    @test test_ljung_box_squared(zeros(30); lags=5).pvalue == 1.0
+    @test test_arch_lm(fill(5e-5, 30), 5).statistic == 0.0
+    @test test_ljung_box(fill(5e-5, 30); lags=5).statistic == 0.0
+    @test test_box_pierce(fill(5e-5, 30); lags=5).statistic == 0.0
+    @test test_durbin_watson(zeros(30)).statistic == 2.0
 end

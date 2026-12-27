@@ -158,38 +158,43 @@ DriscollKraayEstimator(bandwidth::Int; kernel::Symbol=:bartlett) =
 # =============================================================================
 
 """
-    kernel_weight(j::Int, bandwidth::Int, kernel::Symbol, ::Type{T}=Float64) -> T
+    kernel_weight(j::Int, bandwidth::Real, kernel::Symbol, ::Type{T}=Float64) -> T
 
-Compute kernel weight for lag j given bandwidth and kernel type.
+Compute kernel weight for lag `j` given real non-negative `bandwidth` and kernel type.
 
 Kernels:
-- :bartlett (Newey-West): w(x) = 1 - |x| for |x| ≤ 1
-- :parzen: quartic spline kernel
-- :quadratic_spectral (Andrews): optimal for Gaussian data
-- :tukey_hanning: cosine kernel
+- `:bartlett` (Newey-West): `w(x) = 1 - |x|` for `x = j / (bandwidth + 1)`, `|x| ≤ 1`
+- `:parzen`: quartic spline kernel with `x = j / bandwidth`
+- `:quadratic_spectral` (Andrews): optimal for Gaussian data with `x = j / bandwidth`
+- `:tukey_hanning`: cosine kernel with `x = j / bandwidth`
 """
-function kernel_weight(j::Int, bandwidth::Int, kernel::Symbol, ::Type{T}=Float64) where {T<:AbstractFloat}
+function kernel_weight(j::Int, bandwidth::Real, kernel::Symbol, ::Type{T}=Float64) where {T<:AbstractFloat}
     # Normalize the :qs short alias shared with cointreg (#535)
     kernel = kernel === :qs ? :quadratic_spectral : kernel
-    bandwidth == 0 && return zero(T)
-    x = T(j) / T(bandwidth + 1)
+    kernel ∈ (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError("Unknown kernel: $kernel"))
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
+    j == 0 && return one(T)
+    bw = T(bandwidth)
+    bw == zero(T) && return zero(T)
+    # Newey-West (1987) Bartlett truncates at bandwidth + 1; Andrews (1991)
+    # Parzen, quadratic-spectral, and Tukey-Hanning scale lag j directly by bandwidth.
+    x = kernel === :bartlett ? T(j) / (bw + one(T)) : T(j) / bw
     # Only compact-support kernels truncate at |x|>1. The quadratic-spectral kernel
     # has infinite support and is nonzero for all x, so it must NOT short-circuit here.
-    kernel != :quadratic_spectral && abs(x) > 1 && return zero(T)
+    kernel !== :quadratic_spectral && abs(x) > one(T) && return zero(T)
 
-    if kernel == :bartlett
+    if kernel === :bartlett
         one(T) - abs(x)
-    elseif kernel == :parzen
+    elseif kernel === :parzen
         ax = abs(x)
-        ax <= 0.5 ? one(T) - 6ax^2 + 6ax^3 : 2(one(T) - ax)^3
-    elseif kernel == :quadratic_spectral
-        j == 0 && return one(T)
-        z = 6π * x / 5
-        25 / (12π^2 * x^2) * (sin(z) / z - cos(z))
-    elseif kernel == :tukey_hanning
-        (one(T) + cos(π * x)) / 2
-    else
-        throw(ArgumentError("Unknown kernel: $kernel"))
+        ax <= T(0.5) ? one(T) - T(6) * ax^2 + T(6) * ax^3 : T(2) * (one(T) - ax)^3
+    elseif kernel === :quadratic_spectral
+        pi_T = T(pi)
+        z = T(6) * pi_T * x / T(5)
+        T(25) / (T(12) * pi_T^2 * x^2) * (sin(z) / z - cos(z))
+    else # :tukey_hanning
+        (one(T) + cos(T(pi) * x)) / T(2)
     end
 end
 
@@ -324,20 +329,44 @@ This is the single autocovariance-accumulation code path shared by `newey_west` 
 long-run-variance API (`lrcov`/`lrvar` divide the same accumulator by `T`). Kept byte-identical
 to the historical inline loop so rerouting `newey_west` through it is numerically exact.
 """
-function _hac_meat(M::AbstractMatrix{T}, bw::Int, kernel::Symbol) where {T<:AbstractFloat}
+function _hac_meat(M::AbstractMatrix{T}, bw::Real, kernel::Symbol) where {T<:AbstractFloat}
     k_norm = kernel === :qs ? :quadratic_spectral : kernel
     m = size(M, 1)
     S = M' * M
-    jmax = bw == 0 ? 0 : min(k_norm == :quadratic_spectral ? (m - 1) : bw, m - 1)
+    bw_T = T(bw)
+    jmax = if bw_T <= zero(T)
+        0
+    elseif k_norm === :quadratic_spectral
+        m - 1
+    elseif k_norm === :bartlett
+        min(floor(Int, bw_T + one(T)), m - 1)
+    else
+        min(floor(Int, bw_T), m - 1)
+    end
     @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, k_norm, T)
-        w == 0 && continue
+        w = kernel_weight(j, bw_T, k_norm, T)
+        w == zero(T) && continue
         Mt  = @view M[(j+1):m, :]
         Mtj = @view M[1:(m-j), :]
         Gamma_j = Mt' * Mtj  # k × k
         S .+= w * (Gamma_j + Gamma_j')
     end
     return S
+end
+
+function _nw94_kernel_params(kernel::Symbol, ::Type{T}) where {T<:AbstractFloat}
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    if k_norm === :bartlett
+        return (T(2) / 9, 1, T(1.1447))
+    elseif k_norm === :parzen
+        return (T(4) / 25, 2, T(2.6614))
+    elseif k_norm === :quadratic_spectral
+        return (T(2) / 25, 2, T(1.3221))
+    elseif k_norm === :tukey_hanning
+        return (T(1) / 5, 2, T(1.7462))
+    else
+        throw(ArgumentError("Unknown kernel: $kernel"))
+    end
 end
 
 """
@@ -369,7 +398,28 @@ Multivariate inputs are aggregated to a scalar series by equal weights
 """
 function optimal_bandwidth_nw94(U::AbstractMatrix{T}; kernel::Symbol=:bartlett,
                                 prewhiten::Bool=false) where {T<:AbstractFloat}
-    _nw94_bandwidth(vec(sum(U, dims=2)), kernel, prewhiten)
+    _nw94_kernel_params(kernel, T)
+    n, k = size(U)
+    k == 0 && return 0
+    k == 1 && return _nw94_bandwidth(vec(U), kernel, prewhiten)
+    n < 4 && return 0
+    h = vec(sum(U, dims=2))
+    sig_h = dot(h, h) / T(n)
+    sig_tot = sum(abs2, U) / T(n)
+    sig_tot <= floatmin(T) && return 0
+    # When equal-weight column sums cancel near zero (e.g. [u, -u]), fall back
+    # to the mean of per-column NW94 bandwidths across active columns.
+    if sig_h <= T(100) * eps(T) * sig_tot
+        bw_cols = Int[]
+        for j in 1:k
+            col = @view U[:, j]
+            if (dot(col, col) / T(n)) > floatmin(T)
+                push!(bw_cols, _nw94_bandwidth(col, kernel, prewhiten))
+            end
+        end
+        return isempty(bw_cols) ? 0 : round(Int, mean(bw_cols))
+    end
+    return _nw94_bandwidth(h, kernel, prewhiten)
 end
 function optimal_bandwidth_nw94(u::AbstractVector{T}; kernel::Symbol=:bartlett,
                                 prewhiten::Bool=false) where {T<:AbstractFloat}
@@ -377,18 +427,7 @@ function optimal_bandwidth_nw94(u::AbstractVector{T}; kernel::Symbol=:bartlett,
 end
 
 function _nw94_bandwidth(h::AbstractVector{T}, kernel::Symbol, prewhiten::Bool) where {T<:AbstractFloat}
-    k_norm = kernel === :qs ? :quadratic_spectral : kernel
-    mrate, q, gamma = if k_norm == :bartlett
-        (T(2) / 9, 1, T(1.1447))
-    elseif k_norm == :parzen
-        (T(4) / 25, 2, T(2.6614))
-    elseif k_norm == :quadratic_spectral
-        (T(2) / 25, 2, T(1.3221))
-    elseif k_norm == :tukey_hanning
-        (T(1) / 5, 2, T(1.7462))
-    else
-        throw(ArgumentError("Unknown kernel: $kernel"))
-    end
+    mrate, q, gamma = _nw94_kernel_params(kernel, T)
     n = length(h)
     n < 4 && return 0
     cconst = prewhiten ? T(3) : T(4)
@@ -396,7 +435,7 @@ function _nw94_bandwidth(h::AbstractVector{T}, kernel::Symbol, prewhiten::Bool) 
     m = clamp(m, 1, n - 1)
 
     sig0 = dot(h, h) / n
-    sig0 ≤ eps(T) && return 0
+    sig0 ≤ floatmin(T) && return 0
     s0 = sig0
     sq = zero(T)
     @inbounds for j in 1:m
@@ -406,7 +445,8 @@ function _nw94_bandwidth(h::AbstractVector{T}, kernel::Symbol, prewhiten::Bool) 
     end
     (s0 ≤ zero(T) || !isfinite(sq)) && return m
     b = gamma * ((sq / s0)^2 * n)^(one(T) / (2q + 1))
-    max(round(Int, b), 0)
+    isfinite(b) || return m
+    clamp(round(Int, b), 0, n - 1)
 end
 
 """
@@ -600,37 +640,35 @@ function white_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T};
     n, k = size(X)
     length(residuals) == n || throw(DimensionMismatch(
         "white_vcov: X row count ($n) must match residuals length ($(length(residuals)))."))
+    variant in (:hc0, :hc1, :hc2, :hc3) || throw(ArgumentError("Unknown HC variant: $variant"))
+    if variant === :hc1 && n <= k
+        throw(ArgumentError("white_vcov(:hc1) requires n > k (got n=$n, k=$k)"))
+    end
 
     # Use cached XtX_inv if provided, otherwise compute
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
 
-    # Compute leverage if needed (use cached XtX_inv)
-    h_diag = if variant in (:hc2, :hc3)
-        diag(X * XtX_inv_use * X')
-    else
-        nothing
-    end
-
     # Vectorized computation for HC0 and HC1 (most common cases)
-    if variant == :hc0
+    if variant === :hc0
         # Omega = X' * Diagonal(u²) * X = (X .* u)' * (X .* u)
         Xu = X .* residuals
         Omega = Xu' * Xu
-    elseif variant == :hc1
+    elseif variant === :hc1
         Xu = X .* residuals
         Omega = Xu' * Xu * T(n) / T(n - k)
     else
-        # HC2 and HC3 require per-observation adjustment
+        # HC2 and HC3 require per-observation leverage adjustment without allocating n×n H.
+        # At leverage-1 observations (e.g. singleton dummies), 1 - h_t <= 100*eps(T) and any
+        # nonzero residual is floating-point roundoff: zero out its contribution to avoid
+        # 0/0 = NaN, negative sqrt, or 1/eps^2 amplification.
+        h_diag = vec(sum((X * XtX_inv_use) .* X, dims=2))
+        lev_tol = T(100) * eps(T)
         Omega = zeros(T, k, k)
         @inbounds for t in 1:n
+            one_minus_h = one(T) - h_diag[t]
+            one_minus_h <= lev_tol && continue
             u2 = residuals[t]^2
-            u2_adj = if variant == :hc2
-                u2 / (1 - h_diag[t])
-            elseif variant == :hc3
-                u2 / (1 - h_diag[t])^2
-            else
-                throw(ArgumentError("Unknown HC variant: $variant"))
-            end
+            u2_adj = variant === :hc2 ? (u2 / one_minus_h) : (u2 / one_minus_h^2)
             x_t = @view X[t, :]
             Omega .+= u2_adj * (x_t * x_t')
         end
@@ -658,16 +696,28 @@ function white_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
 
     variant in (:hc0, :hc1, :hc2, :hc3) || throw(ArgumentError("Unknown HC variant: $variant"))
     k = size(X, 2)
+    if variant === :hc1 && n <= k
+        throw(ArgumentError("white_vcov(:hc1) requires n > k (got n=$n, k=$k)"))
+    end
     XtX_inv = robust_inv(X' * X)
 
     # Per-observation residual scaling s_t, shared across equations (X leverage is common):
-    #   hc0/hc1 → 1 ; hc2 → 1/sqrt(1-h_t) ; hc3 → 1/(1-h_t).
-    s = if variant == :hc2
-        h = diag(X * XtX_inv * X')
-        one(T) ./ sqrt.(one(T) .- h)
-    elseif variant == :hc3
-        h = diag(X * XtX_inv * X')
-        one(T) ./ (one(T) .- h)
+    #   hc0/hc1 → 1 ; hc2 → 1/sqrt(1-h_t) ; hc3 → 1/(1-h_t) ; leverage-1 → 0.
+    s = if variant === :hc2 || variant === :hc3
+        h = vec(sum((X * XtX_inv) .* X, dims=2))
+        lev_tol = T(100) * eps(T)
+        out = Vector{T}(undef, n)
+        @inbounds for t in 1:n
+            omh = one(T) - h[t]
+            if omh <= lev_tol
+                out[t] = zero(T)
+            elseif variant === :hc2
+                out[t] = one(T) / sqrt(omh)
+            else
+                out[t] = one(T) / omh
+            end
+        end
+        out
     else
         ones(T, n)
     end
@@ -678,7 +728,7 @@ function white_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
         @views Xu[:, idx] .= (X .* residuals[:, eq]) .* s
     end
     S = Xu' * Xu
-    variant == :hc1 && (S .*= T(n) / T(n - k))
+    variant === :hc1 && (S .*= T(n) / T(n - k))
 
     Bread = kron(Matrix{T}(I, n_eq, n_eq), XtX_inv)
     V = Bread * S * Bread
@@ -692,6 +742,7 @@ end
 """
     driscoll_kraay(X::AbstractMatrix{T}, u::AbstractVector{T};
                    bandwidth::Int=0, kernel::Symbol=:bartlett,
+                   demean::Bool=false,
                    XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) -> Matrix{T}
 
 Driscoll-Kraay standard errors for time series regression.
@@ -706,6 +757,7 @@ single time series.
 - `u`: Residuals vector (T × 1)
 - `bandwidth`: Bandwidth for kernel. If 0, uses optimal bandwidth selection.
 - `kernel`: Kernel function (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning)
+- `demean`: Subtract column means of moment conditions `X .* u` before HAC accumulation (`false` by default)
 - `XtX_inv`: Pre-computed (X'X)^{-1} for performance (optional)
 
 # Returns
@@ -720,6 +772,7 @@ Pass `XtX_inv` when calling multiple times with the same X to avoid recomputatio
 """
 function driscoll_kraay(X::AbstractMatrix{T}, u::AbstractVector{T};
                         bandwidth::Int=0, kernel::Symbol=:bartlett,
+                        demean::Bool=false,
                         XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n, k = size(X)
     length(u) == n || throw(DimensionMismatch(
@@ -732,9 +785,9 @@ function driscoll_kraay(X::AbstractMatrix{T}, u::AbstractVector{T};
     # Use cached XtX_inv if provided, otherwise compute
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
 
-    # Compute long-run covariance of moment conditions
+    # Compute long-run covariance of moment conditions (un-demeaned score moments by default)
     bw_arg = bandwidth == 0 ? :andrews : bandwidth
-    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=true)
+    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=demean)
 
     # Sandwich formula: V = n * (X'X)^(-1) * S * (X'X)^(-1)
     V = n * XtX_inv_use * S * XtX_inv_use
@@ -745,14 +798,16 @@ end
 
 """
     driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
-                   bandwidth::Int=0, kernel::Symbol=:bartlett) -> Matrix{T}
+                   bandwidth::Int=0, kernel::Symbol=:bartlett,
+                   demean::Bool=false) -> Matrix{T}
 
 Driscoll-Kraay standard errors for a multi-equation system. Cross-equation blocks are
-populated via the stacked moment `g_t=[x_t·u_{1,t};…]`; `S=lrcov(G)` and
+populated via the stacked moment `g_t=[x_t·u_{1,t};…]`; `S=lrcov(G; demean=demean)` and
 `V = n · (I(n_eq)⊗(X'X)^{-1}) S (I(n_eq)⊗(X'X)^{-1})`. Supports cross-equation Wald tests.
 """
 function driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
-                        bandwidth::Int=0, kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+                        bandwidth::Int=0, kernel::Symbol=:bartlett,
+                        demean::Bool=false) where {T<:AbstractFloat}
     n, k = size(X)
     n_eq = size(U, 2)
     size(U, 1) == n || throw(DimensionMismatch(
@@ -765,7 +820,7 @@ function driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
         @views G[:, idx] .= X .* U[:, eq]
     end
     bw_arg = bandwidth == 0 ? :andrews : bandwidth
-    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=true)  # /n + PSD-projected internally
+    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=demean)  # /n + PSD-projected internally
     XtX_inv = robust_inv(X' * X)
     Bread = kron(Matrix{T}(I, n_eq, n_eq), XtX_inv)
     V = n * Bread * S * Bread

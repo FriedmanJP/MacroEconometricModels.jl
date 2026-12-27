@@ -290,4 +290,46 @@ using Distributions
         X_nan = zeros(20, 2); X_nan[1, 1] = NaN
         @test_throws DataValidationError estimate_propensity_score(vcat(trues(10), falses(10)), X_nan; method=:probit)
     end
+
+    @testset "7. EMP-097 & EMP-105: Strict binary treatment validation & view/Real kwargs" begin
+        rng = Xoshiro(97105)
+        T_v = 120
+        X_v = randn(rng, T_v, 2)
+        D_ok = Float64.(rand(rng, T_v) .< 0.5)
+        Y_v = randn(rng, T_v, 2)
+
+        for bad_val in (NaN, Inf, -Inf, -2.5, 2.0, 0.5)
+            D_bad = copy(D_ok)
+            D_bad[15] = bad_val
+            @test_throws ArgumentError estimate_propensity_score(D_bad, X_v)
+            @test_throws ArgumentError estimate_propensity_lp(Y_v, D_bad, X_v, 2; lags=1)
+            @test_throws ArgumentError estimate_doubly_robust_lp(Y_v, D_bad, X_v, 2; lags=1)
+        end
+
+        D_int_bad = Int.(D_ok); D_int_bad[10] = 2
+        @test_throws ArgumentError estimate_propensity_score(D_int_bad, X_v)
+        @test_throws ArgumentError estimate_propensity_lp(Y_v, D_int_bad, X_v, 2; lags=1)
+        @test_throws ArgumentError estimate_doubly_robust_lp(Y_v, D_int_bad, X_v, 2; lags=1)
+
+        D_miss = Vector{Union{Missing,Float64}}(D_ok); D_miss[5] = missing
+        @test_throws ArgumentError estimate_propensity_lp(Y_v, D_miss, X_v, 2; lags=1)
+
+        # EMP-105: integer trimming tuple (0, 1) and SubArray state_var view
+        m_ipw_trim = estimate_propensity_lp(Y_v, D_ok, X_v, 2; lags=1, trimming=(0, 1))
+        m_dr_trim = estimate_doubly_robust_lp(Y_v, D_ok, X_v, 2; lags=1, trimming=(0, 1))
+        @test m_ipw_trim.config.trimming === (0.0, 1.0)
+        @test m_dr_trim.config.trimming === (0.0, 1.0)
+
+        w_trim_int = inverse_propensity_weights(Bool.(D_ok), fill(0.5, T_v); trimming=(0, 1), normalize=false)
+        @test all(isapprox.(w_trim_int, 2.0; atol=1e-12))
+
+        Z_mat = hcat(randn(rng, T_v), randn(rng, T_v))
+        m_view = estimate_state_lp(Y_v, 1, @view(Z_mat[:, 1]), 3; lags=1, gamma=2, threshold=0, response_vars=1:2)
+        m_vec = estimate_state_lp(Y_v, 1, Z_mat[:, 1], 3; lags=1, gamma=2.0, threshold=0.0, response_vars=[1, 2])
+        @test isapprox(m_view.B_expansion[1], m_vec.B_expansion[1]; atol=1e-12)
+        @test isapprox(m_view.state.gamma, 2.0; atol=1e-12)
+        @test isapprox(m_view.state.threshold, 0.0; atol=1e-12)
+        @test isapprox(logistic_transition(@view(Z_mat[:, 1]), 2, 0), logistic_transition(Z_mat[:, 1], 2.0, 0.0); atol=1e-12)
+        @test estimate_transition_params(Y_v, 1, @view(Z_mat[:, 1]); method=:grid_search, lags=1).gamma > 0
+    end
 end

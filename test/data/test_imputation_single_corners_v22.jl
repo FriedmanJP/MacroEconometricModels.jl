@@ -437,7 +437,7 @@ using Dates
         mat_nm[4, 4] = NaN
         mat_nm[5, 1:3] .= NaN
         imp_nm = impute_data(CrossSectionData(mat_nm); method=:em_mvn)
-        @test all(isnan, imp_nm.data[5, 1:3]) && imp_nm.data[5, 4] == 7.0
+        @test all(isfinite, imp_nm.data[5, 1:3]) && imp_nm.data[5, 4] == 7.0
         @test imp_nm.data[4, 4] == 7.0 && all(isfinite, imp_nm.data[1:3, 1:3])
         # Row-order permutation invariance of :em_mvn
         perm_r = randperm(rng, 40)

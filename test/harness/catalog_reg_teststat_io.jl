@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # Contract catalog for :regression, :teststat, and :io pillars
-# (120 serializable types + LeontiefModel / GhoshModel non-serial contract entries).
+# (122 serializable types including LeontiefModel and GhoshModel).
 # Included inside `module TestFixtures`; lazy closures only.
 
 const _CAT_REG_XY = Base.OncePerProcess{Any}() do
@@ -374,7 +374,7 @@ for _nm in ("JohansenResult", "ADF2BreakResult", "ADFResult", "AndrewsResult", "
     end
 end
 
-# ── :io (22 serializable + LeontiefModel / GhoshModel non-serial) ────────────
+# ── :io (24 serializable types) ──────────────────────────────────────────────
 const _CAT_IO = Base.OncePerProcess{Any}(() -> load_example(:wiot))
 const _CAT_IO_NET = Base.OncePerProcess{Any}(() -> production_network(_CAT_IO()))
 const _CAT_IO_BFLOC = Base.OncePerProcess{Any}(() -> baqaee_farhi(_CAT_IO_NET()))
@@ -404,5 +404,5 @@ register_contract!(:io, "BFShockCurve", () -> bf_shock_curve(_CAT_IO_NET(), 1; n
 register_contract!(:io, "BFEquilibrium", () -> bf_equilibrium(_CAT_IO_NET()))
 register_contract!(:io, "BFWedgeDecomp", () -> bf_wedge_decomp(_CAT_IO_NET()))
 register_contract!(:io, "BFMisallocation", () -> bf_misallocation(_CAT_IO_NET()))
-register_contract!(:io, "LeontiefModel", () -> leontief(_CAT_IO()); serial=false)
-register_contract!(:io, "GhoshModel", () -> ghosh(_CAT_IO()); serial=false)
+register_contract!(:io, "LeontiefModel", () -> leontief(_CAT_IO()))
+register_contract!(:io, "GhoshModel", () -> ghosh(_CAT_IO()))

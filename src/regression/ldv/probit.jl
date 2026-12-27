@@ -207,6 +207,7 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     # ---- Separation check (Albert & Anderson 1984) ----
     if _detect_separation(yv, Xm * beta, mu, beta)
+        converged = false
         @warn "perfect (quasi-)separation detected in probit estimation; the MLE does not exist or lies on the boundary — coefficients and standard errors are unreliable"
     end
 

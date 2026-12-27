@@ -74,10 +74,15 @@ function _midas_weights(theta::AbstractVector{T}, K::Int, kind::Symbol) where {T
         length(theta) == 3 || throw(ArgumentError(":beta3 expects 3 parameters"))
         x = _beta_grid(K, T)
         a = theta[1]; b = theta[2]
-        u = (x .^ (a - one(T))) .* ((one(T) .- x) .^ (b - one(T)))
+        # Log-space shift and normalize Beta weights to sum to 1 BEFORE adding max(θ₃, 0),
+        # preventing large-(a, b) underflow NaNs and θ₃ scale collapse (EMP-064).
+        log_u = (a - one(T)) .* log.(x) .+ (b - one(T)) .* log.(one(T) .- x)
+        log_u = log_u .- maximum(log_u)
+        raw = exp.(log_u)
+        base = raw ./ sum(raw)
         # Nonnegative level constant (#575): clamp so weights cannot flip sign
         # when θ₃ is driven negative by an unconstrained optimizer.
-        u = u .+ max(theta[3], zero(T))
+        u = base .+ max(theta[3], zero(T))
         return u ./ sum(u)
     elseif kind === :almon
         length(theta) >= 1 || throw(ArgumentError(":almon expects ≥ 1 parameter"))
@@ -143,16 +148,17 @@ function _midas_weights_jac(theta::AbstractVector{T}, K::Int, kind::Symbol) wher
     elseif kind === :beta3
         x = _beta_grid(K, T)
         a = theta[1]; b = theta[2]
-        base = (x .^ (a - one(T))) .* ((one(T) .- x) .^ (b - one(T)))
-        d_a = base .* log.(x)                 # ∂base/∂a
-        d_b = base .* log.(one(T) .- x)       # ∂base/∂b
-        # Mirror the max(θ₃, 0) clamp of the forward map (#575): the level constant
-        # is frozen at 0 for θ₃ ≤ 0, so its derivative there is 0, not 1. At the kink
-        # take the right derivative so an optimizer started at θ₃ = 0 can still move.
-        u = base .+ max(theta[3], zero(T))
-        d_t3 = theta[3] >= zero(T) ? ones(T, K) : zeros(T, K)
-        du = hcat(d_a, d_b, d_t3)
-        return _normalize_jac(u, du)
+        log_u = (a - one(T)) .* log.(x) .+ (b - one(T)) .* log.(one(T) .- x)
+        log_u = log_u .- maximum(log_u)
+        raw = exp.(log_u)
+        base = raw ./ sum(raw)
+        db = _normalize_jac(raw, hcat(raw .* log.(x), raw .* log.(one(T) .- x)))
+        # Mirror the max(θ₃, 0) clamp of the forward map (#575) on normalized w = (base + t₃) / (1 + K·t₃).
+        t3 = max(theta[3], zero(T))
+        S = one(T) + T(K) * t3
+        w = (base .+ t3) ./ S
+        d_t3 = theta[3] >= zero(T) ? ((one(T) .- T(K) .* w) ./ S) : zeros(T, K)
+        return hcat(db ./ S, d_t3)
     else
         # :almon and any other kind — ForwardDiff fallback
         return ForwardDiff.jacobian(t -> _midas_weights(t, K, kind), collect(theta))

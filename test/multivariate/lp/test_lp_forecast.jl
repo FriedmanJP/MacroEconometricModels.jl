@@ -150,4 +150,51 @@ using Statistics
         @test_throws ArgumentError forecast(slp, 0, ones(H))
         @test_throws ArgumentError forecast(slp, 3, ones(H))
     end
+
+    @testset "5. EMP-095: Forecast origin conditioning on y_T (AR(1) LP & StructuralLP)" begin
+        # AR(1): y_t = 0.9 y_{t-1} + e_t (stationary sd ≈ 2.29) with terminal state
+        # y_{T-2} = 0.0, y_{T-1} = 0.0, y_T = 5.0 (~2.2σ, avoiding OLS leverage distortion).
+        # Exact conditional forecast at shock_path = 0 is 0.9^h * 5 = [4.5, 4.05, 3.645, 3.2805].
+        rng = Xoshiro(810)
+        T_ar = 2000
+        Y_ar = zeros(T_ar, 1)
+        for t in 2:T_ar
+            Y_ar[t, 1] = 0.9 * Y_ar[t - 1, 1] + randn(rng)
+        end
+        Y_ar[T_ar - 2, 1] = 0.0
+        Y_ar[T_ar - 1, 1] = 0.0
+        Y_ar[T_ar, 1] = 5.0
+
+        lp_ar = estimate_lp(Y_ar, 1, 6; lags=1, varnames=["y"])
+        fc_ar = forecast(lp_ar, zeros(6); ci_method=:analytical)
+        expected_ar = [0.9^h * 5.0 for h in 1:4]
+        expected_exact = [lp_ar.B[h + 1][1, 1] + lp_ar.B[h + 1][2, 1] * Y_ar[T_ar, 1] +
+                          lp_ar.B[h + 1][3, 1] * Y_ar[T_ar - 1, 1] for h in 1:6]
+        @test isapprox(fc_ar.forecast[:, 1], expected_exact; atol=1e-12)
+        @test isapprox(fc_ar.forecast[1:4, 1], expected_ar; atol=0.6)
+        @test fc_ar.forecast[1, 1] > 3.9
+        @test all(fc_ar.ci_lower .< fc_ar.forecast .< fc_ar.ci_upper)
+
+        # StructuralLP on the same AR(1) also conditions on origin shock ε_T = u_T / σ
+        slp_ar = estimate_structural_lp(Y_ar, 6; method=:cholesky, var_lags=1, lags=1, varnames=["y"])
+        fc_slp_ar = forecast(slp_ar, 1, zeros(6); ci_method=:none)
+        @test isapprox(fc_slp_ar.forecast[1:4, 1], expected_ar; atol=0.6)
+
+        # Reversed terminal state y_{T-1} = 5.0, y_T = 0.0 => forecast matches LP origin identity near 0
+        Y_ar2 = copy(Y_ar)
+        Y_ar2[T_ar - 1, 1] = 5.0
+        Y_ar2[T_ar, 1] = 0.0
+        lp_ar2 = estimate_lp(Y_ar2, 1, 4; lags=1, varnames=["y"])
+        fc_ar2 = forecast(lp_ar2, zeros(4); ci_method=:none)
+        expected_exact2 = [lp_ar2.B[h + 1][1, 1] + lp_ar2.B[h + 1][2, 1] * Y_ar2[T_ar, 1] +
+                           lp_ar2.B[h + 1][3, 1] * Y_ar2[T_ar - 1, 1] for h in 1:4]
+        @test isapprox(fc_ar2.forecast[:, 1], expected_exact2; atol=1e-12)
+        @test abs(fc_ar2.forecast[1, 1]) < 0.8
+
+        # lags = 0 edge case still includes origin shock s_T = Y[T, shock_var]
+        lp_l0 = estimate_lp(Y_ar, 1, 3; lags=0, varnames=["y"])
+        fc_l0 = forecast(lp_l0, zeros(3); ci_method=:none)
+        @test isapprox(fc_l0.forecast[1, 1], lp_l0.B[2][1, 1] + lp_l0.B[2][2, 1] * Y_ar[T_ar, 1]; atol=1e-12)
+        @test isapprox(fc_l0.forecast[1, 1], 4.5; atol=0.6)
+    end
 end

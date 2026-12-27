@@ -38,8 +38,8 @@ end
 # =============================================================================
 
 """
-    plot_result(m::PVARModel; view=:oirf, var=nothing, shock=nothing, H=20,
-                ci=nothing, ncols=0, title="", save_path=nothing)
+    plot_result(m::PVARModel; view=:oirf, var=nothing, shock=nothing, horizon=20,
+                show_bands=false, share_y=:row, ncols=0, title="", save_path=nothing)
 
 Plot Panel-VAR structural analysis. `view` selects the exhibit:
 
@@ -61,8 +61,8 @@ Kwargs:
 Unknown `view` throws an `ArgumentError` naming the four valid views.
 """
 function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
-                     var::Union{Int,String,Symbol,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      horizon::Int=20,
                      show_bands::Union{Bool,ImpulseResponse,NamedTuple}=false,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
@@ -118,7 +118,7 @@ stability and the largest modulus, e.g. `"Companion eigenvalues (STABLE — max 
 = 0.870)"`.
 """
 function plot_result(s::PVARStability{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("pvarstab")
     data_json = _pvar_stability_scatter_json(s)
     groups_json = "[{\"name\":\"Inside unit circle\",\"color\":$(_json(_PLOT_SERIES[1]))}," *

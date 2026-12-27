@@ -337,4 +337,36 @@ using Random
         @test_throws ArgumentError nowcast(gdfm_clean, zeros(0, N), 0)
         @test_throws ArgumentError nowcast(gdfm_clean, X_nan, 0; n_lags=-1)
     end
+
+    @testset "EMP-107: GDFM(standardize=false) mean restoration & shift equivariance" begin
+        rng = Xoshiro(107)
+        X0 = dgp_dynamic_factors(rng; A=[0.7 0.1; 0.05 0.65], N=15, T=180, idio_sd=0.3).X
+        shift = 100.0
+        X100 = X0 .+ shift
+
+        m0 = estimate_gdfm(X0, 2; standardize=false)
+        m100 = estimate_gdfm(X100, 2; standardize=false)
+
+        for meth in (:ar, :one_sided, :spectral)
+            fc0 = forecast(m0, 6; method=meth, ci_method=:theoretical)
+            fc100 = forecast(m100, 6; method=meth, ci_method=:theoretical)
+            @test isapprox(fc100.observables, fc0.observables .+ shift; atol=1e-4)
+            @test isapprox(mean(fc100.observables), shift; atol=2.0)
+            @test isapprox(fc100.observables_se, fc0.observables_se; atol=1e-4)
+        end
+        fc100_none = forecast(m100, 4; method=:ar, ci_method=:none)
+        @test isapprox(mean(fc100_none.observables), shift; atol=2.0)
+        fc100_boot = forecast(m100, 4; method=:one_sided, ci_method=:bootstrap, n_boot=25, seed=107)
+        @test isapprox(mean(fc100_boot.observables), shift; atol=2.0)
+        @test all(fc100_boot.observables_lower .<= fc100_boot.observables_upper)
+
+        X0_rag = copy(X0); X0_rag[end, 1:5] .= NaN
+        X100_rag = copy(X100); X100_rag[end, 1:5] .= NaN
+        nc0 = nowcast(m0, X0_rag, 0; n_lags=2)
+        nc100 = nowcast(m100, X100_rag, 0; n_lags=2)
+        @test isapprox(nc100.nowcast, nc0.nowcast .+ shift; atol=1e-4)
+        @test isapprox(mean(nc100.nowcast[1:5]), shift; atol=2.0)
+        @test isapprox(nc100.se, nc0.se; atol=1e-4)
+        @test isapprox(mean(nc100.panel_imputed[end, 1:5]), shift; atol=2.0)
+    end
 end

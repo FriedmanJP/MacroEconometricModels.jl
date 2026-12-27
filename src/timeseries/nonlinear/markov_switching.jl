@@ -198,12 +198,15 @@ function _logits_to_P(l::AbstractVector, K::Int)
     P = Matrix{S}(undef, K, K)
     for i in 1:K
         row = @view l[((i - 1) * (K - 1) + 1):(i * (K - 1))]
-        ex = exp.(row)
-        denom = one(S) + sum(ex)
+        # Max-shifted log-sum-exp softmax (including reference logit 0) prevents exp overflow (EMP-063).
+        m = isempty(row) ? zero(S) : max(zero(S), maximum(row))
+        ex = exp.(row .- m)
+        e_ref = exp(-m)
+        denom = e_ref + sum(ex)
         for j in 1:(K - 1)
             P[i, j] = ex[j] / denom
         end
-        P[i, K] = one(S) / denom
+        P[i, K] = e_ref / denom
     end
     return P
 end

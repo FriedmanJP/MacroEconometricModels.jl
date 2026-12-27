@@ -201,7 +201,8 @@ identified.
 function _breitung_eickmeier_test(X::AbstractMatrix{T}, r::Int;
                                   trimming::Real=0.15, nsim::Int=0,
                                   nboot::Int=2000,
-                                  seed::Integer=_BE_NULL_SEED) where {T<:AbstractFloat}
+                                  seed::Union{Integer,Nothing}=nothing,
+                                  rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
     (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
@@ -235,14 +236,15 @@ function _breitung_eickmeier_test(X::AbstractMatrix{T}, r::Int;
 
     # Simulated null reference for sup_τ LM(τ), conditional on the estimated factors
     n_draw = nsim > 0 ? nsim : clamp(100 * N, 2000, 20_000)
-    rng = Xoshiro(seed)
-    pool = _be_null_pool(F_hat, t_start, t_end, n_draw, rng)
+    rng_use = seed !== nothing ? Xoshiro(seed) :
+              (rng !== Random.default_rng() ? rng : Xoshiro(_BE_NULL_SEED))
+    pool = _be_null_pool(F_hat, t_start, t_end, n_draw, rng_use)
 
     mu = mean(pool)
     sd = max(std(pool), T(1e-10))
     obs = sum(M)
     stat = (obs - T(N) * mu) / (sd * sqrt(T(N)))
-    pval = _be_pooled_pvalue(obs, pool, N, rng, nboot)
+    pval = _be_pooled_pvalue(obs, pool, N, rng_use, nboot)
 
     FactorBreakResult{T}(stat, pval, break_date, :breitung_eickmeier, r, T_obs, N,
                          M, series_dates)
@@ -410,7 +412,11 @@ factors: near-nonstationary factors are the one regime where the HAC correction
 does not keep up, and the test over-rejects there.
 """
 function _chen_dolado_gonzalo_test(X::AbstractMatrix{T}, r::Union{Int,Nothing}=nothing;
-                                   trimming::Real=0.15) where {T<:AbstractFloat}
+                                   trimming::Real=0.15,
+                                   nsim::Union{Int,Nothing}=nothing,
+                                   nboot::Union{Int,Nothing}=nothing,
+                                   seed::Union{Integer,Nothing}=nothing,
+                                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     T_obs, N = size(X)
     (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
 
@@ -553,11 +559,12 @@ function _han_inoue_test(X::AbstractMatrix{T}, r::Int;
                          kernel::Symbol=:bartlett,
                          bandwidth=:nw94,
                          nsim::Union{Int,Nothing}=nothing, nboot::Int=2000,
-                         seed::Integer=_HI_NULL_SEED) where {T<:AbstractFloat}
+                         seed::Union{Integer,Nothing}=nothing,
+                         rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
     (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
-    (nsim === nothing || nsim > 0) || throw(ArgumentError("nsim must be positive; got $nsim"))
+    (nsim === nothing || nsim >= 0) || throw(ArgumentError("nsim must be non-negative; got $nsim"))
     nboot > 0 || throw(ArgumentError("nboot must be positive; got $nboot"))
 
     # Estimate full-sample PCA factors; normalized so F̂'F̂ / T = I_r
@@ -607,17 +614,22 @@ function _han_inoue_test(X::AbstractMatrix{T}, r::Int;
     end
 
     stat = max(stat, zero(T))
-    use_sim = (nsim !== nothing) || (nboot != 2000) || (seed != _HI_NULL_SEED)
+    nsim_pos = nsim !== nothing && nsim > 0
+    nsim_zero = nsim !== nothing && nsim == 0
+    has_explicit_seed = seed !== nothing && seed != _HI_NULL_SEED
+    has_explicit_rng = rng !== Random.default_rng()
+    use_sim = nsim_pos || (!nsim_zero && (nboot != 2000 || has_explicit_seed || has_explicit_rng))
     pval = if use_sim
-        n_draws = nsim !== nothing ? nsim : nboot
-        rng = Random.Xoshiro(UInt64(seed))
+        n_draws = nsim_pos ? Int(nsim) : nboot
+        rng_sim = seed !== nothing ? Random.Xoshiro(UInt64(seed)) :
+                  (has_explicit_rng ? rng : Random.Xoshiro(UInt64(_HI_NULL_SEED)))
         Z = Matrix{Float64}(undef, T_obs, q)
         Sb = Vector{Float64}(undef, q)
         inv_sqrt_T = 1.0 / sqrt(Float64(T_obs))
         exceed = 0
         stat64 = Float64(stat)
         for _ in 1:n_draws
-            randn!(rng, Z)
+            randn!(rng_sim, Z)
             # Bridge centering: demean each column so cumulative sum ends at 0
             @inbounds for j in 1:q
                 m_j = 0.0

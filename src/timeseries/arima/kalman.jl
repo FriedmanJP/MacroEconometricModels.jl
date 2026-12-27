@@ -221,7 +221,8 @@ Discrete Lyapunov solver for ARMA stationary state initialization, supporting bo
 """
 @inline function _arma_dlyap(T_mat::Matrix{T}, RQR::Matrix{T};
                              tol::Real=1e-12, warn_label::AbstractString="") where {T<:AbstractFloat}
-    return Matrix{T}(_dlyap(T_mat, RQR; tol=T(tol), warn_label=warn_label))
+    eff_tol = max(T(tol), T(100) * eps(T))
+    return Matrix{T}(_dlyap(T_mat, RQR; tol=eff_tol, warn_label=warn_label))
 end
 
 function _arma_dlyap(T_mat::Matrix{D}, RQR::Matrix{D};
@@ -298,18 +299,20 @@ function _arma_loglik(y::AbstractVector{T}, c::Real, phi::AbstractVector{<:Real}
         end
         RQR = zeros(R, r, r)
         @inbounds RQR[1, 1] = sigma2_R
-        P1 = _arma_dlyap(T_mat, RQR; tol=V(1e-12), warn_label="_arma_loglik")
+        tol_dlyap = max(V(1e-12), V(100) * eps(V))
+        tol_lyap_chk = max(V(1e-9), V(1000) * eps(V))
+        P1 = _arma_dlyap(T_mat, RQR; tol=tol_dlyap, warn_label="_arma_loglik")
         # Verify Lyapunov fixed point on primal values (required for rank-1 Chandrasekhar P_2 - P_1)
         if R <: AbstractFloat
             resid_lyap = norm(T_mat * P1 * T_mat' + RQR - P1)
-            p1_ok_val = isfinite(resid_lyap) && resid_lyap <= R(1e-9) * max(norm(P1), one(R))
+            p1_ok_val = isfinite(resid_lyap) && resid_lyap <= R(tol_lyap_chk) * max(norm(P1), one(R))
         else
             T0 = V[_kalman_val(x) for x in T_mat]
             P0_val = V[_kalman_val(x) for x in P1]
             Q0 = V[_kalman_val(x) for x in RQR]
             resid_lyap = norm(T0 * P0_val * T0' + Q0 - P0_val)
             p1_finite = all(x -> isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x)), P1)
-            p1_ok_val = p1_finite && isfinite(resid_lyap) && resid_lyap <= V(1e-9) * max(norm(P0_val), one(V))
+            p1_ok_val = p1_finite && isfinite(resid_lyap) && resid_lyap <= tol_lyap_chk * max(norm(P0_val), one(V))
         end
         if !p1_ok_val
             P1_ok = false
@@ -464,7 +467,7 @@ function _initialize_state(T_mat::Matrix{T}, R::Matrix{T}, Q::Matrix{T}, r::Int,
 
     # Solve discrete Lyapunov equation: P = T P T' + R Q R'
     RQR = R * Q * R'
-    P = _arma_dlyap(T_mat, RQR; tol=V(1e-12), warn_label="_initialize_state")
+    P = _arma_dlyap(T_mat, RQR; tol=max(V(1e-12), V(100) * eps(V)), warn_label="_initialize_state")
     P = T(0.5) * (P + P')
 
     a, P

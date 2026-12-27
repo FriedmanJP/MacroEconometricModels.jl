@@ -134,8 +134,8 @@ function _pce_build(values::AbstractArray{T,3}, draws4::Union{Nothing,AbstractAr
                     instruments::AbstractVector;
                     H::Int, normalize::Symbol, source::Symbol,
                     manifest::Union{ReproManifest,Nothing}=nothing) where {T<:AbstractFloat}
-    normalize in (:none, :instrument_impact) || throw(ArgumentError(
-        "normalize: expected :none or :instrument_impact, got :$normalize"))
+    normalize in (:none, :instrument_impact, :unit) || throw(ArgumentError(
+        "normalize: expected :none, :instrument_impact, or :unit, got :$normalize"))
     _cf_check_horizon(H, size(values, 1))
     shk_vec = _cf_normalize_shocks(shocks)
     isempty(shk_vec) && throw(ArgumentError("shocks: expected at least one policy shock"))
@@ -157,7 +157,7 @@ function _pce_build(values::AbstractArray{T,3}, draws4::Union{Nothing,AbstractAr
          Array{T,3}[_pce_draws_slice(draws4, H, vi, shock_idx) for vi in ins_idx]
     labels = shocknames[shock_idx]
 
-    if normalize == :instrument_impact
+    if normalize === :instrument_impact || normalize === :unit
         Dx, Dz = _pce_normalize!(Theta_x, Theta_z, Dx, Dz, labels, ins_syms)
     end
     PolicyCausalEffects{T}(out_syms, ins_syms, Theta_x, Theta_z, Dx, Dz, H, labels, source, manifest)
@@ -369,7 +369,7 @@ as unweighted.
 - `instruments`: policy instrument variable selectors (`[:i => idx]` or `[:i]`).
 - `n_boot`: number of bootstrap replications (`0` disables bootstrap draws).
 - `n_draws`: number of Monte Carlo, posterior, or SIR draws retained for uncertainty bands.
-- `normalize`: shock normalization convention (`:none` or `:unit`).
+- `normalize`: shock normalization convention (`:none`, `:instrument_impact`, or alias `:unit`).
 - `outcomes`: target outcome variable selectors (`[:π => idx, :y => idx]` or `[:π, :y]`).
 - `regime`: regime selector (`:expansion` or `:recession`) for state-dependent local projections.
 - `rng`: explicit `AbstractRNG` stream used for deterministic simulation or resampling.

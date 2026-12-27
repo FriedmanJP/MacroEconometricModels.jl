@@ -38,8 +38,8 @@ function _hat_diag(X::Matrix{T}, XtXinv::Matrix{T};
         if weights !== nothing
             h[i] *= weights[i]
         end
-        # Clamp to [0, 1) for numerical safety
-        h[i] = clamp(h[i], zero(T), one(T) - T(1e-10))
+        # Clamp to [0, 1] for numerical safety without distorting leverage-1 dummies
+        h[i] = clamp(h[i], zero(T), one(T))
     end
     h
 end
@@ -228,21 +228,28 @@ function _reg_vcov(X::Matrix{T}, resid::Vector{T}, cov_type::Symbol,
     end
 
     # Build the meat matrix S = X' Omega X
+    lev_tol = T(100) * eps(T)
     S = zeros(T, k, k)
     @inbounds for i in 1:n
         xi = @view X[i, :]
         ei = resid[i]
 
-        omega_i = if cov_type == :hc0
+        omega_i = if cov_type == :hc0 || cov_type == :hc1
             ei^2
-        elseif cov_type == :hc1
-            ei^2
-        elseif cov_type == :hc2
-            ei^2 / (one(T) - h[i])
-        else  # :hc3
-            ei^2 / (one(T) - h[i])^2
+        else
+            omh = one(T) - h[i]
+            if omh <= lev_tol
+                # Leverage-1 singleton dummy: exact OLS residual is identically 0;
+                # zero out score contribution so float roundoff is never divided by ~eps^2.
+                zero(T)
+            elseif cov_type == :hc2
+                ei^2 / omh
+            else  # :hc3
+                ei^2 / (omh * omh)
+            end
         end
 
+        omega_i == zero(T) && continue
         S .+= omega_i .* (xi * xi')
     end
 

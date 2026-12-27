@@ -58,11 +58,16 @@ function _sel_ic(ssr::T, n::Int, k::Int, which::Symbol) where {T<:AbstractFloat}
                      -2 * loglik + 2 * T(k + 1)          # :aic (also default)
 end
 
-# Columns of `X` that are (numerically) constant — treated as intercepts and
-# always forced into the model. Mirrors the `vif`/`_nonintercept_cols` rule.
+# Columns of `X` that are (numerically) constant AND nonzero — treated as intercepts
+# and always forced into the model. All-zero columns are never classified as intercepts.
 function _intercept_cols(X::AbstractMatrix{T}) where {T<:AbstractFloat}
     k = size(X, 2)
-    findall(j -> all(==(X[1, j]), @view X[:, j]), 1:k)
+    findall(1:k) do j
+        col = @view X[:, j]
+        isempty(col) && return false
+        c1 = col[1]
+        abs(c1) > zero(T) && all(x -> isapprox(x, c1; atol=zero(T), rtol=T(1e-12)), col)
+    end
 end
 
 # Misspecification gate for GETS: a model passes when it shows neither
@@ -260,14 +265,23 @@ function _best_subset(y, X, keep, pool, criterion, path)
             cols_list[idx] = cols
         end
     end
+    size_best = fill(T(Inf), m + 1)
     for idx in 1:n_masks
         ic = ics[idx]
+        if isfinite(ic)
+            s_sz = count_ones(idx - 1)
+            ic < size_best[s_sz + 1] && (size_best[s_sz + 1] = ic)
+        end
         if ic < best_ic - eps(T)
             best_ic = ic
             best_cols = cols_list[idx]
         end
     end
-    push!(path, (:best_subset, 0, T(best_ic)))
+    # Record best IC per subset size (0..m) so plot_result has multi-size candidate points
+    for s_sz in 0:m
+        ic_s = size_best[s_sz + 1]
+        isfinite(ic_s) && push!(path, (:best_subset, s_sz, T(ic_s)))
+    end
     best_cols
 end
 
@@ -476,7 +490,8 @@ function select_variables(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     final = estimate_reg(ym, Xm[:, selected]; cov_type=:ols, varnames=vn[selected])
 
-    SelectionResult{T}(method, criterion, selected, keepset, vn, path, terminals,
+    eff_criterion = (method === :best_subset || method === :gets) ? ic_crit : criterion
+    SelectionResult{T}(method, eff_criterion, selected, keepset, vn, path, terminals,
                        enc_f, enc_p, enc_df, final, length(gum))
 end
 

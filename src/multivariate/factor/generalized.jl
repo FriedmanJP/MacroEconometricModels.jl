@@ -901,7 +901,7 @@ function _gdfm_em_spectral_impute(
         prev_miss = X_cur[miss_mask]
         μ = vec(mean(X_cur; dims=1))
         σ = standardize ? max.(vec(std(X_cur; dims=1)), T(1e-10)) : ones(T, N)
-        X_proc = standardize ? (X_cur .- μ') ./ σ' : copy(X_cur)
+        X_proc = standardize ? (X_cur .- μ') ./ σ' : (X_cur .- μ')
 
         frequencies, spectral_X = _estimate_spectrum(X_proc, bandwidth, kernel, spectral)
         eigenvalues, eigenvectors = _spectral_eigendecomposition(spectral_X)
@@ -921,15 +921,11 @@ function _gdfm_em_spectral_impute(
                 t_hi = min(T_obs, t + L_em)
                 chi_bnd, _ = _gdfm_wk_project(
                     X_obs_proc, obs_mask, Γ_X_pos, Γ_chi_pos, t_lo, t_hi, t)
-                if standardize
-                    common_proc[t, :] .= chi_bnd
-                else
-                    common_proc[t, :] .= chi_bnd .+ μ
-                end
+                common_proc[t, :] .= chi_bnd
             end
         end
 
-        common_unstd = standardize ? (common_proc .* σ' .+ μ') : common_proc
+        common_unstd = standardize ? (common_proc .* σ' .+ μ') : (common_proc .+ μ')
         X_cur[miss_mask] .= common_unstd[miss_mask]
 
         new_miss = X_cur[miss_mask]
@@ -1140,14 +1136,13 @@ function nowcast(
     X_mat = Matrix{T}(X_ragged)
     obs_mask = BitMatrix(.!isnan.(X_mat))
 
+    μ = vec(mean(gdfm.X; dims=1))
     if gdfm.standardized
-        μ = vec(mean(gdfm.X; dims=1))
         σ = max.(vec(std(gdfm.X; dims=1)), T(1e-10))
         X_proc = (X_mat .- μ') ./ σ'
     else
-        μ = zeros(T, N)
         σ = ones(T, N)
-        X_proc = copy(X_mat)
+        X_proc = X_mat .- μ'
     end
 
     k_max = max(2 * n_lags, abs(h), abs(h + n_lags))
@@ -1723,19 +1718,24 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
     N = size(model.X, 2)
     T_obs = size(factors, 1)
 
-    # Project common component (in working X_proc units) onto unit-variance factors via OLS
-    # so loadings have the exact scale of the panel (avoiding 1/sqrt(N) unit-eigenvector shrinkage).
+    # Project centered common component (in working X_proc units) onto centered unit-variance
+    # factors via OLS so loadings have the exact scale of the panel (avoiding 1/sqrt(N)
+    # unit-eigenvector shrinkage) and non-zero panel means are restored cleanly when standardize=false.
     σ_X = max.(vec(std(model.X; dims=1)), T(1e-10))
     μ_X = vec(mean(model.X; dims=1))
-    chi_proc = model.standardized ? ((model.common_component .- μ_X') ./ σ_X') : model.common_component
-    FtF = factors' * factors
-    L_proj = (robust_inv(Symmetric((FtF + FtF') / T(2)); silent=true) * (factors' * chi_proc))'
+    chi_mean = model.standardized ? μ_X : vec(mean(model.common_component; dims=1))
+    chi_proc = model.standardized ? ((model.common_component .- μ_X') ./ σ_X') : (model.common_component .- chi_mean')
+    F_mean = vec(mean(factors; dims=1))
+    F_c = factors .- F_mean'
+    FtF = F_c' * F_c
+    L_proj = (robust_inv(Symmetric((FtF + FtF') / T(2)); silent=true) * (F_c' * chi_proc))'
 
     # Fit AR(1) per factor (with intercept when unstandardized) and compute forecasts
     phi = Vector{T}(undef, q)
     c_ar = zeros(T, q)
     sigma2 = Vector{T}(undef, q)
     F_fc = Matrix{T}(undef, h, q)
+    F_fc_c = Matrix{T}(undef, h, q)
     resids_per_factor = Vector{Vector{T}}(undef, q)
 
     for i in 1:q
@@ -1757,13 +1757,16 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         resids_per_factor[i] = Vector{T}(resid_i)
         sigma2[i] = var(resid_i)
         f = F_i[end]
+        fc_c = F_c[end, i]
         for t in 1:h
             f = c_ar[i] + phi[i] * f
+            fc_c = phi[i] * fc_c
             F_fc[t, i] = f
+            F_fc_c[t, i] = fc_c
         end
     end
 
-    X_fc = F_fc * L_proj'
+    X_fc = F_fc_c * L_proj'
     conf_T = T(conf_level)
 
     # Idiosyncratic variance in working X_proc units (model.idiosyncratic is always raw, so
@@ -1772,7 +1775,11 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
     idio_var = model.standardized ? (idio_var_raw ./ (σ_X .^ 2)) : idio_var_raw
 
     if ci_method == :none
-        model.standardized && _unstandardize_point!(X_fc, model.X)
+        if model.standardized
+            _unstandardize_point!(X_fc, model.X)
+        else
+            X_fc .+= μ_X'
+        end
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, q), zeros(T, h, q), zeros(T, h, N), zeros(T, h, N),
             zeros(T, h, q), zeros(T, h, N), h, conf_T, :none; dates=model.dates)
@@ -1804,6 +1811,10 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
 
         if model.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, model.X)
+        else
+            X_fc .+= μ_X'
+            X_lo .+= μ_X'
+            X_hi .+= μ_X'
         end
         return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=model.dates)
     end
@@ -1825,7 +1836,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
             end
         end
         for t in 1:h
-            X_boot[b, t, :] = L_proj * F_boot[b, t, :] .+ idio_std .* randn(local_rng, T, N)
+            X_boot[b, t, :] = L_proj * (F_boot[b, t, :] .- F_mean) .+ idio_std .* randn(local_rng, T, N)
         end
     end
 
@@ -1833,6 +1844,11 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         X_fc .= X_fc .* σ_X' .+ μ_X'
         for b in 1:n_boot
             X_boot[b, :, :] = X_boot[b, :, :] .* σ_X' .+ μ_X'
+        end
+    else
+        X_fc .+= μ_X'
+        for b in 1:n_boot
+            X_boot[b, :, :] = X_boot[b, :, :] .+ μ_X'
         end
     end
 
@@ -1865,7 +1881,14 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     s_use >= 0 || throw(ArgumentError("n_lags_proj must be >= 0, got $s_use"))
     s_use < T_obs || throw(ArgumentError("n_lags_proj must be < T_obs ($T_obs), got $s_use"))
 
-    X_proc = model.standardized ? _standardize(X) : X
+    μ_X = vec(mean(X; dims=1))
+    σ_X = max.(vec(std(X; dims=1)), T(1e-10))
+    X_proc = model.standardized ? ((X .- μ_X') ./ σ_X') : (X .- μ_X')
+    chi_os_centered = if model.standardized
+        (model.common_component_onesided .- μ_X') ./ σ_X'
+    else
+        model.common_component_onesided .- mean(model.common_component_onesided; dims=1)
+    end
 
     if s_use == 0 && s_model == 0
         Z = model.Z
@@ -1898,13 +1921,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         end
 
         W0 = (Γχ0 * Z) * robust_inv(Gz; silent=true)
-        chi_os_proc = if model.standardized
-            μ = mean(X; dims=1)
-            σ = max.(std(X; dims=1), T(1e-10))
-            (model.common_component_onesided .- μ) ./ σ
-        else
-            model.common_component_onesided
-        end
+        chi_os_proc = chi_os_centered
     else
         Γ_X_pos, Γ_chi_pos = _gdfm_spectral_autocovariances(
             model.spectral_density_X, model.spectral_density_chi,
@@ -1947,17 +1964,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
             W_list[hh] = W_list[hh - 1] * Φ_F
         end
         Γχ0 = Γ_chi_pos[1]
-        chi_os_proc = if s_use == s_model
-            if model.standardized
-                μ = mean(X; dims=1)
-                σ = max.(std(X; dims=1), T(1e-10))
-                (model.common_component_onesided .- μ) ./ σ
-            else
-                model.common_component_onesided
-            end
-        else
-            F_os * transpose(W0)
-        end
+        chi_os_proc = s_use == s_model ? chi_os_centered : (F_os * transpose(W0))
     end
 
     X_fc = Matrix{T}(undef, h, N)
@@ -1969,7 +1976,11 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     idio_var = vec(var(idio_proc; dims=1))
 
     if ci_method === :none
-        model.standardized && _unstandardize_point!(X_fc, X)
+        if model.standardized
+            _unstandardize_point!(X_fc, X)
+        else
+            X_fc .+= μ_X'
+        end
         return _build_factor_forecast(F_fc, X_fc,
             zeros(T, h, r), zeros(T, h, r), zeros(T, h, N), zeros(T, h, N),
             zeros(T, h, r), zeros(T, h, N), h, conf_T, :none; dates=model.dates)
@@ -1992,6 +2003,10 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         X_lo, X_hi = X_fc .- z_val .* X_se, X_fc .+ z_val .* X_se
         if model.standardized
             _unstandardize_factor_forecast!(X_fc, X_lo, X_hi, X_se, X)
+        else
+            X_fc .+= μ_X'
+            X_lo .+= μ_X'
+            X_hi .+= μ_X'
         end
         return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=model.dates)
     end
@@ -2016,11 +2031,14 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         end
     end
     if model.standardized
-        μ = vec(mean(X; dims=1))
-        σ = max.(vec(std(X; dims=1)), T(1e-10))
-        X_fc .= X_fc .* σ' .+ μ'
+        X_fc .= X_fc .* σ_X' .+ μ_X'
         for b in 1:n_boot
-            X_boot[b, :, :] = X_boot[b, :, :] .* σ' .+ μ'
+            X_boot[b, :, :] = X_boot[b, :, :] .* σ_X' .+ μ_X'
+        end
+    else
+        X_fc .+= μ_X'
+        for b in 1:n_boot
+            X_boot[b, :, :] = X_boot[b, :, :] .+ μ_X'
         end
     end
     α_lo = (1 - conf_level) / 2

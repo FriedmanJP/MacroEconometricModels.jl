@@ -337,7 +337,7 @@ const _QFM_PLOT_VIEWS = (:factors, :loadings, :variance, :scree)
 
 # Internal helper: factors view for QuantileFactorModel (no docstring per visualization.md).
 function _plot_qfm_factors(m::QuantileFactorModel{T};
-                           var::Union{Int,String,Nothing}=nothing,
+                           var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                            conf_level::Real=DEFAULT_CI_MACRO,
                            max_factors::Int=5,
                            ncols::Int=0,
@@ -398,7 +398,7 @@ end
 
 # Internal helper: loadings view for QuantileFactorModel.
 function _plot_qfm_loadings(m::QuantileFactorModel{T};
-                            var::Union{Int,String,Nothing}=nothing,
+                            var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                             conf_level::Real=DEFAULT_CI_MACRO,
                             max_factors::Int=5,
                             max_vars::Int=20,
@@ -487,7 +487,7 @@ end
 
 # Internal helper: variance / scree view for QuantileFactorModel.
 function _plot_qfm_variance(m::QuantileFactorModel{T};
-                            var::Union{Int,String,Nothing}=nothing,
+                            var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                             max_vars::Int=20,
                             ncols::Int=0,
                             title::String="") where {T}
@@ -535,23 +535,23 @@ Plot an estimated [`QuantileFactorModel`](@ref).
 
 # Keyword Arguments
 - `view::Symbol = :factors` — exhibit view (`:factors`, `:loadings`, `:variance`, or `:scree`)
-- `var::Union{Int,String,Nothing} = nothing` — optional variable index or name
+- `var::Union{Integer,AbstractString,Symbol,Nothing} = nothing` — optional variable index or name
 - `conf_level::Real = DEFAULT_CI_MACRO` — confidence level in `(0, 1)` for SE bands (default `0.68`)
 - `max_factors::Int = 5` — maximum number of factors displayed (C7 note if capped)
 - `max_vars::Int = 20` — maximum number of panel series displayed (C7 note if capped)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(m::QuantileFactorModel{T};
                      view::Symbol=:factors,
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO,
                      max_factors::Int=5,
                      max_vars::Int=20,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     view in _QFM_PLOT_VIEWS || throw(ArgumentError(
         "Unknown view :$view for QuantileFactorModel. Valid views: $(_QFM_PLOT_VIEWS)"))
@@ -590,24 +590,24 @@ Plot a multi-quantile [`QuantileFactorGrid`](@ref).
 # Keyword Arguments
 - `view::Symbol = :factors` — exhibit view (`:factors`, `:loadings`, `:ic`, or `:rank`)
 - `factor::Int = 1` — 1-based factor index for `:factors` (and CI band in `:loadings`)
-- `var::Union{Int,String} = 1` — variable index or name for `:loadings`
+- `var::Union{Integer,AbstractString,Symbol} = 1` — variable index or name for `:loadings`
 - `conf_level::Real = DEFAULT_CI_MACRO` — confidence level in `(0, 1)` for `:loadings` SE band (default `0.68`)
 - `max_taus::Int = 10` — maximum quantiles overlaid in `:factors` (C7 note if capped)
 - `max_factors::Int = 5` — maximum factor curves drawn in `:loadings` (C7 note if capped)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(g::QuantileFactorGrid{T};
                      view::Symbol=:factors,
                      factor::Int=1,
-                     var::Union{Int,String}=1,
+                     var::Union{Integer,AbstractString,Symbol}=1,
                      conf_level::Real=DEFAULT_CI_MACRO,
                      max_taus::Int=10,
                      max_factors::Int=5,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     z_ci = _conf_z(lv)
     pct = _ci_pct(lv)
@@ -748,13 +748,13 @@ Plot quantile factor selection criteria from [`select_qfm_factors`](@ref).
 - `view::Symbol = :ic` — exhibit view (`:ic`, `:scree`, or `:loss`)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(ic::QFMICResult{T};
                      view::Symbol=:ic,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in _QFM_IC_PLOT_VIEWS || throw(ArgumentError(
         "Unknown view :$view for QFMICResult. Valid views: $(_QFM_IC_PLOT_VIEWS)"))
 
@@ -822,13 +822,13 @@ and showing canonical correlations across quantiles.
 - `max_bars::Int = 24` — maximum `(τ, factor)` rows shown in the R² / R¹ bar chart (C7 note if capped)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(s::QFMSpanningResult{T};
                      max_bars::Int=24,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     !isempty(s.taus) || throw(ArgumentError("Cannot plot an empty QFMSpanningResult"))
     perm = sortperm(s.taus)
     M = length(s.taus)
@@ -908,12 +908,12 @@ bar chart if `t.boot_stats` is empty).
 # Keyword Arguments
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(t::QFMLoadingConstancyTest{T};
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     bs = Float64[Float64(v) for v in t.boot_stats if isfinite(v)]
     id = _next_plot_id("qconst")
 
@@ -974,7 +974,7 @@ Plot a panel quantile regression with interactive quantile factor effects
 - `max_vars::Int = 20` — maximum number of cross-sectional units shown in `:loadings` (C7 note if capped)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional output HTML path
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional output HTML path
 """
 function plot_result(m::QuantileFactorPanelModel{T};
                      view::Symbol=:coef,
@@ -983,7 +983,7 @@ function plot_result(m::QuantileFactorPanelModel{T};
                      max_vars::Int=20,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in _QFM_PANEL_PLOT_VIEWS || throw(ArgumentError(
         "Unknown view :$view for QuantileFactorPanelModel. Valid views: $(_QFM_PANEL_PLOT_VIEWS)"))
     lv = _validate_conf_level(conf_level)
@@ -1070,10 +1070,10 @@ end
 Plot quantile-varying structural coefficients ``B(\\tau)`` with confidence ribbons
 across quantile levels ``\\tau`` for equation `var` / `eq` of a [`QuantileVARModel`](@ref).
 """
-function plot_result(m::QuantileVARModel{T}; eq::Union{Int,String}=1,
-                     var::Union{Int,String,Nothing}=nothing,
+function plot_result(m::QuantileVARModel{T}; eq::Union{Integer,AbstractString,Symbol}=1,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     eq_idx = _resolve_var(var === nothing ? eq : var, m.varnames)
     k = 1 + length(m.varnames) * m.p
     rnames = String["Intercept"]
@@ -1125,9 +1125,9 @@ Plot extracted quantile-specific factors (`:factors`) or quantile-VAR coefficien
 (`:coefficients`) from a [`QuantileFAVAR`](@ref).
 """
 function plot_result(m::QuantileFAVAR{T}; view::Symbol=:factors,
-                     var::Union{Int,String,Nothing}=nothing, eq::Union{Int,String}=1,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, eq::Union{Integer,AbstractString,Symbol}=1,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:factors, :coefficients) ||
         throw(ArgumentError("view must be :factors or :coefficients, got :$view"))
     if view === :coefficients
@@ -1180,9 +1180,9 @@ when plotting a single quantile) or quantile-VAR coefficients (`:coefficients`) 
 [`VBQuantileFAVARPosterior`](@ref).
 """
 function plot_result(m::VBQuantileFAVARPosterior{T}; view::Symbol=:factors,
-                     var::Union{Int,String,Nothing}=nothing, eq::Union{Int,String}=1,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing, eq::Union{Integer,AbstractString,Symbol}=1,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:factors, :coefficients) ||
         throw(ArgumentError("view must be :factors or :coefficients, got :$view"))
     if view === :coefficients

@@ -327,6 +327,7 @@ StatsAPI.residuals(r::LanneLuotoGMMResult) = r.shocks
 StatsAPI.dof(r::LanneLuotoGMMResult) = r.n_params
 StatsAPI.dof_residual(r::LanneLuotoGMMResult) = size(r.shocks, 1) * size(r.B0, 1) - r.n_params
 StatsAPI.islinear(::LanneLuotoGMMResult) = false
+_result_method(::LanneLuotoGMMResult) = :lanne_luoto_gmm
 
 function StatsAPI.confint(r::LanneLuotoGMMResult{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)

@@ -39,6 +39,10 @@ function _pvar_ar_stats(m_pvar::PVARModel{T}) where {T}
     W = m_pvar.weighting_matrix
 
     # Pre-build per-group FD residuals, FD regressors, calendar times, and full model X_mod / e_mod / Z_mod
+    # iterating strictly over surviving `active_groups` aligned with `instruments` / `residuals_transformed`.
+    ag = length(m_pvar.active_groups) == N ? m_pvar.active_groups : collect(1:N)
+    n_pre = length(predet_idx)
+    n_exo = length(exog_idx)
     fd_es = Vector{Vector{T}}(undef, N)
     fd_dXs = Vector{Matrix{T}}(undef, N)
     fd_ts = Vector{Vector{Int}}(undef, N)
@@ -48,34 +52,56 @@ function _pvar_ar_stats(m_pvar::PVARModel{T}) where {T}
     S_ZX = zeros(T, q, K)
     valid_g = falses(N)
 
-    for g in 1:N
-        gd = group_data(pd, g)
-        Y_g = Matrix{T}(gd.data[:, [dep_idx]])
-        Ti = size(Y_g, 1)
-        Ti <= p + 1 && continue
+    for (g, g_id) in enumerate(ag)
+        gd = group_data(pd, g_id)
+        Y_obs = Matrix{T}(gd.data[:, [dep_idx]])
+        Xp_obs = n_pre > 0 ? Matrix{T}(gd.data[:, predet_idx]) : Matrix{T}(undef, size(Y_obs, 1), 0)
+        Xe_obs = n_exo > 0 ? Matrix{T}(gd.data[:, exog_idx]) : Matrix{T}(undef, size(Y_obs, 1), 0)
+        Y_g, Xp_g, Xe_g, t_grid, _ = _panel_expand_calendar(Y_obs, Xp_obs, Xe_obs, gd.time_index)
+        size(Y_g, 1) <= p + 1 && continue
         Z_g = m_pvar.instruments[g]
         E_g = m_pvar.residuals_transformed[g]
         size(Z_g, 2) != q && continue
 
-        Y_eff, X_lag = _panel_lag_levels(Y_g, p)
-        X_full = X_lag
-        if !isempty(predet_idx)
-            X_full = hcat(X_full, Matrix{T}(gd.data[(p+1):end, predet_idx]))
-        end
-        if !isempty(exog_idx)
-            X_full = hcat(X_full, Matrix{T}(gd.data[(p+1):end, exog_idx]))
-        end
+        # Calendar-aligned design matrix for equation 1 (matching m_pvar.Phi[1, :])
+        dep_all_idx = Int[findfirst(==(v), pd.varnames) for v in m_pvar.varnames]
+        Y_all_obs = Matrix{T}(gd.data[:, dep_all_idx])
+        Y_all_cal, _, _, _, _ = _panel_expand_calendar(Y_all_obs, Xp_obs, Xe_obs, gd.time_index)
+        Y_eff_all, X_lag_all = _panel_lag_levels(Y_all_cal, p)
+        X_full = X_lag_all
+        n_pre > 0 && (X_full = hcat(X_full, Xp_g[(p + 1):end, :]))
+        n_exo > 0 && (X_full = hcat(X_full, Xe_g[(p + 1):end, :]))
+        Y_eff = Y_eff_all[:, 1:1]
+        n_eff_g = size(Y_eff_all, 1)
+        valid_eff = Bool[all(isfinite, @view Y_eff_all[r, :]) && all(isfinite, @view X_full[r, :]) for r in 1:n_eff_g]
 
-        dY = _panel_first_difference(Y_eff)
-        dX_raw = _panel_first_difference(X_full)
+        dY_full = _panel_first_difference(Y_eff)
+        dX_raw_full = _panel_first_difference(X_full)
+        keep_fd = findall(s -> all(isfinite, @view dY_full[s, :]) && all(isfinite, @view dX_raw_full[s, :]),
+                          axes(dY_full, 1))
+        isempty(keep_fd) && continue
+        dY = dY_full[keep_fd, :]
+        dX_raw = dX_raw_full[keep_fd, :]
         T_fd = size(dY, 1)
         dX = has_const ? hcat(dX_raw, zeros(T, T_fd, 1)) : dX_raw
         e_fd = vec(dY) - dX * beta
 
-        # Model's own transformed X_mod for S_ZX = Σ Z_g' X_mod
-        X_tr = m_pvar.transformation == :fd ? dX_raw : _panel_fod(X_full)
+        # Model's own transformed X_mod for S_ZX = Σ Z_g' X_mod (calendar-aligned)
+        if m_pvar.transformation == :fd
+            X_tr = dX_raw
+        else
+            X_fod_full = _panel_fod(X_full; valid_rows=valid_eff)
+            Y_fod_full = _panel_fod(Y_eff_all; valid_rows=valid_eff)
+            keep_tr = findall(s -> all(isfinite, @view Y_fod_full[s, :]) && all(isfinite, @view X_fod_full[s, :]),
+                              axes(X_fod_full, 1))
+            X_tr = X_fod_full[keep_tr, :]
+        end
         if is_sys
-            X_lev = X_full[2:end, :]
+            Y_lev_full = Y_eff_all[2:end, :]
+            X_lev_full = X_full[2:end, :]
+            keep_lev = findall(s -> all(isfinite, @view Y_lev_full[s, :]) && all(isfinite, @view X_lev_full[s, :]),
+                               axes(Y_lev_full, 1))
+            X_lev = X_lev_full[keep_lev, :]
             if has_const
                 X_tr = hcat(X_tr, zeros(T, size(X_tr, 1), 1))
                 X_lev = hcat(X_lev, ones(T, size(X_lev, 1), 1))
@@ -86,10 +112,9 @@ function _pvar_ar_stats(m_pvar::PVARModel{T}) where {T}
         end
         size(X_mod, 1) != size(Z_g, 1) && continue
 
-        # Calendar time stamps for FD rows (t = p+2..Ti) and consecutive-step mask
-        t_idx = gd.time_index
-        ts_fd = Int[t_idx[p + 1 + s] for s in 1:T_fd]
-        consec = BitVector([t_idx[p + 1 + s] - t_idx[p + s] == 1 for s in 1:T_fd])
+        # Calendar time stamps for kept FD rows (t = p + 1 + s)
+        ts_fd = Int[t_grid[p + 1 + s] for s in keep_fd]
+        consec = BitVector([t_grid[p + 1 + s] - t_grid[p + s] == 1 for s in keep_fd])
 
         fd_es[g] = e_fd
         fd_dXs[g] = dX
@@ -324,4 +349,20 @@ function test_arellano_bond_ar(m::PanelRegModel{T}; order::Int=2) where {T}
     order == 1 && return ArellanoBondARTestResult{T}(T(d.ar1), T(d.ar1_p), 1)
     order == 2 && return ArellanoBondARTestResult{T}(T(d.ar2), T(d.ar2_p), 2)
     throw(ArgumentError("order must be 1 or 2; got $order"))
+end
+
+"""
+    test_arellano_bond_ar(m::PVARModel; order=2) -> ArellanoBondARTestResult
+
+Arellano–Bond (1991) serial-correlation test for first-differenced residuals of a
+GMM-estimated Panel VAR (`:fd_gmm` or `:system_gmm`), respecting interior calendar gaps
+and surviving active group alignment.
+"""
+function test_arellano_bond_ar(m::PVARModel{T}; order::Int=2) where {T}
+    m.method in (:fd_gmm, :system_gmm) || throw(ArgumentError(
+        "test_arellano_bond_ar requires a GMM-estimated PVARModel (:fd_gmm/:system_gmm); got :$(m.method)"))
+    order in (1, 2) || throw(ArgumentError("order must be 1 or 2; got $order"))
+    st = _pvar_ar_stats(m)
+    order == 1 && return ArellanoBondARTestResult{T}(T(st.m1), T(st.p1), 1)
+    return ArellanoBondARTestResult{T}(T(st.m2), T(st.p2), 2)
 end

@@ -251,7 +251,8 @@ end
         conf_level::Real=DEFAULT_CI_MACRO, seed::Union{Integer,Nothing}=nothing,
         rng::AbstractRNG=Random.default_rng()) -> ImpulseResponse{T}
 
-Compute Panel-VAR impulse response functions as a canonical [`ImpulseResponse`](@ref).
+Compute Panel-VAR impulse response functions as a canonical [`ImpulseResponse`](@ref)
+spanning `horizon` steps (`h = 0, ..., horizon - 1`, matching VAR/BVAR/VECM/QVAR).
 
 # Keyword Arguments
 - `method::Symbol=:oirf`: Impulse response type (`:oirf` orthogonalized Cholesky or `:girf` generalized Pesaran–Shin).
@@ -268,19 +269,21 @@ function irf(model::PVARModel{T}, horizon::Int;
              conf_level::Real=DEFAULT_CI_MACRO,
              seed::Union{Integer,Nothing}=nothing,
              rng::AbstractRNG=Random.default_rng()) where {T}
-    horizon < 0 && throw(ArgumentError("horizon must be non-negative, got $horizon"))
+    horizon < 1 && throw(ArgumentError("horizon must be positive, got $horizon"))
     validate_option(method, "method", (:oirf, :girf))
     validate_option(ci_method, "ci_method", (:none, :bootstrap))
     lv = _validate_conf_level(conf_level)
     if ci_method === :bootstrap
-        bs = _pvar_bootstrap_irf(model, horizon; method=method, n_boot=n_boot,
+        bs = _pvar_bootstrap_irf(model, horizon - 1; method=method, n_boot=n_boot,
                                  conf_level=lv, seed=seed, rng=rng)
-        return ImpulseResponse{T}(bs.irf, bs.lower, bs.upper, horizon + 1,
+        ir_manifest = capture_manifest(; seed=seed, rng=rng, settings=Dict{String,Any}(
+            "H" => horizon, "method" => String(method), "n_boot" => n_boot, "conf_level" => Float64(lv)))
+        return ImpulseResponse{T}(bs.irf, bs.lower, bs.upper, horizon,
                                   model.varnames, model.varnames, :bootstrap,
-                                  bs.draws, T(lv); manifest=bs.manifest)
+                                  bs.draws, T(lv); manifest=ir_manifest)
     end
-    raw = method === :oirf ? _pvar_oirf(model, horizon) : _pvar_girf(model, horizon)
-    ImpulseResponse{T}(raw, zero(raw), zero(raw), horizon + 1,
+    raw = method === :oirf ? _pvar_oirf(model, horizon - 1) : _pvar_girf(model, horizon - 1)
+    ImpulseResponse{T}(raw, zero(raw), zero(raw), horizon,
                        model.varnames, model.varnames, :none)
 end
 
@@ -288,12 +291,13 @@ end
     fevd(model::PVARModel{T}, horizon::Int) -> FEVD{T}
 
 Compute Panel-VAR forecast-error variance decomposition as a canonical [`FEVD`](@ref)
-(laid out `variable × shock × horizon`, rows summing to 1).
+spanning `horizon` steps (`1..horizon`, laid out `variable × shock × horizon`, rows summing to 1).
 """
 function fevd(model::PVARModel{T}, horizon::Int) where {T}
-    props_raw  = _pvar_fevd(model, horizon)          # (H+1, variable, shock)
-    decomp_raw = _pvar_fevd_decomp(model, horizon)   # (H+1, variable, shock)
-    proportions   = permutedims(props_raw,  (2, 3, 1))   # (variable, shock, H+1)
+    horizon < 1 && throw(ArgumentError("horizon must be positive, got $horizon"))
+    props_raw  = _pvar_fevd(model, horizon - 1)          # (H, variable, shock)
+    decomp_raw = _pvar_fevd_decomp(model, horizon - 1)   # (H, variable, shock)
+    proportions   = permutedims(props_raw,  (2, 3, 1))   # (variable, shock, H)
     decomposition = permutedims(decomp_raw, (2, 3, 1))
     FEVD{T}(decomposition, proportions, model.varnames, model.varnames)
 end

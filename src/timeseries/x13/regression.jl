@@ -60,6 +60,9 @@ function _x13_easter_regressor(start::Tuple{Int,Int}, nobs::Int, window::Int, fr
             end
         end
     end
+    # Center by the long-run per-period calendar mean (1 / frequency) so every full year
+    # sums to 0 and seasonal/SA levels are unbiased (EMP-029).
+    e .-= 1.0 / frequency
     return e
 end
 

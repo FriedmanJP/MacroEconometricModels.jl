@@ -94,7 +94,7 @@ using StatsAPI
         @test occursin("Fail to reject", s_za) || occursin("Reject", s_za)
         @test occursin("Break", s_za) && occursin("Critical Values", s_za)
 
-        # M-02 / M-05: ZA scale invariance (IO & AO, :aic / :bic / :hqic), AO :trend, short-sample safety
+        # M-02 / M-05 / EMP-140: ZA scale invariance (1e-12..1e12, IO & AO, all break models)
         y_sc = vcat(randn(Random.Xoshiro(15099), 50), randn(Random.Xoshiro(15100), 50) .+ 4.0)
         for out in (:io, :ao), lopt in (:aic, :bic, :hqic)
             r_lo = test_za(0.01 .* y_sc; trend=:constant, outlier=out, lags=lopt)
@@ -103,6 +103,26 @@ using StatsAPI
             @test r_lo.break_index == r_hi.break_index
             @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
         end
+        for tr in (:constant, :trend, :both), out in (:io, :ao)
+            r_base = test_za(y_sc; trend=tr, outlier=out, lags=:aic)
+            for sc in (1e-12, 1e12)
+                r_ext = test_za(sc .* y_sc; trend=tr, outlier=out, lags=:aic)
+                @test r_ext.lags == r_base.lags
+                @test r_ext.break_index == r_base.break_index
+                @test r_ext.statistic ≈ r_base.statistic atol=1e-8
+                @test r_ext.pvalue ≈ r_base.pvalue atol=1e-8
+            end
+        end
+        # Mixed-scale column equilibration in _equilibrated_qr_ols
+        X_mix_1 = hcat(ones(60), y_sc[1:60])
+        X_mix_big = hcat(ones(60), 1e12 .* y_sc[1:60])
+        y_mix = y_sc[2:61]
+        b1, V1 = MacroEconometricModels._equilibrated_qr_ols(X_mix_1, y_mix, "test")
+        bb, Vb = MacroEconometricModels._equilibrated_qr_ols(X_mix_big, y_mix, "test")
+        @test bb[1] ≈ b1[1] atol=1e-10
+        @test bb[2] ≈ b1[2] * 1e-12 rtol=1e-10
+        @test Vb[1, 1] ≈ V1[1, 1] rtol=1e-10
+        @test Vb[2, 2] ≈ V1[2, 2] * 1e-24 rtol=1e-10
         # AO Model B (:trend) omits crash pulse dummy and runs cleanly
         r_ao_tr = test_za(y_sc; trend=:trend, outlier=:ao, lags=:aic)
         @test r_ao_tr isa ZAResult && isfinite(r_ao_tr.statistic)

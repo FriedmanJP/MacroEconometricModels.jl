@@ -178,6 +178,116 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function; 
     return results, valid_count
 end
 
+"""
+    _process_bvar_setid_weighted(post, method, horizon; ...) -> (irf_draws, weights, valid_idx)
+
+ADRR (2018) importance-weighted posterior sampling for closure-based `method=:sign`
+and `method=:narrative` on `BVARPosterior`.
+
+Evaluates all `max_draws` independent Haar rotations `Q` per reduced-form draw `(B^(s), Σ^(s))`
+so each draw is weighted by its exact acceptance probability `α̂_s = P_Haar(S ∩ N | B^(s), Σ^(s))`
+(and multiplied by `1 / ω̂_s` for `:narrative`), with bit-identical `1T == NT` per-draw seeding.
+"""
+function _process_bvar_setid_weighted(post::BVARPosterior, method::Symbol, horizon::Int;
+                                      use_data::AbstractMatrix,
+                                      check_func,
+                                      narrative_check=nothing,
+                                      max_draws::Int=1000,
+                                      n_narrative_sims::Int=200,
+                                      threaded::Bool=true,
+                                      rng::AbstractRNG=Random.default_rng())
+    isnothing(check_func) && throw(ArgumentError(
+        method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                "Need check_func for sign"))
+    method === :narrative && isnothing(narrative_check) &&
+        throw(ArgumentError("Need check_func and narrative_check for narrative"))
+    n_rot = max(max_draws, 1)
+    n_narrative_sims >= 1 || throw(ArgumentError("n_narrative_sims must be ≥ 1"))
+
+    samples = post.n_draws
+    p, n = post.p, post.n
+    ET = eltype(use_data)
+    b_vecs, sigmas = extract_chain_parameters(post)
+    seeds = rand(rng, UInt64, samples)
+
+    statuses = fill(Int8(2), samples)   # 0 = ok, 1 = non-stationary, 2 = unidentified
+    irf_slots = Vector{Array{ET,3}}(undef, samples)
+    w_slots = zeros(ET, samples)
+
+    use_par = _should_thread(threaded) && samples > 1
+    _parallel_for(samples; threaded=use_par, greedy=true) do s
+        local_rng = Random.Xoshiro(seeds[s])
+        m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
+        if !is_stationary(m)
+            statuses[s] = Int8(1)
+            return nothing
+        end
+        L_chol = safe_cholesky(m.Sigma)
+        Phi = ma_coefficients(m, horizon)
+        n_acc = 0
+        kept_Q = Matrix{ET}(undef, 0, 0)
+        kept_irf = Array{ET,3}(undef, 0, 0, 0)
+        for _ in 1:n_rot
+            Q = generate_Q(n, ET; rng=local_rng)
+            irf_r = structural_irf(Phi, L_chol, Q, horizon)
+            check_func(irf_r) || continue
+            if method === :narrative
+                shocks = structural_shocks(m, Q)
+                narrative_check(shocks) || continue
+            end
+            n_acc += 1
+            if n_acc == 1 || rand(local_rng, 1:n_acc) == 1
+                kept_Q = Q
+                kept_irf = irf_r
+            end
+        end
+        if n_acc == 0
+            statuses[s] = Int8(2)
+            return nothing
+        end
+        alpha_hat = ET(n_acc) / ET(n_rot)
+        w_s = alpha_hat
+        if method === :narrative && size(m.U, 1) > 0
+            T_eff = size(m.U, 1)
+            ε_buf = Matrix{ET}(undef, T_eff, n)
+            n_ok = 0
+            for _ in 1:n_narrative_sims
+                randn!(local_rng, ε_buf)
+                narrative_check(ε_buf) && (n_ok += 1)
+            end
+            if n_ok == 0
+                statuses[s] = Int8(2)
+                return nothing
+            end
+            w_s *= ET(n_narrative_sims) / ET(n_ok)
+        end
+        irf_slots[s] = kept_irf
+        w_slots[s] = w_s
+        statuses[s] = Int8(0)
+        return nothing
+    end
+
+    valid_idx = findall(==(Int8(0)), statuses)
+    valid_count = length(valid_idx)
+    n_nonstationary = count(==(Int8(1)), statuses)
+    n_unidentified = count(==(Int8(2)), statuses)
+    valid_count == 0 && throw(IdentificationError(
+        "All posterior draws failed identification or were non-stationary " *
+        "(unidentified=$n_unidentified, non-stationary=$n_nonstationary)"))
+    n_nonstationary > samples ÷ 2 && @warn "$n_nonstationary/$samples posterior draws non-stationary, skipped"
+    ET(n_unidentified) / ET(samples) > ET(0.5) && @warn "$n_unidentified/$samples posterior draws unidentified ($n_nonstationary non-stationary)"
+
+    all_irfs = Array{ET,4}(undef, valid_count, horizon, n, n)
+    w_raw = Vector{ET}(undef, valid_count)
+    @inbounds for (k, s) in enumerate(valid_idx)
+        all_irfs[k, :, :, :] = irf_slots[s]
+        w_raw[k] = w_slots[s]
+    end
+    w_sum = sum(w_raw)
+    w_norm = (isfinite(w_sum) && w_sum > zero(ET)) ? (w_raw ./ w_sum) : fill(one(ET) / ET(valid_count), valid_count)
+    return all_irfs, w_norm, valid_idx
+end
+
 # =============================================================================
 # Quantile Computation
 # =============================================================================

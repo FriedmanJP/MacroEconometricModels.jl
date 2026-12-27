@@ -143,6 +143,29 @@ StatsAPI.confint(m::SURModel{T}; level::Real=DEFAULT_CI_MICRO) where {T} = _syst
 StatsAPI.confint(m::ThreeSLSModel{T}; level::Real=DEFAULT_CI_MICRO) where {T} = _system_confint(m, level)
 
 # =============================================================================
+# StatsAPI.predict — SURModel / ThreeSLSModel
+# =============================================================================
+
+"""In-sample fitted values per equation for `SURModel` and `ThreeSLSModel`."""
+StatsAPI.predict(m::Union{SURModel,ThreeSLSModel}) = m.fitted
+
+"""Out-of-sample predictions per equation for `SURModel` and `ThreeSLSModel`."""
+function StatsAPI.predict(m::Union{SURModel{T},ThreeSLSModel{T}},
+                          Xs::AbstractVector{<:AbstractMatrix}) where {T<:AbstractFloat}
+    M = length(m.eqnames)
+    length(Xs) == M ||
+        throw(ArgumentError("Xs must have length $M (one matrix per equation; got $(length(Xs)))"))
+    out = Vector{Vector{T}}(undef, M)
+    for j in 1:M
+        kj = length(m.betas[j])
+        size(Xs[j], 2) == kj ||
+            throw(ArgumentError("Xs[$j] must have $kj columns (got $(size(Xs[j], 2)))"))
+        out[j] = Vector{T}(Matrix{T}(Xs[j]) * m.betas[j])
+    end
+    return out
+end
+
+# =============================================================================
 # Base.show — SURModel / ThreeSLSModel (one _coef_table per equation + footer)
 # =============================================================================
 

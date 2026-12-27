@@ -74,6 +74,17 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     criterion in (:bic, :lwz) || throw(ArgumentError("criterion must be :bic or :lwz, got :$criterion"))
     max_breaks >= 1 || throw(ArgumentError("max_breaks must be >= 1"))
 
+    # Column-equilibrate X once so mixed-scale regressors (e.g. [1, 1e12 * x]) stay
+    # strictly well-conditioned across Givens-QR SSR, DP, and break-date CIs.
+    x_scales = T[let s = maximum(abs, @view X[:, j]); (s > zero(T) && isfinite(s)) ? s : one(T) end for j in 1:k]
+    Xn = Matrix{T}(undef, n, k)
+    @inbounds for j in 1:k
+        inv_s = one(T) / x_scales[j]
+        for i in 1:n
+            Xn[i, j] = X[i, j] * inv_s
+        end
+    end
+
     # Minimum segment length: at least k+1 observations per segment, or trimming*n
     h = max(k + 1, ceil(Int, trimming * n))
     # Maximum possible breaks given segment length
@@ -82,11 +93,11 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     if max_breaks < 1
         # Cannot test for breaks — return 0-break result
-        ssr_0 = _compute_ssr_segment(y, X, 1, n)
+        ssr_0 = _compute_ssr_segment(y, Xn, 1, n)
         bic_0 = n * log(ssr_0 / n) + k * log(T(n))
         lwz_0 = n * log(ssr_0 / max(n - k, 1)) + k * T(0.299) * log(T(n))^T(2.1)
-        coefs_0 = _segment_ols(y, X, 1, n)
-        ses_0 = _segment_se(y, X, 1, n)
+        coefs_0 = _segment_ols(y, Xn, 1, n) ./ x_scales
+        ses_0 = _segment_se(y, Xn, 1, n) ./ x_scales
         return BaiPerronResult{T}(
             0, Int[], Tuple{Int,Int}[],
             [coefs_0], [ses_0],
@@ -100,12 +111,12 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     # -------------------------------------------------------------------------
     # Step 1: Compute segment SSR matrix
     # -------------------------------------------------------------------------
-    ssr_matrix = _compute_segment_ssr(y, X, n, k, h)
+    ssr_matrix = _compute_segment_ssr(y, Xn, n, k, h)
 
     # -------------------------------------------------------------------------
     # Step 2: Full-sample SSR (0 breaks)
     # -------------------------------------------------------------------------
-    ssr_0 = _compute_ssr_segment(y, X, 1, n)
+    ssr_0 = _compute_ssr_segment(y, Xn, 1, n)
 
     # -------------------------------------------------------------------------
     # Step 3: Dynamic programming for 1..max_breaks
@@ -214,14 +225,17 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
         break_dates = Int[]
     end
 
-    # Regime coefficients and standard errors
+    # Regime coefficients and standard errors (equilibrated solve, rescaled back to X units)
+    regime_coefs_n = Vector{Vector{T}}(undef, n_breaks + 1)
     regime_coefs = Vector{Vector{T}}(undef, n_breaks + 1)
     regime_ses = Vector{Vector{T}}(undef, n_breaks + 1)
 
     segments = _break_segments(break_dates, n)
     for (i, (s, e)) in enumerate(segments)
-        regime_coefs[i] = _segment_ols(y, X, s, e)
-        regime_ses[i] = _segment_se(y, X, s, e)
+        rc_n = _segment_ols(y, Xn, s, e)
+        regime_coefs_n[i] = rc_n
+        regime_coefs[i] = rc_n ./ x_scales
+        regime_ses[i] = _segment_se(y, Xn, s, e) ./ x_scales
     end
 
     # Break date confidence intervals (Bai 1997)
@@ -230,21 +244,21 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
         seg_before = i == 1 ? (1, break_dates[1]) : (break_dates[i-1]+1, break_dates[i])
         seg_after = i == n_breaks ? (break_dates[i]+1, n) : (break_dates[i]+1, break_dates[i+1])
 
-        # Coefficient change at break
-        delta_coef = regime_coefs[i+1] - regime_coefs[i]
+        # Coefficient change at break (in equilibrated coordinates: invariant dQd)
+        delta_coef = regime_coefs_n[i+1] - regime_coefs_n[i]
 
         # Moment matrix Q = X'X/n in neighborhood of break
         n_before = seg_before[2] - seg_before[1] + 1
         n_after = seg_after[2] - seg_after[1] + 1
-        X_before = @view X[seg_before[1]:seg_before[2], :]
-        X_after = @view X[seg_after[1]:seg_after[2], :]
+        X_before = @view Xn[seg_before[1]:seg_before[2], :]
+        X_after = @view Xn[seg_after[1]:seg_after[2], :]
         Q_hat = (X_before'X_before / n_before + X_after'X_after / n_after) / 2
 
         # Residual variance at break
         y_before = @view y[seg_before[1]:seg_before[2]]
         y_after = @view y[seg_after[1]:seg_after[2]]
-        r_before = y_before - X_before * regime_coefs[i]
-        r_after = y_after - X_after * regime_coefs[i+1]
+        r_before = y_before - X_before * regime_coefs_n[i]
+        r_after = y_after - X_after * regime_coefs_n[i+1]
         sigma2 = (dot(r_before, r_before) + dot(r_after, r_after)) / (n_before + n_after - 2*k)
 
         # CI width: Bai (1997) / Picard (1985) symmetric distribution quantile (NOT z^2)

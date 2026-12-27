@@ -171,14 +171,8 @@ function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
             X_ic = _za_io_build_X(y, dy, tb, n, p, max_p_eff, regression)
             k_params = size(X_ic, 2)
             nobs_ic <= k_params && continue
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B = F \ Y_ic
-            resid_vec = Y_ic .- X_ic * B
-            ssr = dot(resid_vec, resid_vec)
-            ssr > zero(T) || continue
-            log_ssr = log(ssr / T(nobs_ic))
+            log_ssr = _equilibrated_qr_log_sigma2(X_ic, Y_ic)
+            log_ssr === nothing && continue
             ic = if lags_spec === :aic
                 log_ssr + T(2) * T(k_params) / T(nobs_ic)
             elseif lags_spec === :bic
@@ -200,21 +194,7 @@ function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     Y = dy[(best_p+1):end]
     X = _za_io_build_X(y, dy, tb, n, best_p, best_p, regression)
     nobs <= size(X, 2) && return (T(Inf), best_p)
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
-    B = F \ Y
-    resid_vec = Y .- X * B
-    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return (T(Inf), best_p)
-    end
-    se_gamma = sqrt(max(sigma2 * sum(abs2, @view(R_inv[gamma_idx, :])), zero(T)))
-    stat = se_gamma > zero(T) ? B[gamma_idx] / se_gamma : T(Inf)
+    stat = _equilibrated_qr_tstat(X, Y, gamma_idx; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(Inf))
     return (stat, best_p)
 end
 
@@ -294,14 +274,8 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
             X_ic = _za_ao_build_X(e, de, pulse, n, p, max_p, include_pulse)
             k_params = size(X_ic, 2)
             nobs_ic <= k_params && continue
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B = F \ Y_ic
-            resid_vec = Y_ic .- X_ic * B
-            ssr = dot(resid_vec, resid_vec)
-            ssr > zero(T) || continue
-            log_ssr = log(ssr / T(nobs_ic))
+            log_ssr = _equilibrated_qr_log_sigma2(X_ic, Y_ic)
+            log_ssr === nothing && continue
             ic = if lags_spec === :aic
                 log_ssr + T(2) * T(k_params) / T(nobs_ic)
             elseif lags_spec === :bic
@@ -323,21 +297,7 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     Y = de[(best_p+1):end]
     X = _za_ao_build_X(e, de, pulse, n, best_p, best_p, include_pulse)
     nobs <= size(X, 2) && return (T(Inf), best_p)
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
-    B = F \ Y
-    resid_vec = Y .- X * B
-    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return (T(Inf), best_p)
-    end
-    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
-    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    stat = _equilibrated_qr_tstat(X, Y, 1; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(Inf))
     return (stat, best_p)
 end
 

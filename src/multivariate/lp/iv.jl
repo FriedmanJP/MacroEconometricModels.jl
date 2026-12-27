@@ -107,12 +107,14 @@ Estimate Local Projections with Instrumental Variables (Stock & Watson 2018) via
 """
 function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::AbstractMatrix{T},
                         horizon::Int; lags::Int=4,
-                        response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                        response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                         cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                        varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                        varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(instruments, "instruments")
+    resp_vec = collect(Int, response_vars)
+    vnames_vec = String.(collect(varnames))
     T_obs, n = size(Y)
     n_inst = size(instruments, 2)
 
@@ -123,8 +125,8 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         rank=n_inst, required_rank=1))
     1 <= shock_var <= n || throw(ArgumentError(
         "estimate_lp_iv: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
-    all(1 .<= response_vars .<= n) || throw(ArgumentError(
-        "estimate_lp_iv: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+    all(1 .<= resp_vec .<= n) || throw(ArgumentError(
+        "estimate_lp_iv: response_vars=$resp_vec contains indices outside 1:$n — pass indices within 1:$n."))
     horizon >= 0 || throw(ArgumentError(
         "estimate_lp_iv: horizon must be non-negative, got horizon=$horizon — set horizon ≥ 0."))
     lags >= 0 || throw(ArgumentError(
@@ -136,7 +138,7 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         context="estimate_lp_iv"))
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
-    n_response = length(response_vars)
+    n_response = length(resp_vec)
 
     B = Vector{Matrix{T}}(undef, horizon + 1)
     residuals_store = Vector{Matrix{T}}(undef, horizon + 1)
@@ -150,7 +152,7 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         T_h = t_end - t_start + 1
         T_eff[h + 1] = T_h
 
-        Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
+        Y_h = build_response_matrix(Y, h, t_start, t_end, resp_vec)
 
         # Endogenous and instruments at t
         endog = [Y[t, shock_var] for t in t_start:t_end]
@@ -191,9 +193,9 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
     end
 
     dts = _coerce_model_dates(dates; len=T_obs)
-    LPIVModel{T}(Matrix{T}(Y), shock_var, response_vars, Matrix{T}(instruments),
+    LPIVModel{T}(Matrix{T}(Y), shock_var, resp_vec, Matrix{T}(instruments),
                  horizon, lags, B, residuals_store, vcov, first_stage_F,
-                 first_stage_coef, T_eff, cov_estimator, varnames, dts)
+                 first_stage_coef, T_eff, cov_estimator, vnames_vec, dts)
 end
 
 estimate_lp_iv(Y::AbstractMatrix, shock_var::Int, instruments::AbstractMatrix,

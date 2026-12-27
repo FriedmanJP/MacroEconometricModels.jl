@@ -1824,6 +1824,24 @@ function StatsAPI.fitted(m::RILogitModel{T}) where {T}
 end
 
 """
+    StatsAPI.residuals(m::RILogitModel{T}; kind::Symbol=:response) -> Matrix{T}
+
+Return the `N × J` matrix of response residuals `1{choice == j} - P_ij` for
+`RILogitModel` (with rows summing to zero).
+"""
+function StatsAPI.residuals(m::RILogitModel{T}; kind::Symbol=:response) where {T}
+    kind === :response ||
+        throw(ArgumentError("kind must be :response for RILogitModel; got :$kind"))
+    P = StatsAPI.fitted(m)
+    N, J = size(P)
+    R = -copy(P)
+    @inbounds for i in 1:N
+        R[i, m.choices[i]] += one(T)
+    end
+    return R
+end
+
+"""
     StatsAPI.predict(m::RILogitModel{T}; kind=:auto) -> Matrix{T}
 
 Return the `N × J` matrix of predicted choice probabilities.
@@ -1996,7 +2014,8 @@ end
 report(d::RIIIADiagnostic) = show(stdout, d)
 report(io::IO, d::RIIIADiagnostic) = show(io, d)
 
-function Base.show(io::IO, m::RILogitModel{T}) where {T}
+function Base.show(io::IO, m::RILogitModel{T}; conf_level::Real=default_ci_level(m)) where {T}
+    lv = _validate_conf_level(conf_level)
     J, S, K, M = size(m.menu_attributes)
     spec = Any[
         "Model"              "Rational Inattention Logit";
@@ -2029,12 +2048,13 @@ function Base.show(io::IO, m::RILogitModel{T}) where {T}
 
     pnames = StatsAPI.coefnames(m)
     _coef_table(io, "Parameters (Preferences & Attention Cost)",
-                pnames, coef(m), stderror(m); dist=:z)
+                pnames, coef(m), stderror(m); dist=:z, level=lv)
     _degenerate_fit_banner(io, coef(m))
     _sig_legend(io)
     _manifest_footer(io, m.manifest)
 end
 
-report(m::RILogitModel; repro::Bool=false) = report(stdout, m; repro=repro)
-report(io::IO, m::RILogitModel; repro::Bool=false) =
-    (show(IOContext(io, :repro => repro), m); nothing)
+report(m::RILogitModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)
+report(io::IO, m::RILogitModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)

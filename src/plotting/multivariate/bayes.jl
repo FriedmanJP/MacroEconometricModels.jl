@@ -49,7 +49,7 @@ prior (weak identification); the flagged count and the `_fmt`'d threshold are st
 in the figure title (C7/C9).
 """
 function plot_result(o::PriorPosteriorOverlap{T}; title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     labels = String[string(p) for p in o.param_names]
     ov = Float64[Float64(v) for v in o.overlap]
     panel = _threshold_coef_panel("pp_overlap", "Prior/posterior overlap", labels,
@@ -79,12 +79,12 @@ Histogram + KDE of each prior-predictive summary statistic (one panel per column
 - `view::Symbol=:density`: chart view (must be `:density`).
 - `title::String=""`: optional figure title override.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 - `bw::Real=0`: KDE bandwidth (`0` selects automatic plug-in bandwidth).
 - `n_grid::Int=200`: number of evaluation grid points for the KDE curve.
 """
 function plot_result(r::PriorPredictiveResult{T}; view::Symbol=:density, title::String="",
-                     ncols::Int=0, save_path::Union{String,Nothing}=nothing,
+                     ncols::Int=0, save_path::Union{AbstractString,Nothing}=nothing,
                      bw::Real=0, n_grid::Int=200) where {T}
     view === :density ||
         throw(ArgumentError("unknown view :$view; valid views: :density"))
@@ -119,12 +119,12 @@ vertical line at the observed value (axis:"x"); the posterior-predictive p-value
 # Keyword Arguments
 - `title::String=""`: optional figure title override.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 - `bw::Real=0`: KDE bandwidth (`0` selects automatic plug-in bandwidth).
 - `n_grid::Int=200`: number of evaluation grid points for the KDE curve.
 """
 function plot_result(ppc::PosteriorPredictiveCheck{T}; title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      bw::Real=0, n_grid::Int=200) where {T}
     names = ppc.stat_names
     nstat = length(names)
@@ -160,7 +160,7 @@ direction and is counted in the panel title. The figure title states the rank
 verdict (`rank / n_params`, identified vs UNIDENTIFIED).
 """
 function plot_result(idg::IdentificationDiagnostics{T}; title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     sv = Float64[Float64(v) for v in idg.singular_values]
     labels = String["σ$(i)" for i in eachindex(sv)]
     panel = _threshold_coef_panel("ident_sv", "Singular value (log scale)", labels,
@@ -187,7 +187,7 @@ diagonal of the inverse Hessian yields a `NaN` (→ `null`) interval end rather 
 crash.
 """
 function plot_result(pm::PosteriorMode{T}; title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     labels = String[string(p) for p in pm.param_names]
     mode = Float64[Float64(v) for v in pm.mode]

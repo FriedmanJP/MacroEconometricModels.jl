@@ -12,6 +12,7 @@ using StatsAPI
 using LinearAlgebra
 using Random
 using Statistics
+using ForwardDiff
 
 
 const _M = MacroEconometricModels
@@ -433,6 +434,30 @@ end
         y_nan = copy(y_s); y_nan[10] = NaN
         @test_throws DataValidationError auto_sarima(y_nan, 4)
         @test_throws ArgumentError auto_sarima(y_s, 4; max_p=-1)
+    end
+
+    @testset "v2.2.2 Regressions (EMP-043, EMP-045): ForwardDiff SARIMA & Float32 CSS" begin
+        rng = Xoshiro(4345)
+        y64 = zeros(160)
+        eps_s = randn(rng, 160)
+        for t in 6:160
+            y64[t] = 0.4 * y64[t - 1] + 0.3 * y64[t - 4] - 0.12 * y64[t - 5] +
+                     eps_s[t] + 0.25 * eps_s[t - 1] + 0.2 * eps_s[t - 4]
+        end
+
+        # EMP-043: _sarima_negloglik supports ForwardDiff.Dual and guards non-finite/non-positive sigma2
+        par0 = [0.05, 0.35, 0.2, 0.25, 0.15, 0.0]
+        f_snll = p -> MacroEconometricModels._sarima_negloglik(p, y64, 1, 1, 1, 1, 4; include_intercept=true)
+        g_ad = ForwardDiff.gradient(f_snll, par0)
+        @test all(isfinite, g_ad)
+        g_fd = [(f_snll(par0 .+ (1:6 .== j) .* 1e-6) - f_snll(par0 .- (1:6 .== j) .* 1e-6)) / 2e-6 for j in 1:6]
+        @test g_ad ≈ g_fd atol=1e-5
+        @test f_snll([0.0, 0.3, 0.2, 0.2, 0.1, -1000.0]) == 1e10
+
+        # EMP-045: Float32 SARIMA CSS converges cleanly
+        m32_css = estimate_sarima(Float32.(y64), 1, 0, 1, 1, 0, 1, 4; method=:css)
+        @test m32_css isa SARIMAModel{Float32}
+        @test m32_css.converged
     end
 end
 

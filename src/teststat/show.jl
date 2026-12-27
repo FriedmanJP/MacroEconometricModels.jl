@@ -539,8 +539,17 @@ function Base.show(io::IO, r::ADF2BreakResult)
 end
 
 function Base.show(io::IO, r::GregoryHansenResult)
-    model_desc = r.model == :C ? "C (level shift)" :
-                 r.model == :CT ? "C/T (level + trend shift)" : "C/S (regime shift)"
+    model_desc = if r.model === :const || r.model === :C
+        "C (level shift)"
+    elseif r.model === :const_trend || r.model === :CT
+        "C/T (level + trend shift)"
+    elseif r.model === :regime_shift || r.model === :CS
+        "C/S (regime shift)"
+    elseif r.model === :regime_trend || r.model === :CST
+        "C/S/T (regime shift with trend)"
+    else
+        string(r.model)
+    end
     _multi_test_spec_table(io, "Gregory-Hansen Cointegration Test with Structural Break",
         "No cointegration",
         "Cointegration with a structural break",

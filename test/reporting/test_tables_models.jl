@@ -414,9 +414,9 @@ end
             "variable", "category", "estimate", "std_error",
             "stat", "p_value", "ci_lower", "ci_upper",
         ]
-        @test nrow(df) == length(me.varnames) * (length(me.categories) - 1)
-        @test Set(df.category) == Set(me.categories[2:end])     # base skipped
-        @test df.estimate[1] ≈ me.effects[1, 2]
+        @test nrow(df) == length(me.varnames) * length(me.categories)
+        @test Set(df.category) == Set(me.categories)            # all categories kept
+        @test df.estimate[1] ≈ me.effects[1, 1]
         # Ordered DGP: same long shape via long_table on the returned NamedTuple.
         Xo = randn(rng, 400, 2)
         xb = Xo * [1.0, -0.5]

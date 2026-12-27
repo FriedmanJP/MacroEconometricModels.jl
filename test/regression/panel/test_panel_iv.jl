@@ -195,10 +195,19 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test all(stderror(m) .> 0)
         @test length(residuals(m)) == 300
         @test length(predict(m)) == 300
-        @test dof(m) == 2
+        @test dof(m) == 2 + 30
         @test StatsAPI.dof_residual(m) == 300 - 2 - 30  # n - k - N for FE
-        @test r2(m) isa Float64
+        @test dof(m) + StatsAPI.dof_residual(m) == nobs(m)
+        @test r2(m) == m.r2_within
         @test islinear(m) == true
+
+        # EMP-136: dof + dof_residual == nobs across all PanelIVModel methods; r2 == r2_overall for RE/HT
+        m_re = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:re)
+        m_fd = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:fd)
+        @test dof(m_re) + StatsAPI.dof_residual(m_re) == nobs(m_re)
+        @test r2(m_re) == m_re.r2_overall
+        @test dof(m_fd) + StatsAPI.dof_residual(m_fd) == nobs(m_fd)
+        @test r2(m_fd) == m_fd.r2_within
 
         # Confidence intervals
         ci = confint(m)

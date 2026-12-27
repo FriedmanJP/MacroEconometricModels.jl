@@ -96,7 +96,7 @@ end
 # =============================================================================
 
 """
-    plot_result(ss::CTSteadyState; view=:distribution, max_bars=60, max_pts=80,
+    plot_result(ss::CTSteadyState; view=:distribution, max_bars=60, max_points=80,
                 title="", save_path=nothing)
 
 Plot a continuous-time Aiyagari stationary equilibrium, mirroring the `HASteadyState`
@@ -229,8 +229,8 @@ consumption `C` against time `t`, each panel carrying a horizontal reference lin
 the terminal (returns-to-steady-state) value. `var` selects a single series by `Int`
 or `String` (plotrule C3); `nothing` plots all five.
 """
-function plot_result(tr::CTTransition{T}; var::Union{Int,String,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(tr::CTTransition{T}; var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     names = ["Z", "K", "r", "w", "C"]
     series = Any[tr.Z, tr.K, tr.r, tr.w, tr.C]
     sel = var === nothing ? collect(1:length(names)) : [_resolve_var(var, names)]
@@ -281,7 +281,7 @@ unknown `view` throws an `ArgumentError` (plotrule C5).
 """
 function plot_result(sol::CTTwoAssetSolution{T}; view::Symbol=:consumption,
                      income::Int=1, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     fld, scale, vlabel = if view === :consumption
         sol.c, :sequential, "Consumption c(b, a)"
     elseif view === :density
@@ -342,10 +342,10 @@ chart — read it through `report` (plotrule form rule).
 - `k_span::Real=0.4`: fractional half-width around steady-state capital `k*` over which
   the linear saddle path is drawn.
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(sol::BlanchardOLGSolution{T}; k_span::Real=0.4,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     kstar = Float64(sol.ss.k)
     cstar = Float64(sol.ss.C)
     slope = Float64(sol.policy_slope)
@@ -397,7 +397,7 @@ The retirement age is marked with a dashed reference line on the age-indexed
 panels, since every profile turns there.
 """
 function plot_result(ss::LifeCycleSteadyState{T}; view::Symbol=:profiles,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:profiles, :distribution, :policy) || throw(ArgumentError(
         "plot_result(::LifeCycleSteadyState): view must be :profiles, :distribution " *
         "or :policy (got :$view)"))
@@ -528,7 +528,7 @@ Plot continuous-time two-asset HACT MIT-shock transition paths
 ([`CTTwoAssetTransition`](@ref)).
 """
 function plot_result(tr::CTTwoAssetTransition{T}; vars=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     entries = Tuple{Symbol,String,Vector{T},Float64}[
         (:Z, "TFP (Z)", tr.Z, NaN),
         (:K, "Illiquid Capital (K)", tr.K, NaN),
@@ -552,7 +552,7 @@ Plot aggregate life-cycle OLG transition paths ([`LifeCycleTransition`](@ref))
 with dashed initial/terminal steady-state reference lines.
 """
 function plot_result(tr::LifeCycleTransition{T}; vars=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     ss = tr.ss
     entries = Tuple{Symbol,String,Vector{T},Float64}[
         (:Z, "TFP (Z)", tr.Z, 1.0),

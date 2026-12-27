@@ -288,5 +288,5 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
                     B_all, resid_all, vcov_all, T_eff_all,
                     pd.varnames[outcome_col], pd.varnames[treat_col],
                     pd.T_obs, pd.n_groups, lags, leads, H,
-                    false, cluster, T(conf_level), pd)
+                    true, cluster, T(conf_level), pd)
 end

@@ -30,7 +30,7 @@ zero reference line, and integer event-time ticks.
 """
 function plot_result(did::DIDResult{T};
                      style::Symbol=:whisker,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     style in (:whisker, :ribbon) ||
         throw(ArgumentError("style must be :whisker or :ribbon, got :$style"))
     id = _next_plot_id("did_es")
@@ -101,7 +101,7 @@ function _plot_event_study_whisker(coefficients::AbstractVector,
                                    style::Symbol=:whisker,
                                    ptitle::String="",
                                    title::String="",
-                                   save_path::Union{String,Nothing}=nothing)
+                                   save_path::Union{AbstractString,Nothing}=nothing)
     style in (:whisker, :ribbon) ||
         throw(ArgumentError("style must be :whisker or :ribbon, got :$style"))
     id = _next_plot_id("eslp")
@@ -160,7 +160,7 @@ zero line, and integer event-time ticks. Title includes "(LP-DiD)" if
 """
 function plot_result(eslp::EventStudyLP{T};
                      style::Symbol=:whisker,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     _plot_event_study_whisker(eslp.coefficients, eslp.ci_lower, eslp.ci_upper,
                               eslp.event_times, eslp.reference_period;
                               clean_controls=eslp.clean_controls,
@@ -170,7 +170,7 @@ end
 
 function plot_result(r::LPDiDResult{T};
                      style::Symbol=:whisker,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     _plot_event_study_whisker(r.coefficients, r.ci_lower, r.ci_upper,
                               r.event_times, r.reference_period;
                               clean_controls=true,
@@ -193,7 +193,7 @@ X-axis = 2x2 DiD estimate, Y-axis = weight, colored by comparison type.
 Vertical dashed line at the overall TWFE estimate.
 """
 function plot_result(bd::BaconDecomposition{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = length(bd.estimates)
     id = _next_plot_id("bacon")
 
@@ -260,7 +260,7 @@ Shows original confidence intervals (narrow) and robust confidence intervals
 annotated.
 """
 function plot_result(hd::HonestDiDResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n_evt = length(hd.post_event_times)
     id = _next_plot_id("honest_did")
 
@@ -320,7 +320,7 @@ panel subtitle — the verdict, not just the picture. There is no test level on
 this diagnostic, so no `level` keyword applies.
 """
 function plot_result(r::NegativeWeightResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     nshow = min(length(r.weights), 12)
     labels = ["$(g),$(t)" for (g, t) in r.cohort_time_pairs[1:nshow]]
     rows = [["x" => _json(labels[i]), "w" => _json(r.weights[i])]
@@ -349,7 +349,7 @@ with a zero reference line. The joint test statistic, p-value, and test type
 are stated in the panel subtitle.
 """
 function plot_result(r::PretrendTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     names = ["lead $i" for i in eachindex(r.pre_coefficients)]

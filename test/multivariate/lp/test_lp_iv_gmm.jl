@@ -168,7 +168,7 @@ using Distributions
         # Cross-variable response_var = 2 != shock_var = 1 recovers true VAR IRF at h = 0..4
         mods_r2 = estimate_lp_gmm(Y_gmm, 1, 4; response_var=2, lags=1, weighting=:two_step)
         mods_r2_id = estimate_lp_gmm(Y_gmm, 1, 4; response_var=2, lags=1, weighting=:identity)
-        truth_gmm = true_var_irf(A_gmm, B0_gmm, 4)
+        truth_gmm = true_var_irf(A_gmm, B0_gmm, 5)
 
         @test length(mods_r2) == 5
         for h in 0:4

@@ -40,6 +40,7 @@ using Random
 using Statistics
 using LinearAlgebra
 using Distributions
+import ForwardDiff
 
 const MEM = MacroEconometricModels
 
@@ -512,5 +513,22 @@ end
         @test all(isfinite, V_ms)
         @test all(diag(V_ms) .>= 0)
         @test maximum(abs, V_ms - Diagonal(diag(V_ms))) > 0.0
+    end
+
+    @testset "v2.2.2 regression: EMP-063 overflow-safe _logits_to_P" begin
+        P_hi = MEM._logits_to_P([800.0, 800.0], 2)
+        @test all(isfinite, P_hi)
+        @test P_hi == [1.0 0.0; 1.0 0.0]
+        P_lo = MEM._logits_to_P([-800.0, -800.0], 2)
+        @test all(isfinite, P_lo)
+        @test P_lo == [0.0 1.0; 0.0 1.0]
+        P_k3 = MEM._logits_to_P([800.0, 800.0, -800.0, 800.0, 0.0, 0.0], 3)
+        @test all(isfinite, P_k3)
+        @test vec(sum(P_k3; dims=2)) ≈ ones(3) atol=1e-12
+        @test P_k3[1, :] ≈ [0.5, 0.5, 0.0] atol=1e-12
+        @test P_k3[2, :] ≈ [0.0, 1.0, 0.0] atol=1e-12
+        J_hi = ForwardDiff.jacobian(l -> vec(MEM._logits_to_P(l, 2)), [800.0, 800.0])
+        @test all(isfinite, J_hi)
+        @test J_hi ≈ zeros(4, 2) atol=1e-12
     end
 end

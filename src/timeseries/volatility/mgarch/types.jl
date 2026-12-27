@@ -249,7 +249,16 @@ function StatsAPI.stderror(m::MGARCHModel{T}) where {T}
     isempty(m.params) && return T[]
     V = m.param_vcov
     (size(V, 1) == length(m.params) && all(isfinite, V)) || return fill(T(NaN), length(m.params))
-    T[sqrt(max(V[i, i], zero(T))) for i in 1:length(m.params)]
+    return _vol_diag_se(V)
+end
+
+"""Wald confidence intervals for second-stage MGARCH parameters (`0 × 2` for CCC)."""
+function StatsAPI.confint(m::MGARCHModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
+    lv = _validate_conf_level(level)
+    isempty(m.params) && return Matrix{T}(undef, 0, 2)
+    se = stderror(m)
+    z = T(_conf_z(lv))
+    return hcat(m.params .- z .* se, m.params .+ z .* se)
 end
 
 # =============================================================================

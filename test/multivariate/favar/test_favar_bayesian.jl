@@ -271,4 +271,65 @@ using MacroEconometricModels
         @test abs(cor(F_post, F)) > 0.80
         @test all(isfinite, bf.B_draws) && all(isfinite, bf.Sigma_draws)
     end
+
+    @testset "EMP-100 & EMP-106: forecast(::BayesianFAVARPosterior), slow_indices, burnin=0 & UnitRange" begin
+        rng = Xoshiro(100106)
+        T_obs, N = 120, 14
+        F_true = zeros(T_obs, 2)
+        for t in 2:T_obs
+            F_true[t, :] = 0.6 .* F_true[t - 1, :] .+ randn(rng, 2)
+        end
+        L_true = randn(rng, N, 2)
+        X = F_true * L_true' .+ 0.35 .* randn(rng, T_obs, N)
+
+        # EMP-106: UnitRange key_indices accepted on both :two_step and :bayesian
+        fav_rng = estimate_favar(X, 1:2, 2, 1; method=:two_step)
+        @test fav_rng isa FAVARModel{Float64}
+        @test fav_rng.Y_key_indices == [1, 2]
+        bf_rng = estimate_favar(X, 1:2, 2, 1; method=:bayesian, n_draws=30, burnin=5, seed=106)
+        @test bf_rng isa BayesianFAVARPosterior{Float64}
+        @test bf_rng.Y_key_indices == [1, 2]
+
+        # EMP-106: burnin=0 is NOT silently overridden to 200
+        bf_b0 = estimate_favar(X, [10], 2, 1; method=:bayesian, n_draws=20, burnin=0, seed=106)
+        bf_b200 = estimate_favar(X, [10], 2, 1; method=:bayesian, n_draws=20, burnin=200, seed=106)
+        @test bf_b0.B_draws != bf_b200.B_draws
+        @test_throws ArgumentError estimate_favar(X, [10], 2, 1; method=:bayesian, n_draws=10, burnin=-1)
+
+        # EMP-106: slow_indices pins anchor selection and enforces Λ_y[slow, :] == 0 in every draw
+        bf_s1 = estimate_favar(X, [10], 2, 1; method=:bayesian, slow_indices=[1, 2, 3, 4],
+                               n_draws=25, burnin=10, seed=106)
+        bf_s2 = estimate_favar(X, [10], 2, 1; method=:bayesian, slow_indices=[6, 7, 8, 9],
+                               n_draws=25, burnin=10, seed=106)
+        @test bf_s1.factor_draws != bf_s2.factor_draws
+        @test maximum(abs, bf_s1.lambda_y_draws[:, [1, 2, 3, 4], :]) == 0.0
+        @test maximum(abs, bf_s2.lambda_y_draws[:, [6, 7, 8, 9], :]) == 0.0
+        @test bf_s1.loadings_draws[1, [1, 2], :] == Matrix{Float64}(I, 2, 2)
+        @test bf_s2.loadings_draws[1, [6, 7], :] == Matrix{Float64}(I, 2, 2)
+
+        # EMP-100: posterior predictive forecast(::BayesianFAVARPosterior, h; space=:factor | :panel)
+        fc_f = forecast(bf_s1, 4; space=:factor, conf_level=0.90, store_draws=true, seed=7)
+        fc_f_dup = forecast(bf_s1, 4; space=:factor, conf_level=0.90, store_draws=true, seed=7)
+        @test fc_f isa BVARForecast{Float64}
+        @test size(fc_f.forecast) == (4, 3)
+        @test fc_f.varnames == bf_s1.varnames
+        @test fc_f.forecast == fc_f_dup.forecast
+        @test all(fc_f.ci_lower .<= fc_f.forecast .<= fc_f.ci_upper)
+        @test fc_f._draws !== nothing && size(fc_f._draws, 2) == 4 && size(fc_f._draws, 3) == 3
+
+        fc_f_med = forecast(bf_s1, 4; space=:factor, point_estimate=:median, seed=7)
+        @test fc_f_med.point_estimate === :median
+
+        fc_p = forecast(bf_s1, 4; space=:panel, conf_level=0.90, store_draws=true, seed=7)
+        @test fc_p isa BVARForecast{Float64}
+        @test size(fc_p.forecast) == (4, N)
+        @test fc_p.varnames == bf_s1.panel_varnames
+        @test all(fc_p.ci_lower .< fc_p.ci_upper)
+        # Key variable panel column matches direct factor-space forecast exactly
+        @test isapprox(fc_p.forecast[:, 10], fc_f.forecast[:, 3]; atol=1e-12)
+
+        @test_throws ArgumentError forecast(bf_s1, 0)
+        @test_throws ArgumentError forecast(bf_s1, 4; space=:bogus)
+        @test_throws ArgumentError forecast(bf_s1, 4; n_draws=0)
+    end
 end

@@ -65,6 +65,20 @@ function _dm_lrvar(d::AbstractVector{T}, h::Int; kernel::Symbol=:rectangular) wh
     return V
 end
 
+function _dm_lrvar_psd(d::AbstractVector{T}, h::Int, kernel::Symbol, label::AbstractString) where {T<:AbstractFloat}
+    V = _dm_lrvar(d, h; kernel=kernel)
+    # Truncated rectangular HAC variance at h >= 2 is not guaranteed PSD on negatively
+    # autocorrelated differentials; fall back to PSD Bartlett kernel (EMP-061).
+    if V <= zero(T) && kernel === :rectangular && h >= 2
+        V = _dm_lrvar(d, h; kernel=:bartlett)
+        if V > zero(T)
+            @warn "$label: truncated rectangular long-run variance was non-positive at h=$h; falling back to PSD Bartlett kernel."
+        end
+    end
+    V > zero(T) || throw(ArgumentError("long-run variance of the $label is non-positive"))
+    return V
+end
+
 _loss_fun(loss::Symbol) = loss === :se ? (e -> e^2) :
                           loss === :ad ? (e -> abs(e)) :
                           throw(ArgumentError("loss must be :se, :ad, or a function; got :$loss"))
@@ -115,8 +129,7 @@ function test_diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:R
     g = _loss_fun(loss)
     d = T[g(T(e1[t])) - g(T(e2[t])) for t in 1:n]
     dbar = mean(d)
-    V = _dm_lrvar(d, h; kernel=kernel)
-    V > 0 || throw(ArgumentError("long-run variance of the loss differential is non-positive"))
+    V = _dm_lrvar_psd(d, h, kernel, "loss differential")
     stat = dbar / sqrt(V / n)
 
     if hln
@@ -186,8 +199,7 @@ function test_clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{
         throw(ArgumentError("alternative must be :two_sided, :less, or :greater"))
     fhat = T[T(e_small[t])^2 - (T(e_big[t])^2 - (T(e_big[t]) - T(e_small[t]))^2) for t in 1:n]
     fbar = mean(fhat)
-    V = _dm_lrvar(fhat, h; kernel=kernel)
-    V > 0 || throw(ArgumentError("long-run variance of the CW differential is non-positive"))
+    V = _dm_lrvar_psd(fhat, h, kernel, "CW differential")
     stat = fbar / sqrt(V / n)
     dist = Normal()
     pval = alternative === :two_sided ? 2 * (1 - cdf(dist, abs(stat))) :

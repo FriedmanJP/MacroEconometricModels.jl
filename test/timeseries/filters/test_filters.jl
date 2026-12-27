@@ -672,4 +672,30 @@ using SparseArrays
         end
     end
 
+    @testset "v2.2.2 regressions: EMP-023 & EMP-033" begin
+        # EMP-023: filter_beveridge_nelson(:statespace) handles exact linear/constant trends
+        for y_deg in (collect(1.0:50.0), fill(5.0, 50), 1e-8 .* collect(1.0:50.0))
+            for co in (1, 2)
+                r_deg = filter_beveridge_nelson(y_deg; method=:statespace, cycle_order=co)
+                @test r_deg.trend ≈ y_deg atol=1e-12
+                @test maximum(abs, r_deg.cycle) < 1e-12
+                @test r_deg.drift ≈ mean(diff(y_deg)) atol=1e-12
+            end
+        end
+        # Tiny-amplitude genuine random walk still runs without false constant-series trigger
+        rng = Xoshiro(222023)
+        y_tiny_rw = 1e-8 .* cumsum(randn(rng, 40))
+        r_tiny = filter_beveridge_nelson(y_tiny_rw; method=:statespace, cycle_order=1)
+        @test maximum(abs, r_tiny.trend .+ r_tiny.cycle .- y_tiny_rw) < 1e-9
+
+        # EMP-033: filter_boosted_hp(:adf) rejects T < 20 upfront with ArgumentError
+        rng = Xoshiro(222033)
+        for n_short in (3, 10, 19)
+            @test_throws ArgumentError filter_boosted_hp(randn(rng, n_short); stopping=:adf)
+        end
+        r_ok20 = filter_boosted_hp(randn(rng, 20); stopping=:adf, max_iter=3)
+        @test r_ok20.iterations >= 1
+        @test all(isfinite, r_ok20.adf_pvalues)
+    end
+
 end

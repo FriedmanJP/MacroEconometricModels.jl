@@ -564,7 +564,7 @@ W = sum_i (sigma_i^2 - sigma^2)^2 / (2 * sigma_i^4 / T_i)
 - `fe::PanelRegModel` — fixed effects model
 
 # Returns
-`PanelTestResult{T}` with chi-squared(N) statistic and p-value.
+`PanelTestResult{T}` with chi-squared(N - 1) statistic and p-value.
 
 # References
 - Greene, W. H. (2018). *Econometric Analysis*. 8th ed. Pearson. Ch. 9.
@@ -579,17 +579,18 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
     gmap = _group_index_map(groups)
 
     # Non-normal 4th-moment Modified Wald / studentized score test (Greene 2018; Koenker 1981; RP-H4):
-    # Use consistent within-FE unbiased variance scale σ̃_i^2 = Σ_t e_it^2 / (T_i - 1) and
-    # pooled σ̃^2 = Σ_i Σ_t e_it^2 / Σ_i (T_i - 1) so O(1/T) scale mismatch vanishes on balanced
-    # and unbalanced panels. Under H0, Var(σ̃_i^2) = (μ_4 - σ^4) / (T_i - 1); estimating
-    # κ̂_4 = (μ_4 - σ^4) pooled under H0 (rather than per-group from small T_i) is asymptotically
-    # equivalent to Greene's V_i while avoiding severe small-T correlation between σ̃_i^2 and V̂_i
-    # that causes heavy-tailed / Gaussian over-rejection.
+    # Within-FE residuals ê_{it} have Var(ê_{it}) = ((T_i - 1)/T_i) σ² under H0. Rescaling by
+    # sqrt(T_i / (T_i - 1)) removes the severe small-T demeaning attenuation of E[ê_{it}^4]
+    # (at T=5, (16/25)*3 = 1.92 vs true 3.0). Using the exact finite-T variance formula
+    # Var(s_i²) = (μ_4 - σ⁴)/T_i + 2σ⁴/(T_i(T_i - 1)) reduces identically to 2σ⁴/(T_i - 1)
+    # under Gaussianity while staying robust to heavy-tailed errors (e.g. t_5).
+    # The linear centering identity Σ (T_i - 1)(s_i² - σ̄²) ≡ 0 leaves df = N_used - 1.
     sigma2_i = T[]
-    dof_i = T[]
+    t_len_i = T[]
     group_resids = Vector{Vector{T}}()
     total_ssr = zero(T)
     total_dof = zero(T)
+    total_n = zero(T)
 
     for g in unique_groups
         idx = gmap[g]
@@ -599,37 +600,45 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
         ssr_i = dot(ei, ei)
         s2_unb = ssr_i / T(Ti - 1)
         push!(sigma2_i, s2_unb)
-        push!(dof_i, T(Ti - 1))
+        push!(t_len_i, T(Ti))
         push!(group_resids, ei)
         total_ssr += ssr_i
         total_dof += T(Ti - 1)
+        total_n += T(Ti)
     end
 
     N_used = length(sigma2_i)
-    N_used >= 1 || throw(ArgumentError(
-        "test_modified_wald requires at least one group with >= 2 non-degenerate observations"))
+    N_used >= 2 || throw(ArgumentError(
+        "test_modified_wald requires at least 2 groups with >= 2 observations (got $N_used)"))
 
     sigma2_bar = total_ssr / total_dof
-    total_m4 = zero(T)
-    @inbounds for ei in group_resids
-        for e_it in ei
-            d2 = e_it * e_it - sigma2_bar
-            total_m4 += d2 * d2
+    sigma4_bar = sigma2_bar * sigma2_bar
+    total_e4 = zero(T)
+    @inbounds for j in 1:N_used
+        Ti = t_len_i[j]
+        scale2 = Ti / (Ti - one(T))
+        scale4 = scale2 * scale2
+        for e_it in group_resids[j]
+            e2 = e_it * e_it
+            total_e4 += scale4 * e2 * e2
         end
     end
-    kappa4_pool = max(total_m4 / total_dof, T(1e-300))
+    mu4_pool = total_e4 / total_n
+    kappa4_pool = max(mu4_pool - sigma4_bar, zero(T))
 
     W = zero(T)
     @inbounds for j in 1:N_used
-        vi = max(kappa4_pool / dof_i[j], T(1e-300))
+        Ti = t_len_i[j]
+        vi = max(kappa4_pool / Ti + (T(2) * sigma4_bar) / (Ti * (Ti - one(T))), T(1e-300))
         W += (sigma2_i[j] - sigma2_bar)^2 / vi
     end
 
-    pval = T(ccdf(Chisq(N_used), W))
+    df_mw = N_used - 1
+    pval = T(ccdf(Chisq(df_mw), W))
 
     desc = pval < T(0.05) ?
         "Reject H0: Groupwise heteroskedasticity detected (p=$(_format_pvalue(pval)))" :
         "Fail to reject H0: Homoskedasticity across groups (p=$(_format_pvalue(pval)))"
 
-    PanelTestResult{T}("Modified Wald test", W, pval, N_used, desc)
+    PanelTestResult{T}("Modified Wald test", W, pval, df_mw, desc)
 end

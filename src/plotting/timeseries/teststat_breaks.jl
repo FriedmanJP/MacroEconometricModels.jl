@@ -173,7 +173,7 @@ Unknown `view` throws an `ArgumentError` naming both.
 function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     if view === :criteria
         id = _next_plot_id("bpcrit")
@@ -254,11 +254,11 @@ function _teststat_bar_panel(id::String, stat_label::AbstractString, stat, cv::A
 end
 
 """
-    plot_result(r::ZAResult; title="", save_path=nothing, level=5)
+    plot_result(r::ZAResult; title="", save_path=nothing, alpha=0.05)
 
 Zivot–Andrews test: a horizontal bar comparing the (single) test statistic to its
 1/5/10 % critical values. There is no stored per-date statistic path, so the break
-date and the reject decision at the `level`% critical value (default 5) are stated
+date and the reject decision at the significance level `alpha` (default `0.05`) are stated
 in the panel subtitle (no phantom series; plotrule C6).
 """
 function plot_result(r::ZAResult{T}; title::String="",
@@ -279,11 +279,11 @@ function plot_result(r::ZAResult{T}; title::String="",
 end
 
 """
-    plot_result(r::ADF2BreakResult; title="", save_path=nothing, level=5)
+    plot_result(r::ADF2BreakResult; title="", save_path=nothing, alpha=0.05)
 
 ADF test with two structural breaks (Narayan–Popp 2010): a horizontal bar of the
 test statistic vs its critical values, with the two estimated break dates and the
-reject decision at the `level`% critical value (default 5) stated in the subtitle
+reject decision at the significance level `alpha` (default `0.05`) stated in the subtitle
 (no stored statistic path; plotrule C6).
 """
 function plot_result(r::ADF2BreakResult{T}; title::String="",
@@ -304,12 +304,12 @@ function plot_result(r::ADF2BreakResult{T}; title::String="",
 end
 
 """
-    plot_result(r::FourierADFResult; title="", save_path=nothing, level=5)
+    plot_result(r::FourierADFResult; title="", save_path=nothing, alpha=0.05)
 
 Fourier ADF test (Enders–Lee 2012): a horizontal statistic-vs-CV bar. The fitted
 Fourier component is **not** stored on the result, so it is not drawn — the honest
 subtitle records the frequency `k`, the joint-significance F-statistic, and the
-reject decision at the `level`% critical value (default 5) instead of
+reject decision at the significance level `alpha` (default `0.05`) instead of
 fabricating a series (plotrule C6, anti-pattern "phantom original").
 """
 function plot_result(r::FourierADFResult{T}; title::String="",
@@ -327,12 +327,11 @@ function plot_result(r::FourierADFResult{T}; title::String="",
     p
 end
 """
-    plot_result(r::FourierKPSSResult; title="", save_path=nothing, level=5)
+    plot_result(r::FourierKPSSResult; title="", save_path=nothing, alpha=0.05)
 
 Fourier KPSS stationarity test (Becker–Enders–Lee 2006): a horizontal statistic-vs-CV
 bar. As with the Fourier ADF, no fitted Fourier component is stored, so the subtitle
-reports the frequency, the F-statistic, and the reject decision at the `level`%
-critical value (default 5; right-tailed: statistic above CV rejects stationarity)
+reports the frequency, the F-statistic, and the reject decision at significance level `alpha` (default `0.05`; right-tailed: statistic above CV rejects stationarity)
 rather than drawing a phantom series (plotrule C6).
 """
 function plot_result(r::FourierKPSSResult{T}; title::String="",
@@ -355,10 +354,10 @@ end
 # =============================================================================
 
 """
-    plot_result(r::GregoryHansenResult; title="", save_path=nothing, level=5)
+    plot_result(r::GregoryHansenResult; title="", save_path=nothing, alpha=0.05)
 
 Gregory–Hansen cointegration test with a structural break: a grouped bar comparing
-each of the ADF*, Zt* and Za* statistics to its `level`% critical value (default 5;
+each of the ADF*, Zt* and Za* statistics to its significance level `alpha` (default `0.05`;
 the ADF and Zt statistics share the ADF critical-value table; Za uses its own).
 The estimated break date is annotated in the subtitle.
 """
@@ -387,10 +386,10 @@ function plot_result(r::GregoryHansenResult{T}; title::String="",
 end
 
 """
-    plot_result(r::JohansenResult; title="", save_path=nothing, level=5)
+    plot_result(r::JohansenResult; title="", save_path=nothing, alpha=0.05)
 
 Johansen cointegration test: a grouped bar of the trace statistic per null rank
-`r ≤ k` against the corresponding `level`% critical value (default 5; trace table
+`r ≤ k` against the corresponding significance level `alpha` (default `0.05`; trace table
 cols are 10/5/1%). The estimated cointegration rank is annotated in the subtitle.
 """
 function plot_result(r::JohansenResult{T}; title::String="",
@@ -412,6 +411,34 @@ function plot_result(r::JohansenResult{T}; title::String="",
                         xlabel="Null rank", ylabel="Statistic")
     isempty(title) && (title = "Johansen Cointegration Test (trace)")
     ptitle = "Estimated cointegration rank = $(r.rank)"
+    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(r::LMUnitRootResult; title="", dates=nothing, save_path=nothing,
+                alpha=0.05)
+
+Lee–Strazicich LM unit-root test with endogenous structural break(s): horizontal bar
+comparing the LM statistic against its 1/5/10% critical values (left-tailed), with
+estimated break date(s) and reject decision at significance level `alpha` (default
+`0.05`) in the panel subtitle.
+"""
+function plot_result(r::LMUnitRootResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    a = _validate_plot_alpha(alpha)
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
+    id = _next_plot_id("lmur")
+    js = _teststat_bar_panel(id, "LM statistic", r.statistic, r.critical_values)
+    cv = _cv_at(r.critical_values, a)
+    rej = cv === nothing ? "n/a" : (r.statistic < cv ? "reject H₀" : "fail to reject H₀")
+    bstr = isempty(r.break_dates) ? "none" :
+           join([_break_date_label(eff_dates, bd) for bd in r.break_dates], ", ")
+    isempty(title) && (title = "Lee–Strazicich LM Unit-Root Test")
+    ptitle = "breaks=$(r.breaks) ($(bstr)), lags=$(r.lags) — $(_alpha_label(a)): $(rej)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p

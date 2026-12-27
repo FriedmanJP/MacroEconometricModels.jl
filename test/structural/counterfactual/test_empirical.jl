@@ -95,6 +95,17 @@ end
         @test_throws ArgumentError policy_causal_effects(ir, [3], [:y1 => 1];
                                                          H=10, normalize=:instrument_impact)
 
+        # EMP-149: normalize=:unit alias matches :instrument_impact identically
+        ce_unit = policy_causal_effects(ir, [3], [:y1 => 1, :y2 => 2], [:rate => 3];
+                                        H=10, normalize=:unit)
+        @test ce_unit.Theta_z[1][1, 1] ≈ 1.0 atol = 1e-14
+        @test ce_unit.Theta_x[1] ≈ ce.Theta_x[1] atol = 1e-14
+        @test ce_unit.Theta_z[1] ≈ ce.Theta_z[1] atol = 1e-14
+        @test ce_unit.Theta_x_draws[1] ≈ ce.Theta_x_draws[1] atol = 1e-14
+        @test ce_unit.Theta_z_draws[1] ≈ ce.Theta_z_draws[1] atol = 1e-14
+        @test_throws ArgumentError policy_causal_effects(ir, [3], [:y1 => 1], [:rate => 3];
+                                                         H=10, normalize=:bogus)
+
         # near-zero-impact draws are dropped and counted
         vals = 0.5 .* ones(4, 2, 1)
         draws = ones(3, 4, 2, 1)

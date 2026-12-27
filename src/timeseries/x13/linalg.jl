@@ -23,11 +23,12 @@ function _x13_enorm(n::Integer, x::AbstractVector{Float64})
     agiant = RGIANT / floatn
     @inbounds for i in 1:n
         xabs = abs(x[i])
+        xabs == 0.0 && continue
         if xabs > RDWARF && xabs < agiant
             s2 += xabs^2
         elseif xabs <= RDWARF
             if xabs <= x3max
-                !_x13_dpeq(xabs, 0.0) && (s3 += (xabs / x3max)^2)
+                s3 += (xabs / x3max)^2
             else
                 s3 = 1.0 + s3 * (x3max / xabs)^2
                 x3max = xabs
@@ -41,17 +42,17 @@ function _x13_enorm(n::Integer, x::AbstractVector{Float64})
             end
         end
     end
-    if !_x13_dpeq(s1, 0.0)
+    # Use exact zero tests matching MINPACK enorm.f (never fuzzy _x13_dpeq, EMP-035).
+    if s1 != 0.0
         return x1max * sqrt(s1 + (s2 / x1max) / x1max)
-    elseif _x13_dpeq(s2, 0.0) && s3 > 0.0
+    elseif s2 == 0.0 && s3 > 0.0
         return x3max * sqrt(s3)
+    elseif s2 == 0.0 && x3max == 0.0
+        return 0.0
+    elseif s2 >= x3max
+        return sqrt(s2 * (1.0 + (x3max / s2) * (x3max * s3)))
     else
-        (_x13_dpeq(x3max, 0.0) && _x13_dpeq(sqrt(s2), 0.0)) && return 0.0
-        if s2 >= x3max
-            return sqrt(s2 * (1.0 + (x3max / s2) * (x3max * s3)))
-        else
-            return sqrt(x3max * ((s2 / x3max) + (x3max * s3)))
-        end
+        return sqrt(x3max * ((s2 / x3max) + (x3max * s3)))
     end
 end
 

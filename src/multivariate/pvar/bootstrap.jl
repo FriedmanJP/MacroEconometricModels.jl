@@ -72,8 +72,9 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     predet_names = model.predet_names
     exog_names = model.exog_names
 
-    # Pre-index group rows to avoid repeated mask computation
-    group_rows = [findall(d.group_id .== g) for g in 1:N]
+    # Pre-index surviving active group rows (avoids resampling dropped short groups)
+    ag = length(model.active_groups) == N ? model.active_groups : collect(1:N)
+    group_rows = [findall(d.group_id .== g_id) for g_id in ag]
 
     # Pre-generate seeds for thread-safe RNG (must be done before threaded loop)
     boot_seeds = rand(rng, UInt64, n_boot)
@@ -180,6 +181,6 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
         model.n_instruments, model.data, model.coef_vcov;
         weighting_matrices=model.weighting_matrices,
         boot_irf=irf_point, boot_lower=lower, boot_upper=upper, boot_draws=valid_draws,
-        dates=model.dates, manifest=manifest)
+        dates=model.dates, active_groups=copy(ag), manifest=manifest)
     (irf=irf_point, lower=lower, upper=upper, draws=valid_draws, model=updated, manifest=manifest)
 end

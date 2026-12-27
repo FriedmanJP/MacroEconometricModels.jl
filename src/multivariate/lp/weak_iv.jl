@@ -354,7 +354,7 @@ truncated; the search range spans `θ̂ ± span·se` around the 2SLS estimate at
 function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
                        n_grid::Int=401,
                        span::Real=20, bandwidth::Int=0,
-                       responses::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
+                       responses::Union{Nothing,AbstractVector{<:Integer}}=nothing) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     n_grid >= 5 || throw(ArgumentError(
         "lp_iv_ar_band: n_grid must be at least 5, got n_grid=$n_grid — increase n_grid to ≥ 5."))
@@ -364,7 +364,7 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
         "lp_iv_ar_band: bandwidth must be non-negative, got bandwidth=$bandwidth."))
     H = model.horizon
     n_resp_all = length(model.response_vars)
-    resp_idx = responses === nothing ? collect(1:n_resp_all) : responses
+    resp_idx = responses === nothing ? collect(1:n_resp_all) : collect(Int, responses)
     all(1 .<= resp_idx .<= n_resp_all) || throw(ArgumentError(
         "lp_iv_ar_band: responses=$resp_idx contains indices outside 1:$n_resp_all — choose indices in 1:$n_resp_all."))
     nr = length(resp_idx)

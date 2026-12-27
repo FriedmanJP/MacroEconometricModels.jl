@@ -873,7 +873,43 @@ function Base.show(io::IO, m::RegModel{T};
         "Number of obs"      => n,
     ]
     if df_m >= 1
-        push!(right_pairs, "F($df_m, $df_r)" => _fmt(m.f_stat))
+        df_r_f = df_r
+        if m.cov_type === :cluster && isfinite(m.f_stat) && m.f_stat > zero(T) &&
+           isfinite(m.f_pval) && zero(T) < m.f_pval < one(T)
+            f_val = Float64(m.f_stat)
+            lp_full = logccdf(FDist(df_m, df_r), f_val)
+            lp_tgt = log(Float64(m.f_pval))
+            if abs(lp_full - lp_tgt) > 1e-5
+                lp_1 = logccdf(FDist(df_m, 1), f_val)
+                lo_d, hi_d = 1, df_r
+                if lp_1 >= lp_tgt >= lp_full
+                    while hi_d - lo_d > 1
+                        mid_d = (lo_d + hi_d) >>> 1
+                        if logccdf(FDist(df_m, mid_d), f_val) >= lp_tgt
+                            lo_d = mid_d
+                        else
+                            hi_d = mid_d
+                        end
+                    end
+                    cand = abs(logccdf(FDist(df_m, lo_d), f_val) - lp_tgt) <=
+                           abs(logccdf(FDist(df_m, hi_d), f_val) - lp_tgt) ? lo_d : hi_d
+                    abs(logccdf(FDist(df_m, cand), f_val) - lp_tgt) <= 1e-4 && (df_r_f = cand)
+                elseif lp_1 <= lp_tgt <= lp_full
+                    while hi_d - lo_d > 1
+                        mid_d = (lo_d + hi_d) >>> 1
+                        if logccdf(FDist(df_m, mid_d), f_val) <= lp_tgt
+                            lo_d = mid_d
+                        else
+                            hi_d = mid_d
+                        end
+                    end
+                    cand = abs(logccdf(FDist(df_m, lo_d), f_val) - lp_tgt) <=
+                           abs(logccdf(FDist(df_m, hi_d), f_val) - lp_tgt) ? lo_d : hi_d
+                    abs(logccdf(FDist(df_m, cand), f_val) - lp_tgt) <= 1e-4 && (df_r_f = cand)
+                end
+            end
+        end
+        push!(right_pairs, "F($df_m, $df_r_f)" => _fmt(m.f_stat))
         push!(right_pairs, "Prob > F" => _format_pvalue(m.f_pval))
     end
     push!(right_pairs, "R-squared" => _fmt(m.r2))
@@ -1137,6 +1173,7 @@ Heckman (1979) sample-selection model for incidentally truncated data: the conti
 - `y::Vector{T}`, `X::Matrix{T}` — outcome and outcome-regressors over the SELECTED subsample.
 - `converged::Bool` — optimizer convergence (`true` for `:two_step`).
 - `depvar::String` — dependent variable name.
+- `cov_type::Symbol` — covariance estimator (`:greene`/`:mle`, `:hc0`–`:hc3`, or `:cluster`).
 
 See also [`estimate_heckman`](@ref).
 """
@@ -1164,6 +1201,7 @@ struct HeckmanModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     X::Matrix{T}
     converged::Bool
     depvar::String
+    cov_type::Symbol
 end
 
 HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
@@ -1172,4 +1210,28 @@ HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
                 converged) where {T<:AbstractFloat} =
     HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
                     rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
-                    loglik, aic, bic, n_selected, n_total, y, X, converged, "y")
+                    loglik, aic, bic, n_selected, n_total, y, X, converged, "y",
+                    method === :two_step ? :ols : :mle)
+
+HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                loglik, aic, bic, n_selected, n_total, y, X,
+                converged, depvar) where {T<:AbstractFloat} =
+    HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                    rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                    loglik, aic, bic, n_selected, n_total, y, X, converged, depvar,
+                    method === :two_step ? :ols : :mle)
+
+HeckmanModel(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+             rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+             loglik, aic, bic, n_selected, n_total, y, X, converged) =
+    HeckmanModel{eltype(beta)}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                               rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                               loglik, aic, bic, n_selected, n_total, y, X, converged)
+
+HeckmanModel(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+             rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+             loglik, aic, bic, n_selected, n_total, y, X, converged, depvar) =
+    HeckmanModel{eltype(beta)}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                               rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                               loglik, aic, bic, n_selected, n_total, y, X, converged, depvar)

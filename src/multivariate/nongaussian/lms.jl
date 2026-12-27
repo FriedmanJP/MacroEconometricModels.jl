@@ -606,7 +606,7 @@ function _lms_avg_loglik(theta::AbstractVector{Tθ}, Y_eff::AbstractMatrix{T},
     sigma_vec = @view theta[(n_pi + n_beta + 1):(n_pi + n_beta + n)]
     lam_vec = @view theta[(n_pi + n_beta + n + 1):end]
 
-    any(x -> x <= zero(Tθ), sigma_vec) && return Tθ(-Inf)
+    any(x -> abs(x) <= zero(Tθ), sigma_vec) && return Tθ(-Inf)
     B = _lms_B_from_beta(beta_vec, n)
     detB = det(B)
     (!isfinite(detB) || abs(detB) <= Tθ(1e-15)) && return Tθ(-Inf)
@@ -616,7 +616,7 @@ function _lms_avg_loglik(theta::AbstractVector{Tθ}, Y_eff::AbstractMatrix{T},
     U = Y_eff .- X * Pi_mat
     Z = (U * transpose(B_inv)) * Diagonal(one(Tθ) ./ sigma_vec)
 
-    ll = -Tθ(T_eff) * (log(abs(detB)) + sum(log, sigma_vec))
+    ll = -Tθ(T_eff) * (log(abs(detB)) + sum(x -> log(abs(x)), sigma_vec))
     @inbounds for i in 1:n
         li = @view lam_vec[offs[i]:(offs[i] + dims[i] - 1)]
         di = dists[i]
@@ -643,7 +643,7 @@ function _lms_loglik_and_score(theta::AbstractVector{T}, Y_eff::AbstractMatrix{T
     sigma = @view theta[(n_pi + n_beta + 1):(n_pi + n_beta + n)]
     lam_vec = @view theta[(n_pi + n_beta + n + 1):end]
 
-    if any(x -> !isfinite(x) || x <= zero(T), sigma)
+    if any(x -> !isfinite(x) || abs(x) <= zero(T), sigma)
         return T(-Inf), zeros(T, n_total), false
     end
     B = _lms_B_from_beta(beta_vec, n)
@@ -696,7 +696,7 @@ function _lms_loglik_and_score(theta::AbstractVector{T}, Y_eff::AbstractMatrix{T
     end
 
     invT = one(T) / T(T_eff)
-    L_T = -(log(abs(detB)) + sum(log, sigma)) + ll_dens * invT
+    L_T = -(log(abs(detB)) + sum(x -> log(abs(x)), sigma)) + ll_dens * invT
 
     # Matrix-form average score over T_eff observations:
     # l_π = -vec(B⁻¹' S E_x' X / T_eff)
@@ -747,7 +747,7 @@ function _lms_score_hessian(theta::AbstractVector{T}, Y_eff::AbstractMatrix{T},
     sigma = Vector{T}(@view(theta[(o_sigma + 1):o_lam]))
     lam_vec = @view theta[(o_lam + 1):end]
 
-    any(x -> x <= zero(T), sigma) && throw(ArgumentError("sigma must be strictly positive"))
+    any(x -> !isfinite(x) || abs(x) <= zero(T), sigma) && throw(ArgumentError("sigma entries must be finite and non-zero"))
     B = _lms_B_from_beta(beta_vec, n)
     detB = det(B)
     abs(detB) > eps(T) || throw(IdentificationError("_lms_score_hessian: B is singular"))
@@ -816,7 +816,7 @@ function _lms_score_hessian(theta::AbstractVector{T}, Y_eff::AbstractMatrix{T},
 
     # Constant Hessian piece from -log|det(B)| in l_ββ
     H_bb_const = n_beta > 0 ? Ht_lms * kron(B_inv, B_inv_T) * KH_lms : zeros(T, 0, 0)
-    logdet_const = -(log(abs(detB)) + sum(log, sigma))
+    logdet_const = -(log(abs(detB)) + sum(x -> log(abs(x)), sigma))
 
     r_pi = 1:n_pi
     r_beta = (o_beta + 1):o_sigma
@@ -1404,13 +1404,14 @@ function _signed_perm_result(result::LMSSVARResult{T}, perm::Vector{Int}, signs:
 
     d_new = diag(B0_new)
     if all(x -> abs(x) > T(1e-12), d_new)
-        eff_signs = Int[d_new[j] < zero(T) ? -1 : 1 for j in 1:n]
-        tot_signs = Int[signs[j] * eff_signs[j] for j in 1:n]
-        sigma_new = abs.(d_new)
+        # Preserve the exact requested perm/signs on B0, Q, shocks, and dist_params
+        # using signed scale sigma_new = d_new and unit-diagonal B_new = B0_new * diag(1/d_new)
+        # so B_new * Diagonal(sigma_new) == B0_new and negative sign restrictions are honored.
+        sigma_new = d_new
         B_canon = B0_new * Diagonal(one(T) ./ d_new)
-        B_new = B0_new * Diagonal(one(T) ./ sigma_new)
+        B_new = B_canon
         beta_new = n_beta > 0 ? _vecd0(B_canon) : T[]
-        lam_list_new = [_lms_flip_dist_param(dists_new[j], result.dist_params[perm[j]], tot_signs[j])
+        lam_list_new = [_lms_flip_dist_param(dists_new[j], result.dist_params[perm[j]], signs[j])
                         for j in 1:n]
         lam_con_new = isempty(lam_list_new) ? T[] : vcat(lam_list_new...)
         pi_old = Vector{T}(@view(result.theta[1:n_pi]))
@@ -1431,8 +1432,7 @@ function _signed_perm_result(result::LMSSVARResult{T}, perm::Vector{Int}, signs:
                 B0n = B0o[:, perm] * Diagonal(Tb.(signs))
                 dn = diag(B0n)
                 Bn = B0n * Diagonal(one(Tb) ./ dn)
-                sig_n = Tb[Tb(eff_signs[j]) * dn[j] for j in 1:n]
-                n_beta > 0 ? vcat(_vecd0(Bn), sig_n) : sig_n
+                n_beta > 0 ? vcat(_vecd0(Bn), dn) : dn
             end
             J_bs = Matrix{T}(ForwardDiff.jacobian(bs_map, bs_old))
             J_tot[idx_bs, idx_bs] .= J_bs
@@ -1443,7 +1443,7 @@ function _signed_perm_result(result::LMSSVARResult{T}, perm::Vector{Int}, signs:
             @inbounds for j_new in 1:n
                 j_old = perm[j_new]
                 dj = dists_new[j_new]
-                flip = tot_signs[j_new] < 0
+                flip = signs[j_new] < 0
                 for r in 1:dims_new[j_new]
                     sgn = one(T)
                     if flip && (((dj === :skew_normal || dj === :pearson_iv) && r == 1) ||

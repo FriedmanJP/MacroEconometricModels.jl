@@ -7,9 +7,10 @@
 """
 Direct multi-step LP forecasting.
 
-LP forecasts project the baseline path from predetermined controls and add the causal
-discrete convolution of the impulse response path with `shock_path`:
-    ŷ_{T+h} = α̂_h + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
+LP forecasts project the baseline path from the forecast-origin shock value `s_T` and
+predetermined controls `controls_T`, and add the causal discrete convolution of the future
+shock path `shock_path` with the impulse responses:
+    ŷ_{T+h} = α̂_h + β̂_h·s_T + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
 
 CI methods (both `:analytical` and `:bootstrap` represent predictive intervals combining
 parameter estimation uncertainty and `h`-step forecast error innovation variance `σ̂_h²`):
@@ -34,12 +35,12 @@ References:
 
 Compute direct multi-step LP forecasts given a shock trajectory `shock_path` of length `H`.
 
-For each horizon `h = 1, ..., H`, the conditional forecast combines the baseline direct
-projection with the causal convolution of the shock trajectory against the estimated LP
-impulse responses `β̂_0, ..., β̂_{h-1}`:
-    ŷ_{T+h} = α̂_h + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
-
-where `controls_T` are the last `lags` observations predetermined at the forecast origin.
+For each horizon `h = 1, ..., H`, the conditional forecast evaluates the estimated LP
+projection at forecast origin `t = T_obs` (using `s_T = lp.Y[T_obs, lp.shock_var]` and
+predetermined lags `controls_T = [y_{T_obs-1}, ..., y_{T_obs-lags}]`) and adds the causal
+convolution of future shocks `shock_path` against the estimated LP impulse responses
+`β̂_0, ..., β̂_{h-1}`:
+    ŷ_{T+h} = α̂_h + β̂_h·s_T + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
 Both `:analytical` and `:bootstrap` standard errors combine parameter estimation uncertainty
 and the horizon-`h` forecast error innovation variance `σ̂_h²`.
 
@@ -71,11 +72,13 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
     n_response = length(lp.response_vars)
     shock_path_T = T.(shock_path)
 
-    # Build the control vector from the last predetermined observations
+    # Build the control vector and origin shock value from the forecast origin t = T_obs
+    T_obs = size(lp.Y, 1)
+    s_origin = lp.Y[T_obs, lp.shock_var]
     x_controls = _build_forecast_controls(lp)
     ctrl_vars = _lp_control_vars(lp)
 
-    # Point forecasts: baseline (α_h + Γ_h * x_controls) + causal convolution Σ_{m=0}^{h-1} β_m s_{h-m}
+    # Point forecasts: baseline (α_h + β_h * s_T + Γ_h * x_controls) + causal convolution Σ_{m=0}^{h-1} β_m s_{h-m}
     forecasts = Matrix{T}(undef, H, n_response)
     var_base = zeros(T, H, n_response)
     var_shock = zeros(T, H, n_response)
@@ -93,9 +96,11 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
         B_h = lp.B[h + 1]  # h=0 is index 1, h=1 is index 2, etc.
         k = size(B_h, 1)
 
-        # Baseline regressor (zero contemporaneous shock; future shocks enter via convolution)
+        # Baseline regressor at origin t = T_obs: [1, s_T, y_{T-1}, ..., y_{T-lags}]
+        # Future shocks enter via the causal convolution below.
         x_base = zeros(T, k)
         x_base[1] = one(T)
+        x_base[2] = s_origin
         n_ctrl = min(length(x_controls), k - 2)
         if n_ctrl > 0
             x_base[3:(2 + n_ctrl)] = x_controls[1:n_ctrl]

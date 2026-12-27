@@ -150,15 +150,8 @@ function _select_fourier_adf_lags(y::AbstractVector, dy::AbstractVector, n::Int,
         ncols = size(X, 2)
         ncols >= nobs_ic && continue
 
-        F = qr(X)
-        r_diag = abs.(diag(F.R))
-        (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, ncols)) && continue
-        B = F \ Y_ic
-        resid_vec = Y_ic .- X * B
-        ssr = dot(resid_vec, resid_vec)
-        ssr > zero(T) || continue
-
-        log_ssr = log(ssr / T(nobs_ic))
+        log_ssr = _equilibrated_qr_log_sigma2(X, Y_ic)
+        log_ssr === nothing && continue
         ic = if criterion === :aic
             log_ssr + T(2) * T(ncols) / T(nobs_ic)
         elseif criterion === :bic

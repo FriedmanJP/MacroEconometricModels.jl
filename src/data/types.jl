@@ -1486,6 +1486,9 @@ function rename_vars!(d::AbstractMacroData,
     idx = _resolve_col_index(d, pair.first)
     old_name = d.varnames[idx]
     new_name = String(pair.second)
+    if new_name != old_name && new_name in d.varnames
+        throw(ArgumentError("rename_vars!: duplicate variable name '$new_name'"))
+    end
     d.varnames[idx] = new_name
     if old_name != new_name && haskey(d.vardesc, old_name)
         d.vardesc[new_name] = pop!(d.vardesc, old_name)
@@ -1496,11 +1499,17 @@ end
 function rename_vars!(d::AbstractMacroData, names::AbstractVector{<:Union{Symbol,AbstractString}})
     length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
     new_names = String[String(nm) for nm in names]
+    allunique(new_names) || throw(ArgumentError(
+        "rename_vars!: duplicate variable names are not allowed: $new_names"))
+    old_set = Set(d.varnames)
+    new_vardesc = Dict{String,String}(k => v for (k, v) in d.vardesc if !(k in old_set))
     for (old, new) in zip(d.varnames, new_names)
-        if old != new && haskey(d.vardesc, old)
-            d.vardesc[new] = pop!(d.vardesc, old)
+        if haskey(d.vardesc, old)
+            new_vardesc[new] = d.vardesc[old]
         end
     end
+    empty!(d.vardesc)
+    merge!(d.vardesc, new_vardesc)
     copy!(d.varnames, new_names)
     d
 end

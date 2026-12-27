@@ -32,7 +32,7 @@ Estimate the cross-spectral density between `x` and `y` using Welch's method.
 
 # Keyword Arguments
 - `window::Symbol=:hann` — data window/taper
-- `segment_length::Int=0` — segment length (`0` uses `max(16, n ÷ 4)`)
+- `segment_length::Int=0` — segment length (`0` uses `clamp(round(Int, 2 * n^(2/3)), min(16, n), max(min(16, n), n ÷ 2))`)
 - `overlap::Real=0.5` — fraction overlap between consecutive segments in `[0, 1)`
 - `var1=nothing`, `var2=nothing` — variable names or indices to extract from `d1` and `d2` when passing `TimeSeriesData`
 
@@ -50,30 +50,45 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
     (zero(T) <= T(overlap) < one(T)) ||
         throw(ArgumentError("overlap must be in [0, 1), got $overlap"))
 
-    seg_len = segment_length > 0 ? segment_length : max(16, n ÷ 4)
+    segment_length < 0 && throw(ArgumentError("segment_length must be non-negative, got $segment_length"))
+    seg_len = segment_length > 0 ? segment_length :
+              clamp(round(Int, 2 * n^(2 / 3)), min(16, n), max(min(16, n), n ÷ 2))
     seg_len = min(seg_len, n)
     step = max(1, round(Int, seg_len * (1 - overlap)))
 
     w = T.(_spectral_window(seg_len, window))
     U = sum(w .^ 2) / seg_len
+    U <= floatmin(T) && throw(ArgumentError(
+        "window :$window has zero energy at segment_length=$seg_len; increase segment_length (≥ 4) or use :rectangular"))
 
     n_freq = div(seg_len, 2) + 1
     freq = T[2π * (k - 1) / seg_len for k in 1:n_freq]
 
-    # Accumulators for auto- and cross-spectra
+    xd = x .- mean(x)
+    yd = y .- mean(y)
+    xmax = maximum(abs, xd)
+    ymax = maximum(abs, yd)
+    x_level = max(maximum(abs, x), floatmin(T))
+    y_level = max(maximum(abs, y), floatmin(T))
+    if xmax <= T(10) * eps(T) * x_level || ymax <= T(10) * eps(T) * y_level
+        z = zeros(T, n_freq)
+        return CrossSpectrumResult{T}(freq, copy(z), copy(z), copy(z), copy(z), z, n)
+    end
+    # Prescale normalized series so coherence, gain, and phase are scale-invariant (EMP-025).
+    xs = xd ./ xmax
+    ys = yd ./ ymax
+
+    # Accumulators for normalized auto- and cross-spectra
     Sxx = zeros(T, n_freq)
     Syy = zeros(T, n_freq)
     Sxy_re = zeros(T, n_freq)
     Sxy_im = zeros(T, n_freq)
     n_segments = 0
 
-    xd = x .- mean(x)
-    yd = y .- mean(y)
-
     start = 1
     while start + seg_len - 1 <= n
-        xseg = xd[start:(start + seg_len - 1)] .* w
-        yseg = yd[start:(start + seg_len - 1)] .* w
+        xseg = xs[start:(start + seg_len - 1)] .* w
+        yseg = ys[start:(start + seg_len - 1)] .* w
 
         Xf = FFTW.fft(xseg)
         Yf = FFTW.fft(yseg)
@@ -100,11 +115,17 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
     Sxy_re ./= n_segments
     Sxy_im ./= n_segments
 
-    # Co-spectrum (real part) and quadrature spectrum (negative imaginary part)
-    co_spectrum = Sxy_re
-    quad_spectrum = -Sxy_im
+    # Co-spectrum (real part) and quadrature spectrum (negative imaginary part) in original units
+    xy_scale = xmax * ymax
+    co_spectrum = Sxy_re .* xy_scale
+    quad_spectrum = (-Sxy_im) .* xy_scale
 
-    # Squared coherence: |Sxy|^2 / (Sxx * Syy)
+    # Squared coherence: |Sxy|^2 / (Sxx * Syy) using scale-relative floors (EMP-025)
+    sxx_floor = max(floatmin(T), eps(T)^2 * maximum(Sxx))
+    syy_floor = max(floatmin(T), eps(T)^2 * maximum(Syy))
+    denom_floor = max(floatmin(T), sxx_floor * syy_floor)
+    gain_scale = ymax / xmax
+
     coh = zeros(T, n_freq)
     phase_vals = zeros(T, n_freq)
     gain_vals = zeros(T, n_freq)
@@ -112,14 +133,14 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
     for k in 1:n_freq
         sxy2 = Sxy_re[k]^2 + Sxy_im[k]^2
         denom = Sxx[k] * Syy[k]
-        coh[k] = denom > T(1e-30) ? sxy2 / denom : zero(T)
+        coh[k] = denom > denom_floor ? sxy2 / denom : zero(T)
         coh[k] = clamp(coh[k], zero(T), one(T))
 
         # Phase: atan2(quad, co)
         phase_vals[k] = atan(quad_spectrum[k], co_spectrum[k])
 
-        # Gain: |Sxy| / Sxx
-        gain_vals[k] = Sxx[k] > T(1e-30) ? sqrt(sxy2) / Sxx[k] : zero(T)
+        # Gain: |Sxy| / Sxx in original units
+        gain_vals[k] = Sxx[k] > sxx_floor ? gain_scale * (sqrt(sxy2) / Sxx[k]) : zero(T)
     end
 
     CrossSpectrumResult{T}(freq, co_spectrum, quad_spectrum, coh, phase_vals, gain_vals, n)

@@ -92,6 +92,7 @@ where ``g(\\theta) = \\frac{1}{n} \\sum_{i=1}^n g_i(\\theta)``.
 - `converged::Bool`: optimizer convergence indicator.
 - `iterations::Int`: number of iterations completed.
 - `first_stage_F::T`: minimum excluded-instrument partial first-stage F-statistic when `X` and `Z` are supplied to [`estimate_gmm`](@ref); `NaN` otherwise.
+- `j_df::Int`: effective overidentifying degrees of freedom used to compute `J_pvalue` (`max(eff_rank - n_params, 0)` when `Ω̂` is rank-deficient, else `n_moments - n_params`).
 """
 struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
     theta::Vector{T}
@@ -107,11 +108,13 @@ struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
     converged::Bool
     iterations::Int
     first_stage_F::T
+    j_df::Int
 
     function GMMModel{T}(theta::Vector{T}, vcov::Matrix{T}, n_moments::Int, n_params::Int,
                          n_obs::Int, weighting::GMMWeighting{T}, W::Matrix{T}, g_bar::Vector{T},
                          J_stat::T, J_pvalue::T, converged::Bool, iterations::Int,
-                         first_stage_F::Real=T(NaN)) where {T<:AbstractFloat}
+                         first_stage_F::Real=T(NaN),
+                         j_df::Int=(n_moments - n_params)) where {T<:AbstractFloat}
         length(theta) == n_params || throw(DimensionMismatch(
             "GMMModel: length(theta)=$(length(theta)) does not match n_params=$n_params — supply a parameter vector of length $n_params."))
         size(vcov) == (n_params, n_params) || throw(DimensionMismatch(
@@ -129,9 +132,16 @@ struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
         (isnan(J_pvalue) || 0 <= J_pvalue <= 1) || throw(ArgumentError(
             "GMMModel: J_pvalue must lie in [0, 1] or be NaN, got J_pvalue=$J_pvalue — supply a valid χ² tail probability."))
         new{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W, g_bar,
-               J_stat, J_pvalue, converged, iterations, T(first_stage_F))
+               J_stat, J_pvalue, converged, iterations, T(first_stage_F), j_df)
     end
 end
+
+GMMModel(theta::Vector{T}, vcov::Matrix{T}, n_moments::Int, n_params::Int,
+         n_obs::Int, weighting::GMMWeighting{T}, W::Matrix{T}, g_bar::Vector{T},
+         J_stat::T, J_pvalue::T, converged::Bool, iterations::Int,
+         first_stage_F::Real=T(NaN), j_df::Int=(n_moments - n_params)) where {T<:AbstractFloat} =
+    GMMModel{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W, g_bar,
+                J_stat, J_pvalue, converged, iterations, first_stage_F, j_df)
 
 is_overidentified(model::GMMModel) = model.n_moments > model.n_params
 overid_df(model::GMMModel) = model.n_moments - model.n_params
@@ -152,7 +162,7 @@ function Base.show(io::IO, m::GMMModel{T};
     ]
     if is_overidentified(m)
         pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
-        push!(right_pairs, "Hansen J($(overid_df(m)))" => _fmt(m.J_stat))
+        push!(right_pairs, "Hansen J($(m.j_df))" => _fmt(m.J_stat))
         push!(right_pairs, "Prob > J" => pv_str)
     else
         push!(right_pairs, "Overid. df" => 0)
@@ -746,10 +756,10 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     # weighting W = Ω̂⁻¹ (Hansen 1982). Under :identity or n_obs == 1, p-value is NaN.
     # When Ω̂ is rank-deficient (w_regularized), project ḡ onto the positive eigenspace of Ω̂
     # with effective degrees of freedom eff_rank - n_params (returning NaN p-value if <= 0).
-    J_stat, J_pvalue = if n_moments > n_params
+    J_stat, J_pvalue, J_df = if n_moments > n_params
         if n_obs == 1 || weighting == :identity
             J = max(T(n_obs) * T(dot(g_bar, W_final * g_bar)), zero(T))
-            (J, T(NaN))
+            (J, T(NaN), n_moments - n_params)
         elseif w_regularized
             F_om = eigen(Symmetric(Omega_final))
             max_ev = maximum(abs, F_om.values; init=zero(T))
@@ -767,16 +777,16 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
                 end
             end
             J = max(T(n_obs) * q_form, zero(T))
-            df_eff = eff_rank - n_params
+            df_eff = max(eff_rank - n_params, 0)
             pv = df_eff > 0 ? T(ccdf(Chisq(df_eff), J)) : T(NaN)
-            (J, pv)
+            (J, pv, df_eff)
         else
             J = max(T(n_obs) * T(dot(g_bar, W_final * g_bar)), zero(T))
             df = n_moments - n_params
-            (J, T(ccdf(Chisq(df), J)))
+            (J, T(ccdf(Chisq(df), J)), df)
         end
     else
-        (zero(T), one(T))  # Just identified
+        (zero(T), one(T), 0)  # Just identified
     end
 
     fs_F = _gmm_first_stage_F(X, Z, endogenous, T)
@@ -785,7 +795,12 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     end
 
     GMMModel{T}(theta_hat, vcov, n_moments, n_params, n_obs, weighting_spec,
-                W_final, g_bar, J_stat, J_pvalue, converged, iterations, fs_F)
+                W_final, g_bar, J_stat, J_pvalue, converged, iterations, fs_F, J_df)
+end
+
+"""Real-valued starting-value fallback (e.g. `Vector{Int}`) promoting to `Float64`."""
+function estimate_gmm(moment_fn::Function, theta0::AbstractVector{<:Real}, data; kwargs...)
+    estimate_gmm(moment_fn, Float64.(theta0), data; kwargs...)
 end
 
 """Partial first-stage F for IV-GMM when `X` and `Z` are supplied; else `NaN`."""
@@ -859,25 +874,27 @@ H1: Some moment conditions are violated
 [`HansenJTestResult`](@ref) (`<: StatsAPI.HypothesisTest`).
 """
 function test_hansen_j(model::GMMModel{T}) where {T<:AbstractFloat}
-    df = overid_df(model)
+    df_nom = overid_df(model)
 
-    if df <= 0
+    if df_nom <= 0
         return HansenJTestResult{T}(zero(T), one(T), 0, false,
                 "Model is just-identified, J-test not applicable")
     end
 
+    df_eff = model.j_df
+
     if model.weighting.method == :identity
-        return HansenJTestResult{T}(model.J_stat, model.J_pvalue, df, false,
+        return HansenJTestResult{T}(model.J_stat, model.J_pvalue, df_eff, false,
                 "J-statistic under identity weighting is not χ²-distributed; " *
                 "p-value invalid — re-estimate with :two_step/:optimal weighting")
     end
 
     if isnan(model.J_pvalue)
-        return HansenJTestResult{T}(model.J_stat, T(NaN), df, false,
+        return HansenJTestResult{T}(model.J_stat, T(NaN), df_eff, false,
                 "J-test p-value unavailable (rank-deficient moment covariance or single observation)")
     end
 
-    HansenJTestResult{T}(model.J_stat, model.J_pvalue, df,
+    HansenJTestResult{T}(model.J_stat, model.J_pvalue, df_eff,
                          model.J_pvalue < T(0.05), "")
 end
 

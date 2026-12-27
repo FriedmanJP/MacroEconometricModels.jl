@@ -38,7 +38,7 @@ For CCF results (when `r.ccf` is populated), a single cross-correlation bar char
 """
 function plot_result(r::ACFResult{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     ci_refs = "[{\"value\":$(_json(r.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"},{\"value\":$(_json(-r.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
 
     if r.ccf !== nothing
@@ -104,6 +104,7 @@ function plot_result(r::ACFResult{T};
     p
 end
 
+
 # =============================================================================
 # Spectral Density Data Helpers
 # =============================================================================
@@ -138,7 +139,7 @@ Plot spectral density line with CI shading band (linear scale by default; `log_s
 """
 function plot_result(r::SpectralDensityResult{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      log_scale::Bool=false) where {T}
     id = _next_plot_id("spec")
     data_json = _spectral_data_json(r.freq, r.density, r.ci_lower, r.ci_upper; log_scale=log_scale)
@@ -161,6 +162,7 @@ function plot_result(r::SpectralDensityResult{T};
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # Cross-Spectrum Data Helpers
@@ -188,7 +190,7 @@ Plot cross-spectrum: 2-panel with coherence line and phase line.
 """
 function plot_result(r::CrossSpectrumResult{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _PanelSpec[]
 
     # Panel 1: Coherence
@@ -218,6 +220,7 @@ function plot_result(r::CrossSpectrumResult{T};
     p
 end
 
+
 # =============================================================================
 # TransferFunctionResult
 # =============================================================================
@@ -229,7 +232,7 @@ Plot transfer function: 2-panel with gain line and phase line.
 """
 function plot_result(r::TransferFunctionResult{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _PanelSpec[]
 
     # Panel 1: Gain
@@ -258,6 +261,7 @@ function plot_result(r::TransferFunctionResult{T};
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # Shared Internal Panel Builders for GDFM Types (GDFM-08 #900)
@@ -350,7 +354,7 @@ Plot an estimated [`FHLZModel`](@ref) (Forni–Hallin–Lippi–Zaffaroni 2015, 
 - `view::Symbol=:common`: View to render (`:common`, `:innovations`, `:factors`, or `:irf`)
 - `vars=1:min(4, size(m.X, 2))`: Variable indices or names for `:common` and `:irf`
 - `horizon::Int=min(20, size(m.impulse_filters, 1))`: Number of IRF lags (`1 ≤ horizon ≤ size(m.impulse_filters, 1)`)
-- `shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing`: Dynamic shock index/name(s) for `:irf` (`nothing` defaults to shock `1`)
+- `shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing`: Dynamic shock index/name(s) for `:irf` (`nothing` defaults to shock `1`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
 - `save_path::Union{AbstractString,Nothing}=nothing`: Optional HTML output file path
@@ -359,7 +363,7 @@ function plot_result(m::FHLZModel{T};
                      view::Symbol=:common,
                      vars=1:min(4, size(m.X, 2)),
                      horizon::Int=min(20, size(m.impulse_filters, 1)),
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -435,6 +439,7 @@ function plot_result(m::FHLZModel{T};
     p
 end
 
+
 # =============================================================================
 # CointegratedGDFM
 # =============================================================================
@@ -453,18 +458,18 @@ Plot a cointegrated ``I(1)`` [`CointegratedGDFM`](@ref) (Barigozzi–Lippi–Luc
 # Keyword Arguments
 - `view::Symbol=:common`: View to render (`:common`, `:irf`, or `:idiosyncratic`)
 - `vars=1:min(4, size(m.X, 2))`: Variable indices or names
-- `shock::Union{Int,String}=1`: Structural shock index or name for `:irf`
+- `shock::Union{Integer,AbstractString,Symbol}=1`: Structural shock index or name for `:irf`
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(m::CointegratedGDFM{T};
                      view::Symbol=:common,
                      vars=1:min(4, size(m.X, 2)),
-                     shock::Union{Int,String}=1,
+                     shock::Union{Integer,AbstractString,Symbol}=1,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     T_obs, N = size(m.X)
 
     if view === :common
@@ -479,7 +484,7 @@ function plot_result(m::CointegratedGDFM{T};
         p = _make_plot(panels; title=ft, ncols=ncols,
                        note=_cap_note("variables", length(var_idxs), N, "vars"))
     elseif view === :irf
-        si = _resolve_var(shock isa AbstractString ? String(shock) : Int(shock), m.shock_names)
+        si = _resolve_var(shock, m.shock_names)
         var_idxs = _gdfm_resolve_vars(vars, m.varnames)
         panels = _gdfm_irf_panels(
             "gdfmi1_irf", @view(m.irf_matrices[:, :, si]),
@@ -511,6 +516,7 @@ function plot_result(m::CointegratedGDFM{T};
     p
 end
 
+
 # =============================================================================
 # BandPassGDFMResult
 # =============================================================================
@@ -531,14 +537,14 @@ Plot frequency-band common-component extraction from [`BandPassGDFMResult`](@ref
 - `vars=nothing`: Variable indices or names (`nothing` defaults to first 4 in `:comparison`, first 20 in `:variance_share`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::BandPassGDFMResult{T};
                      view::Symbol=:comparison,
                      vars=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     T_obs, N = size(r.common_twosided)
     band_str = "[$(_fmt(r.band[1]; digits=3)), $(_fmt(r.band[2]; digits=3))] rad"
 
@@ -580,6 +586,7 @@ function plot_result(r::BandPassGDFMResult{T};
     p
 end
 
+
 # =============================================================================
 # EurocoinResult
 # =============================================================================
@@ -598,13 +605,13 @@ indicator overlaid against the two-sided ideal low-pass benchmark `r.target_lowp
 - `view::Symbol=:indicator`: View to render (`:indicator`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::EurocoinResult{T};
                      view::Symbol=:indicator,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     view === :indicator || throw(ArgumentError("Unknown view: :$view. Expected :indicator"))
     T_obs = length(r.indicator)
     xs = collect(1:T_obs)
@@ -626,6 +633,7 @@ function plot_result(r::EurocoinResult{T};
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # SpectralFEVDResult
@@ -682,6 +690,7 @@ function plot_result(r::SpectralFEVDResult{T};
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # TimeVaryingGDFM
@@ -781,4 +790,38 @@ function plot_result(m::TimeVaryingGDFM{T};
 
     save_path !== nothing && save_plot(p, save_path)
     p
+end
+
+# =============================================================================
+# White-noise & periodicity tests: BartlettWhiteNoiseResult & FisherTestResult
+# =============================================================================
+
+"""
+    plot_result(r::BartlettWhiteNoiseResult; alpha=0.05, title="", save_path=nothing)
+
+Plot Bartlett's Kolmogorov–Smirnov cumulative periodogram white-noise test p-value
+([`BartlettWhiteNoiseResult`](@ref)) against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::BartlettWhiteNoiseResult{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    _pvalue_bar_plot("bartlett_wn", ["KS statistic"], [Float64(r.pvalue)],
+        "Bartlett White-Noise Test",
+        "KS=$(_fmt(r.statistic; digits=3)), n=$(r.nobs)";
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::FisherTestResult; alpha=0.05, title="", save_path=nothing)
+
+Plot Fisher's exact periodogram periodicity test p-value ([`FisherTestResult`](@ref))
+against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::FisherTestResult{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    _pvalue_bar_plot("fisher_per", ["Fisher g"], [Float64(r.pvalue)],
+        "Fisher Periodicity Test",
+        "g=$(_fmt(r.statistic; digits=3)), peak ω=$(_fmt(r.peak_freq; digits=3)), n=$(r.nobs)";
+        title=title, save_path=save_path, alpha=alpha)
 end

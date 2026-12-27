@@ -72,15 +72,19 @@ using Random
         @test qv_boot.A0_se_list[1][2, 1] > 0.0
     end
 
-    @testset "baseline_tau enters :analytical QIRF & consistent off-grid bootstrap" begin
+    @testset "tau_profile[1] enters :analytical QIRF & consistent off-grid bootstrap" begin
         qv = estimate_qvar(Y, p, [0.10, 0.50, 0.90]; cov_type=:none, seed=11115)
 
-        # MV1-H14: baseline_tau governs impact A0(baseline_tau)⁻¹ and propagates across horizons
-        ir_b50 = irf(qv, 6; tau_profile=0.10, baseline_tau=0.50, method=:analytical)
-        ir_b90 = irf(qv, 6; tau_profile=0.10, baseline_tau=0.90, method=:analytical)
-        @test ir_b50.values[1, :, :] ≈ inv(qv.A0_list[2]) atol = 1e-12
-        @test ir_b90.values[1, :, :] ≈ inv(qv.A0_list[3]) atol = 1e-12
-        @test ir_b50.values != ir_b90.values
+        # EMP-074: analytical QIRF evaluates impact at A0(tau_profile[1])⁻¹, not baseline_tau
+        ir_t10 = irf(qv, 6; tau_profile=0.10, baseline_tau=0.50, method=:analytical)
+        ir_t90 = irf(qv, 6; tau_profile=0.90, baseline_tau=0.50, method=:analytical)
+        @test ir_t10.values[1, :, :] ≈ inv(qv.A0_list[1]) atol = 1e-12
+        @test ir_t90.values[1, :, :] ≈ inv(qv.A0_list[3]) atol = 1e-12
+        @test ir_t10.values != ir_t90.values
+        # baseline_tau governs :simulation initial conditions (not :analytical h=0)
+        ir_s50 = irf(qv, 4; shock=1, tau_profile=0.10, baseline_tau=0.50, method=:simulation, n_boot=60, seed=11118)
+        ir_s90 = irf(qv, 4; shock=1, tau_profile=0.10, baseline_tau=0.90, method=:simulation, n_boot=60, seed=11118)
+        @test size(ir_s50.values) == size(ir_s90.values) == (4, 2, 1)
 
         # Off-grid tau_profile=0.25: point estimate uses linear interpolation between 0.10 and 0.50;
         # bootstrap re-estimates the exact same bracketing grid [0.10, 0.50] (zero functional mismatch!)

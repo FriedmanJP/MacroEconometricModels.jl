@@ -83,7 +83,10 @@ function test_fisher(y::AbstractVector{T}) where {T<:AbstractFloat}
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 
     yd = y .- mean(y)
-    Y = FFTW.fft(yd)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return FisherTestResult{T}(zero(T), one(T), zero(T), n)
+    Y = FFTW.fft(yd ./ ymax)
 
     # Use Fourier frequencies (exclude DC and Nyquist for odd n)
     m = div(n - 1, 2)
@@ -91,24 +94,35 @@ function test_fisher(y::AbstractVector{T}) where {T<:AbstractFloat}
 
     I = zeros(T, m)
     for j in 1:m
-        I[j] = abs2(Y[j + 1]) / n  # periodogram at freq 2πj/n
+        I[j] = abs2(Y[j + 1]) / n  # normalized periodogram at freq 2πj/n
     end
 
     total = sum(I)
-    total < T(1e-30) && return FisherTestResult{T}(zero(T), one(T), zero(T), n)
+    total <= floatmin(T) && return FisherTestResult{T}(zero(T), one(T), zero(T), n)
 
     g = maximum(I) / total
     peak_idx = argmax(I)
     peak_freq = T(2π * peak_idx / n)
 
     # Fisher's exact p-value: P(g > x) = Σ_{k=1}^{⌊1/x⌋} (-1)^{k+1} C(m,k) (1-kx)^{m-1}.
-    # Accumulate in BigFloat: for large m the C(m,k) grow astronomically while (1-kg)^{m-1}
-    # underflows, so a Float64 term is Inf·0 = NaN. BigFloat keeps the alternating sum finite.
-    pval_big = BigFloat(0)
-    kmax = min(m, floor(Int, 1 / g))
-    for k in 1:kmax
-        sgn = isodd(k) ? BigFloat(1) : BigFloat(-1)
-        pval_big += sgn * binomial(BigInt(m), BigInt(k)) * BigFloat(1 - k * g)^(m - 1)
+    # Compute g and (1 - k*g) directly in high-precision BigFloat BEFORE subtracting
+    # so Float64/Float32 cancellation never amplifies through C(m,k) (EMP-024).
+    prec = max(256, 2 * m + 64)
+    pval_big = setprecision(BigFloat, prec) do
+        s_bf = sum(BigFloat, I)
+        g_bf = BigFloat(maximum(I)) / s_bf
+        kmax = min(m, floor(Int, 1 / g_bf))
+        acc = BigFloat(0)
+        binom_k = BigInt(1)
+        m_big = BigInt(m)
+        for k in 1:kmax
+            binom_k = div(binom_k * (m_big - k + 1), k)
+            term_base = one(BigFloat) - k * g_bf
+            term_base <= 0 && continue
+            sgn = isodd(k) ? BigFloat(1) : BigFloat(-1)
+            acc += sgn * BigFloat(binom_k) * term_base^(m - 1)
+        end
+        acc
     end
     pval = clamp(T(pval_big), zero(T), one(T))
 
@@ -166,7 +180,10 @@ function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 
     yd = y .- mean(y)
-    Y = FFTW.fft(yd)
+    ymax = maximum(abs, yd)
+    y_level = max(maximum(abs, y), floatmin(T))
+    ymax <= T(10) * eps(T) * y_level && return BartlettWhiteNoiseResult{T}(zero(T), one(T), n)
+    Y = FFTW.fft(yd ./ ymax)
 
     m = div(n - 1, 2)
     m < 1 && throw(ArgumentError("Series too short for Bartlett's test"))
@@ -177,7 +194,7 @@ function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat
     end
 
     total = sum(I)
-    total < T(1e-30) && return BartlettWhiteNoiseResult{T}(zero(T), one(T), n)
+    total <= floatmin(T) && return BartlettWhiteNoiseResult{T}(zero(T), one(T), n)
 
     # With a single Fourier frequency (m == 1, e.g. n == 4), cum_I[1] == 1 deterministically
     if m == 1

@@ -206,10 +206,25 @@ end
         @test g_lag2.critical_values[5] > 0
         @test g_lag2.r2_index[1] >= 2 * 2 + 5
 
-        # Pillar 2: scale & level-shift invariance of bubble statistics
+        # Pillar 2: scale & level-shift invariance of bubble statistics (EMP-140: 1e-12 & 1e12)
         g_base = test_gsadf(y_rw; n_sim=49, seed=7)
+        s_base = test_sadf(y_rw; n_sim=49, seed=7)
         g_shifted = test_gsadf(1e5 .+ 100.0 .* y_rw; n_sim=49, seed=7)
         @test g_base.statistic ≈ g_shifted.statistic atol=1e-6
+        for sc in (1e-12, 1e12)
+            s_sc = test_sadf(y_rw .* sc; n_sim=49, seed=7)
+            g_sc = test_gsadf(y_rw .* sc; n_sim=49, seed=7)
+            @test isfinite(s_sc.statistic)
+            @test isfinite(g_sc.statistic)
+            @test s_sc.statistic ≈ s_base.statistic atol=1e-8
+            @test s_sc.pvalue ≈ s_base.pvalue atol=1e-12
+            @test g_sc.statistic ≈ g_base.statistic atol=1e-8
+            @test g_sc.pvalue ≈ g_base.pvalue atol=1e-12
+        end
+        s_wb_base = test_sadf(y_rw; n_sim=49, seed=19, cv=:wildboot)
+        s_wb_big = test_sadf(y_rw .* 1e12; n_sim=49, seed=19, cv=:wildboot)
+        @test s_wb_big.statistic ≈ s_wb_base.statistic atol=1e-8
+        @test s_wb_big.pvalue ≈ s_wb_base.pvalue atol=1e-12
     end
 
     @testset "adflag augmenting lags" begin

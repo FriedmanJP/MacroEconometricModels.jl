@@ -103,25 +103,26 @@ end
 """
     true_var_irf(A, B0, H) -> Array{Float64,3}
 
-Structural moving-average matrices `Θ_h = Φ_h * B0`, `h = 0…H`, where
-`Φ_0 = I`, `Φ_h = Σ_{i=1}^{min(h,p)} A_i Φ_{h-i}`. Returns `(H+1)×n×n`
-with `out[h+1, :, :] = Θ_h`.
+Structural moving-average matrices `Θ_h = Φ_h * B0` for `H` horizons (`h = 0…H-1`),
+where `Φ_0 = I` and `Φ_h = Σ_{i=1}^{min(h,p)} A_i Φ_{h-i}`. Returns `H×n×n`
+with `out[h+1, :, :] = Θ_h`, matching `size(irf(var_model, H).values)`.
 """
 function true_var_irf(A, B0::AbstractMatrix, H::Int)
+    H >= 1 || throw(ArgumentError("H must be ≥ 1; got $H"))
     As = A isa AbstractMatrix ? [Matrix{Float64}(A)] : [Matrix{Float64}(a) for a in A]
     n, p = size(As[1], 1), length(As)
     B = Matrix{Float64}(B0)
-    Phi = [zeros(n, n) for _ in 0:H]
+    Phi = [zeros(n, n) for _ in 1:H]
     Phi[1] = Matrix{Float64}(I, n, n)
-    for h in 1:H
+    for h in 1:(H - 1)
         M = zeros(n, n)
         for i in 1:min(h, p)
             M += As[i] * Phi[h - i + 1]
         end
         Phi[h + 1] = M
     end
-    out = zeros(H + 1, n, n)
-    for h in 0:H
+    out = zeros(H, n, n)
+    for h in 0:(H - 1)
         out[h + 1, :, :] = Phi[h + 1] * B
     end
     return out
@@ -130,16 +131,18 @@ end
 """
     true_var_fevd(A, B0, H) -> Array{Float64,3}
 
-Forecast-error variance decomposition shares `(H+1)×n×n`:
+Forecast-error variance decomposition shares `H×n×n` for `1…H`-step forecast horizons
+(`h = 0…H-1` cumulative MA indices):
 `out[h+1, i, j] = Σ_{l=0}^{h} Θ_l[i,j]² / Σ_k Σ_{l=0}^{h} Θ_l[i,k]²`.
 Rows (`i`) sum to 1 at every horizon by construction.
 """
 function true_var_fevd(A, B0::AbstractMatrix, H::Int)
+    H >= 1 || throw(ArgumentError("H must be ≥ 1; got $H"))
     irf = true_var_irf(A, B0, H)
     _, n, _ = size(irf)
-    out = zeros(H + 1, n, n)
+    out = zeros(H, n, n)
     acc = zeros(n, n)
-    for h in 0:H
+    for h in 0:(H - 1)
         acc += irf[h + 1, :, :] .^ 2
         tot = sum(acc, dims=2)
         out[h + 1, :, :] = acc ./ tot

@@ -575,10 +575,12 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
 
     # ---- Covariance matrix ----
     if cov_type == :ols
-        sigma2 = is_kclass ? ssr / T(n) : ssr / T(n - k_eff)
-        if method == :kclass
-            # General k-class homoskedastic variance: σ² A⁻¹ (W'W) A⁻¹,
+        sigma2 = ssr / T(n - k_eff)
+        if is_kclass
+            # Exact conditional k-class homoskedastic variance: σ² A⁻¹ (W'W) A⁻¹,
             # where A = X'(I - k M_Z)X and W = (I - k M_Z)X.
+            # Reduces identically to σ² (X'X)⁻¹ at k = 0 (:ols), σ² (X'P_Z X)⁻¹ at k = 1 (:tsls),
+            # and matches :liml / :fuller exactly when k = κ̂ or k = κ̂ - a/(n-m).
             vcov_red = sigma2 .* (bread_inv * (vcov_design' * vcov_design) * bread_inv)
         else
             vcov_red = sigma2 .* bread_inv

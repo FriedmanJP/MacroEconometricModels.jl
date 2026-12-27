@@ -1202,16 +1202,20 @@ function _empirical_cdf(taus_s::AbstractVector{T}, q_s::AbstractVector{T},
                         y::Float64) where {T<:AbstractFloat}
     M = length(q_s)
     M == 1 && return y < Float64(q_s[1]) ? 0.5 * Float64(taus_s[1]) : 0.5 * (1.0 + Float64(taus_s[1]))
-    y <= Float64(q_s[1]) && return clamp(Float64(taus_s[1]) * 0.5, 0.0, 1.0)
-    y >= Float64(q_s[M]) && return clamp(0.5 * (1.0 + Float64(taus_s[M])), 0.0, 1.0)
-    idx = searchsortedlast(q_s, T(y))
-    idx = clamp(idx, 1, M - 1)
-    q1, q2 = Float64(q_s[idx]), Float64(q_s[idx + 1])
-    t1, t2 = Float64(taus_s[idx]), Float64(taus_s[idx + 1])
-    if abs(q2 - q1) <= 1e-12
-        return 0.5 * (t1 + t2)
+    # Chernozhukov–Fernández-Val–Galichon (2010) monotone rearrangement when quantiles cross
+    taus_u = issorted(taus_s) ? taus_s : sort(taus_s)
+    q_u = issorted(q_s) ? q_s : sort(q_s)
+    y < Float64(q_u[1]) - 1e-12 && return clamp(Float64(taus_u[1]) * 0.5, 0.0, 1.0)
+    y > Float64(q_u[M]) + 1e-12 && return clamp(0.5 * (1.0 + Float64(taus_u[M])), 0.0, 1.0)
+    lo = searchsortedfirst(q_u, y - 1e-12; by=Float64)
+    hi = searchsortedlast(q_u, y + 1e-12; by=Float64)
+    if lo <= hi
+        return clamp(0.5 * (Float64(taus_u[lo]) + Float64(taus_u[hi])), 0.0, 1.0)
     end
-    w = (y - q1) / (q2 - q1)
+    idx = clamp(hi, 1, M - 1)
+    q1, q2 = Float64(q_u[idx]), Float64(q_u[idx + 1])
+    t1, t2 = Float64(taus_u[idx]), Float64(taus_u[idx + 1])
+    w = (y - q1) / max(q2 - q1, 1e-12)
     return clamp((1.0 - w) * t1 + w * t2, 0.0, 1.0)
 end
 

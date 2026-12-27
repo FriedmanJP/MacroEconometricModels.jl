@@ -636,17 +636,41 @@ function _hall_sheather_bandwidth(n::Int, tau::T, alpha::T=T(0.05)) where {T<:Ab
 end
 
 """
-    _qreg_sparsity(resid, tau, h) → T
+    _qreg_sparsity(resid, tau, h; k=0) → T
 
 Siddiqui-Hendricks-Koenker sparsity estimate `s(τ) = [F⁻¹(τ+h) − F⁻¹(τ−h)] / (2h)`, the
 reciprocal of the residual density at the quantile. The asymptotic variance of a regression
 quantile is proportional to `s(τ)²`, so this is what sets the scale of the standard errors.
+
+When `k > 0`, excludes up to `k` interpolated zero-residual LP basis points
+(`|r_i| <= max(1e-6, sqrt(eps(T))) * max|r|`) so extreme quantiles (`τ = 0.01, 0.99`)
+never collapse onto the flat plateau of `k` zero residuals (Koenker 2005, §3.4.2).
 """
-function _qreg_sparsity(resid::AbstractVector{T}, tau::T, h::Real) where {T<:AbstractFloat}
+function _qreg_sparsity(resid::AbstractVector{T}, tau::T, h::Real;
+                        k::Int=0) where {T<:AbstractFloat}
+    n = length(resid)
+    r_use = if k > 0 && n > k + 2
+        scale_r = maximum(abs, resid; init=zero(T))
+        if scale_r > zero(T)
+            tol_z = max(T(1e-6), sqrt(eps(T))) * scale_r
+            order = sortperm(abs.(resid))
+            drop = Set{Int}()
+            for idx in order
+                length(drop) >= k && break
+                abs(resid[idx]) <= tol_z || break
+                push!(drop, idx)
+            end
+            isempty(drop) ? resid : T[resid[i] for i in 1:n if !(i in drop)]
+        else
+            resid
+        end
+    else
+        resid
+    end
     h_T = T(h)
     lo = clamp(tau - h_T, T(1e-8), one(T) - T(1e-8))
     hi = clamp(tau + h_T, T(1e-8), one(T) - T(1e-8))
-    s = (Statistics.quantile(resid, hi) - Statistics.quantile(resid, lo)) / (hi - lo)
+    s = (Statistics.quantile(r_use, hi) - Statistics.quantile(r_use, lo)) / (hi - lo)
     return max(T(s), T(1e-8))
 end
 
@@ -669,7 +693,7 @@ function _qreg_vcov(X::Matrix{T}, resid::Vector{T}, tau::T, se::Symbol;
     XtXinv = Matrix{T}(robust_inv(Symmetric(X' * X)))
 
     if se === :iid
-        s = _qreg_sparsity(resid, tau, h)
+        s = _qreg_sparsity(resid, tau, h; k=k)
         return tau * (one(T) - tau) * s^2 .* XtXinv
     end
 

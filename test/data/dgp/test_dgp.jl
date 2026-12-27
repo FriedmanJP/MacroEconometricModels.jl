@@ -54,8 +54,10 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         rng = Xoshiro(22)
         d = dgp_var(rng; T=200, burn=0)  # starts at μ: HD identity is exact
         irf = true_var_irf(d.A, d.B0, 8)
+        @test size(irf) == (8, 3, 3)
         @test irf[1, :, :] ≈ d.B0  # Θ₀ = B0 exactly
         fevd = true_var_fevd(d.A, d.B0, 8)
+        @test size(fevd) == (8, 3, 3)
         @test all(abs.(sum(fevd, dims=3) .- 1.0) .< 1e-12)  # rows sum to 1
         hd = true_var_hd(d.A, d.B0, d.eps)
         @test size(hd) == (200, 3, 3)

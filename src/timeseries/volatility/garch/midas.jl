@@ -217,6 +217,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
                               max_iter::Int=1000,
                               dates::Union{Nothing,AbstractVector}=nothing)
     _validate_data(r, "r")
+    _validate_nonconstant_volatility_series(r, "r")
     dts = _coerce_model_dates(dates; len=length(r))
     K >= 2 || throw(ArgumentError("K must be ≥ 2 (Beta MIDAS weights), got K=$K"))
     m >= 1 || throw(ArgumentError("m must be ≥ 1, got $m"))
@@ -232,9 +233,11 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
 
     Z, ret_idx, n_blocks = _garch_midas_design(r_full, x_full, K, m, rv, span)
     r_ret = r_full[ret_idx]
+    dts_ret = dts === nothing ? nothing : dts[ret_idx]
     n_ret = length(r_ret)
     n_ret > 6 || throw(ArgumentError(
         "GARCH-MIDAS retained sample ($n_ret) must exceed parameter count (6); supply more observations or smaller K/m"))
+    _validate_nonconstant_volatility_series(r_ret, "retained r")
 
     # --- initial parameters (optimization space) --------------------------------
     mu0 = mean(r_ret)
@@ -301,7 +304,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     GARCHMIDASModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
                              phi, tau, g, sigma2, ret_idx, resid, std_resid, vr,
                              K, m, n_blocks, rv, span, loglik, aic_val, bic_val,
-                             :qmle, converged, iters, param_vcov, dts)
+                             :qmle, converged, iters, param_vcov, dts_ret)
 end
 
 # convenience: realized-variance driver (no exogenous x_lf needed)
@@ -372,7 +375,7 @@ sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻
 """
 function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 # =============================================================================

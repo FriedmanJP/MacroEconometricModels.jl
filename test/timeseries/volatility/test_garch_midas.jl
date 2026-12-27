@@ -270,4 +270,19 @@ end
         rng = Xoshiro(20408)
         @test_throws ArgumentError estimate_garch_midas(randn(rng, 10), randn(rng, 5); K=2, m=2)
     end
+
+    @testset "v2.2.2 Regressions (EMP-055, EMP-056): constant rejection & dates alignment" begin
+        @test_throws ArgumentError estimate_garch_midas(fill(2.0, 200), ones(10); K=3, m=20)
+        @test_throws ArgumentError estimate_garch_midas(fill(0.0, 200); K=3, m=20)
+
+        # Trailing partial block (505 % 22 == 21) must be excluded from m.dates
+        r_505 = r[1:505]
+        dates_505 = ["D$(lpad(i, 4, '0'))" for i in 1:505]
+        m_dt = estimate_garch_midas(r_505, X[1:22]; K=4, m=22, dates=dates_505)
+        @test m_dt.dates !== nothing
+        @test length(m_dt.dates) == length(m_dt.ret_idx)
+        @test m_dt.dates == dates_505[m_dt.ret_idx]
+        @test m_dt.dates[end] == dates_505[m_dt.ret_idx[end]]
+        @test m_dt.ret_idx[end] == 484
+    end
 end

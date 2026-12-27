@@ -446,7 +446,7 @@ function Base.show(io::IO, irf::LPImpulseResponse)
          "Confidence level" => "$(_ci_pct(irf.conf_level))%"])
     _irf_horizon_table(io, irf.values, irf.se, irf.response_vars,
         "Impulse Responses (shock: $(irf.shock_var))")
-    _show_note(io, _lp_irf_note())
+    _show_note(io, _lp_irf_note(irf.conf_level))
 end
 
 function Base.show(io::IO, b::BSplineBasis)

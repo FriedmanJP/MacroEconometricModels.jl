@@ -86,8 +86,12 @@ using StatsAPI
         @test all(m_t.nu_post .> 2.0)
         @test length(coef(m_t)) == 4
         @test size(vcov(m_t)) == (4, 4)
-        # Student-t precision mixture MUST down-weight the 30-sigma spike relative to Gaussian SV
-        @test m_t.volatility_mean[80] < m_g.volatility_mean[80]
+        # Student-t precision mixture down-weights the 30-sigma spike relative to Gaussian SV:
+        # lower relative spike amplification AND lower unstandardized scale ((ν-2)/ν * Var).
+        @test (m_t.volatility_mean[80] / median(m_t.volatility_mean)) <
+              (m_g.volatility_mean[80] / median(m_g.volatility_mean))
+        nu_bar = mean(m_t.nu_post)
+        @test ((nu_bar - 2.0) / nu_bar) * m_t.volatility_mean[80] < m_g.volatility_mean[80]
     end
 
     @testset "C-02: Leverage MH Jacobian, parameter recovery, storage & forecast" begin
@@ -260,5 +264,47 @@ using StatsAPI
         @test size(m0.h_draws) == (10, 80)
         @test all(isfinite, m0.h_draws)
         @test all(isfinite, m0.mu_post) && all(isfinite, m0.phi_post) && all(isfinite, m0.sigma_eta_post)
+    end
+
+    @testset "v2.2.2 Regressions (EMP-051, EMP-052, EMP-055, EMP-057, EMP-058)" begin
+        # EMP-051: scale equivariance across decimal vs percentage return scales
+        rng = Xoshiro(5151)
+        y_base = dgp_sv(rng; mu=-2.0, phi=0.92, sigma_eta=0.20, T=200).y
+        y_dec = y_base .* 0.005
+        y_pct = y_base .* 0.5
+        m_dec = estimate_sv(y_dec; n_draws=60, burnin=40, rng=Xoshiro(5152))
+        m_pct = estimate_sv(y_pct; n_draws=60, burnin=40, rng=Xoshiro(5152))
+        shift_exp = 2 * log(100.0)
+        @test mean(m_pct.mu_post) - mean(m_dec.mu_post) ≈ shift_exp atol=1e-4
+        @test mean(m_pct.phi_post) ≈ mean(m_dec.phi_post) atol=1e-4
+        @test mean(m_pct.sigma_eta_post) ≈ mean(m_dec.sigma_eta_post) atol=1e-4
+        @test m_pct.volatility_mean ≈ m_dec.volatility_mean .* 10000.0 rtol=1e-4
+        @test residuals(m_pct) ≈ residuals(m_dec) rtol=1e-4
+
+        # EMP-052: Student-t SV unit-variance standardization matches dgp_sv(nu=4.5)
+        rng = Xoshiro(5252)
+        y_t45 = dgp_sv(rng; mu=-0.5, phi=0.90, sigma_eta=0.15, nu=4.5, T=400).y
+        m_t45 = estimate_sv(y_t45; n_draws=120, burnin=80, dist=:student_t, rng=Xoshiro(5253))
+        vr = var(residuals(m_t45))
+        @test 0.70 < vr < 1.35
+        uv_ratio = unconditional_variance(m_t45) / var(y_t45)
+        @test 0.60 < uv_ratio < 1.60
+
+        # EMP-055: reject constant zero-variance input
+        @test_throws ArgumentError estimate_sv(fill(0.0, 60))
+        @test_throws ArgumentError estimate_sv(fill(5.0, 60))
+
+        # EMP-057: predict(m::SVModel, h) and halflife(m::SVModel)
+        fc_sv = forecast(m_normal, 4; rng=Xoshiro(5757))
+        pr_sv = predict(m_normal, 4; rng=Xoshiro(5757))
+        @test pr_sv ≈ fc_sv.forecast atol=1e-12
+        phi_m = mean(m_normal.phi_post)
+        @test halflife(m_normal) ≈ log(0.5) / log(phi_m) rtol=1e-12
+
+        # EMP-058: test_arch_lm(::SVModel, q) enforces n >= 2q + 2
+        y_short = dgp_sv(Xoshiro(5858); T=20).y
+        m_short = estimate_sv(y_short; n_draws=20, burnin=10, rng=Xoshiro(5859))
+        @test_throws ArgumentError test_arch_lm(m_short, 12)
+        @test_throws ArgumentError test_arch_lm(m_short, 10)
     end
 end

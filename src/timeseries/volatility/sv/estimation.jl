@@ -340,7 +340,7 @@ end
 # Student-t variant: draw scale mixture variables
 # =============================================================================
 
-"""Draw scale mixture variables λ_t | y_t, h_t, ν for Student-t SV (in-place)."""
+"""Draw unit-variance Student-t scale mixture variables κ_t ~ Gamma(ν/2, (ν-2)/2) | y_t, h_t, ν (in-place)."""
 function _ksc_draw_lambda!(lambda::Vector{T}, y::Vector{T}, h::Vector{T}, nu::T,
                            rng::AbstractRNG=Random.default_rng();
                            leverage::Bool=false, mu::T=zero(T), phi::T=zero(T),
@@ -351,7 +351,7 @@ function _ksc_draw_lambda!(lambda::Vector{T}, y::Vector{T}, h::Vector{T}, nu::T,
     rho_se = rho * sigma_eta
     for t in 1:n
         a = (nu + one(T)) / T(2)
-        b = (nu + y[t]^2 * exp(-h[t])) / T(2)
+        b = (nu - T(2) + y[t]^2 * exp(-h[t])) / T(2)
         lam_prop = rand(rng, Gamma(a)) / b  # Gamma(shape=a, rate=b)
         if leverage && t < n && rho != zero(T)
             # Independence-MH correction for leverage transition p(h_{t+1} | h_t, y_t, λ_t, ρ)
@@ -386,10 +386,11 @@ function _ksc_draw_nu(lambda::Vector{T}, nu_curr::T,
     nu_prop = exp(log(nu_curr) + T(0.1) * randn(rng, T))
     nu_prop < T(2.01) && return nu_curr
 
-    # Log-likelihood of λ | ν
+    # Log-likelihood of unit-variance Student-t precision variables κ_t ~ Gamma(ν/2, rate=(ν-2)/2)
     function _loglik_nu(nu::T)
         a = nu / T(2)
-        ll = n * (a * log(a) - loggamma(a)) + (a - one(T)) * sum(log, lambda) - a * sum(lambda)
+        r = (nu - T(2)) / T(2)
+        ll = n * (a * log(r) - loggamma(a)) + (a - one(T)) * sum(log, lambda) - r * sum(lambda)
         ll
     end
 
@@ -656,15 +657,21 @@ function estimate_sv(y::AbstractVector{T};
         "estimate_sv: dist must be :normal or :student_t; got :$dist"))
     n = length(y)
     n < 20 && throw(ArgumentError("Need at least 20 observations for SV model, got $n"))
+    _validate_nonconstant_volatility_series(y, "y")
     dts = _coerce_model_dates(dates; len=n)
     y_vec = Vector{T}(y)
     ql = T.(_validate_quantiles(quantiles))
 
-    # Offset constant for log transformation (avoid log(0))
+    # Scale internally to unit std so log-offset c operates identically across return units
+    s_scale = std(y_vec)
+    y_work = y_vec ./ s_scale
+    log_shift = T(2) * log(s_scale)
+
+    # Offset constant for log transformation (avoid log(0)) at unit variance scale
     c = T(1e-5)
 
-    # Transform: y* = log(y² + c)
-    y_star = log.(y_vec.^2 .+ c)
+    # Transform: y* = log(y_scaled² + c)
+    y_star = log.(y_work .^ 2 .+ c)
 
     # Initialize parameters
     mu = T(mean(y_star))
@@ -673,7 +680,7 @@ function estimate_sv(y::AbstractVector{T};
     h = copy(y_star)  # Initialize h at y*
     rho = zero(T)     # leverage parameter
     nu = T(10.0)      # degrees of freedom for Student-t
-    lambda = ones(T, n)  # scale mixture variables for Student-t
+    lambda = dist === :student_t ? fill(nu / (nu - T(2)), n) : ones(T, n)  # unit-variance Student-t κ_t
 
     # Storage
     total_iters = burnin + n_draws
@@ -700,10 +707,10 @@ function estimate_sv(y::AbstractVector{T};
     lam_opt = dist === :student_t ? lambda : nothing
 
     for iter in 1:total_iters
-        # For Student-t: precision mixture y_t = exp(h_t/2) ε̃_t / √λ_t ⇒ log(λ_t y_t²) = h_t + log(ε̃_t²)
+        # For unit-variance Student-t: κ_t ~ Gamma(ν/2, (ν-2)/2), y_t = exp(h_t/2) ε̃_t / √κ_t ⇒ log(κ_t y_t²) = h_t + log(ε̃_t²)
         if dist === :student_t
             @inbounds for t in 1:n
-                y_star_eff[t] = log(y_vec[t]^2 * lambda[t] + c)
+                y_star_eff[t] = log(y_work[t]^2 * lambda[t] + c)
             end
         else
             copyto!(y_star_eff, y_star)
@@ -711,10 +718,10 @@ function estimate_sv(y::AbstractVector{T};
 
         # Step 1 & Step 2: Draw mixture indicators s_t and latent log-volatilities h_{1:T}
         if leverage
-            _ksc_draw_indicators_leverage!(s_buf, log_probs_buf, y_star_eff, y_vec, h,
+            _ksc_draw_indicators_leverage!(s_buf, log_probs_buf, y_star_eff, y_work, h,
                                            mu, phi, sigma_eta, rho, rng)
             _ksc_ffbs_leverage!(h, h_filt_buf, P_filt_buf, h_pred_buf, P_pred_buf, phi_eff_buf,
-                                y_star_eff, y_vec, s_buf, mu, phi, sigma_eta, rho, rng)
+                                y_star_eff, y_work, s_buf, mu, phi, sigma_eta, rho, rng)
         else
             _ksc_draw_indicators!(s_buf, log_probs_buf, y_star_eff, h, rng)
             _ksc_ffbs!(h, h_filt_buf, P_filt_buf, y_star_eff, s_buf, mu, phi, sigma_eta, rng)
@@ -722,29 +729,31 @@ function estimate_sv(y::AbstractVector{T};
 
         # Step 3 & Step 4: Draw (μ, φ, σ_η) [and ρ when leverage=true]
         if leverage
-            mu, phi, sigma_eta = _ksc_draw_params_leverage(h, y_vec, mu, phi, sigma_eta, rho, rng;
+            mu, phi, sigma_eta = _ksc_draw_params_leverage(h, y_work, mu, phi, sigma_eta, rho, rng;
                                                            lambda=lam_opt)
-            rho = _ksc_draw_rho(h, y_vec, mu, phi, sigma_eta, rho, rng; lambda=lam_opt)
+            rho = _ksc_draw_rho(h, y_work, mu, phi, sigma_eta, rho, rng; lambda=lam_opt)
         else
             mu, phi, sigma_eta = _ksc_draw_params(h, mu, phi, sigma_eta, rng)
         end
 
-        # Step 5 (Student-t): Draw λ_t and ν
+        # Step 5 (Student-t): Draw κ_t and ν
         if dist === :student_t
-            _ksc_draw_lambda!(lambda, y_vec, h, nu, rng;
+            _ksc_draw_lambda!(lambda, y_work, h, nu, rng;
                               leverage=leverage, mu=mu, phi=phi, sigma_eta=sigma_eta, rho=rho)
             nu = _ksc_draw_nu(lambda, nu, rng)
         end
 
-        # Store post-burnin
+        # Store post-burnin shifted back to original data scale
         if iter > burnin
             draw_idx += 1
-            mu_draws[draw_idx] = mu
+            mu_draws[draw_idx] = mu + log_shift
             phi_draws[draw_idx] = phi
             sigma_eta_draws[draw_idx] = sigma_eta
             leverage && (rho_draws[draw_idx] = rho)
             dist === :student_t && (nu_draws[draw_idx] = nu)
-            @inbounds h_buf[:, draw_idx] = h
+            @inbounds for t in 1:n
+                h_buf[t, draw_idx] = h[t] + log_shift
+            end
         end
     end
 

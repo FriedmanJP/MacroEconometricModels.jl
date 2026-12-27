@@ -255,9 +255,155 @@ function _ar_hat_diag(W::Matrix{T}, Zb::Matrix{T},
             acc_z += Zb[i, a]^2
         end
         ha = h_absorb === nothing ? zero(T) : h_absorb[i]
-        h[i] = clamp(ha + hw[i] + acc_z, zero(T), one(T) - T(1e-10))
+        h[i] = clamp(ha + hw[i] + acc_z, zero(T), one(T))
     end
     return h
+end
+
+"""
+Moore–Penrose Wald quadratic form `gamma' V⁺ gamma` on the orthonormal `Zb` basis.
+When `psd_project=true` (Cameron–Gelbach–Miller 2011 `:twoway` / `:driscoll_kraay`),
+negative eigenvalues are projected to `0` (never floored to `+1e-12`). Eigenvalues
+`<= rcond_tol * λ_max` are zeroed out and `df_eff` returns the retained rank.
+"""
+function _ar_psd_wald(gamma::Vector{T}, V::Matrix{T};
+                      psd_project::Bool=false) where {T<:AbstractFloat}
+    Vs = T(0.5) .* (V .+ V')
+    F_c = eigen(Symmetric(Vs))
+    lam_max = maximum(F_c.values; init=zero(T))
+    lam_max <= zero(T) && return (zero(T), 0)
+    rcond_tol = eps(T)^(T(3) / T(4))
+    lam_floor = rcond_tol * lam_max
+    wald = zero(T)
+    df_eff = 0
+    @inbounds for j in eachindex(F_c.values)
+        lam = F_c.values[j]
+        if lam > lam_floor
+            proj = dot(@view(F_c.vectors[:, j]), gamma)
+            wald += (proj * proj) / lam
+            df_eff += 1
+        end
+    end
+    return (max(wald, zero(T)), df_eff)
+end
+
+function _ar_stat_with_df(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
+                          beta0::Vector{T}, cov_type::Symbol, m::Int;
+                          clusters::Union{Nothing,AbstractVector}=nothing,
+                          bandwidth::Int=0,
+                          df_absorb::Int=0,
+                          h_absorb::Union{Nothing,Vector{T}}=nothing,
+                          time_ids::Union{Nothing,AbstractVector}=nothing,
+                          entity_nested::Bool=false) where {T<:AbstractFloat}
+    n, q = size(Zb)
+    ytil = y .- Xen * beta0
+    ytil_perp = isempty(W) ? ytil : _partial_out(ytil, W)
+    gamma = Zb' * ytil_perp                     # Zb'Zb = I ⇒ these are the OLS coefficients
+    resid = ytil_perp .- Zb * gamma
+    df2 = n - m - df_absorb
+
+    if cov_type === :ols
+        df2 > 0 || throw(ArgumentError("n − m − df_absorb must be positive for the homoskedastic AR test"))
+        if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
+            return zero(T), q, df2, :F
+        end
+        s2 = dot(resid, resid) / T(df2)
+        stat = dot(gamma, gamma) / (T(q) * s2)
+        return stat, q, df2, :F
+    end
+
+    if cov_type === :cluster || cov_type === :twoway
+        clusters === nothing && throw(ArgumentError(
+            "cov_type=:$cov_type requires the clusters keyword"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
+    if cov_type === :twoway || cov_type === :driscoll_kraay
+        time_ids === nothing && throw(ArgumentError(
+            "cov_type=:$cov_type requires time_ids (available on PanelIVModel)"))
+        length(time_ids) == n || throw(ArgumentError("time_ids must have length $n"))
+    end
+
+    if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
+        return zero(T), q, df2, :chisq
+    end
+
+    if cov_type === :hac
+        # Heteroskedasticity- and autocorrelation-robust meat, for serially correlated
+        # residuals (LP-IV at horizon h has MA(h) overlap). newey_west returns the full
+        # sandwich; with an orthonormal Zb the bread is the identity, so the sandwich IS
+        # the meat and no rescaling is needed.
+        Vs = Matrix{T}(newey_west(Zb, resid; bandwidth=bandwidth))
+        wald_hac, df_eff = _ar_psd_wald(gamma, Vs; psd_project=true)
+        df_use = df_eff > 0 ? df_eff : q
+        return (df_eff > 0 ? wald_hac / T(df_eff) : zero(T)), df_use, df2, :chisq
+    end
+
+    V = zeros(T, q, q)
+    psd_proj = false
+    if cov_type === :cluster
+        V_raw, G = _ar_cluster_meat(Zb, resid, clusters)
+        V .= V_raw .* (T(G) / T(G - 1) * T(n - 1) / T(max(df2, 1)))
+    elseif cov_type === :twoway
+        Ve, Ge = _ar_cluster_meat(Zb, resid, clusters)
+        Vt, Gt = _ar_cluster_meat(Zb, resid, time_ids)
+        pairs = [(clusters[i], time_ids[i]) for i in 1:n]
+        Vet, Get = _ar_cluster_meat(Zb, resid, pairs)
+        df_e = max(n - m - (entity_nested ? 0 : df_absorb), 1)
+        df_nonnested = max(df2, 1)
+        V .= (T(Ge) / T(Ge - 1) * T(n - 1) / T(df_e)) .* Ve .+
+             (T(Gt) / T(Gt - 1) * T(n - 1) / T(df_nonnested)) .* Vt .-
+             (T(Get) / T(Get - 1) * T(n - 1) / T(df_nonnested)) .* Vet
+        psd_proj = true
+    elseif cov_type === :driscoll_kraay
+        utimes = sort(unique(time_ids))
+        Tu = length(utimes)
+        tpos = Dict(tval => ti for (ti, tval) in enumerate(utimes))
+        St = zeros(T, Tu, q)
+        @inbounds for i in 1:n
+            ti = tpos[time_ids[i]]
+            ri = resid[i]
+            for a in 1:q
+                St[ti, a] += Zb[i, a] * ri
+            end
+        end
+        L_dk = bandwidth > 0 ? bandwidth : max(1, floor(Int, 4 * (Tu / 100.0)^(2 / 9)))
+        V .= St' * St
+        for l in 1:min(L_dk, Tu - 1)
+            wl = one(T) - T(l) / T(L_dk + 1)
+            Gl = St[(l + 1):end, :]' * St[1:(end - l), :]
+            V .+= wl .* (Gl .+ Gl')
+        end
+        psd_proj = true
+    elseif cov_type === :hc0 || cov_type === :hc1 || cov_type === :hc2 || cov_type === :hc3
+        h = (cov_type === :hc2 || cov_type === :hc3) ? _ar_hat_diag(W, Zb, h_absorb) : nothing
+        lev_tol = T(100) * eps(T)
+        @inbounds for i in 1:n
+            ri2 = resid[i]^2
+            w2 = if cov_type === :hc2 || cov_type === :hc3
+                omh = one(T) - h[i]
+                if omh <= lev_tol
+                    zero(T)
+                elseif cov_type === :hc2
+                    ri2 / omh
+                else
+                    ri2 / (omh * omh)
+                end
+            else
+                ri2
+            end
+            w2 == zero(T) && continue
+            for a in 1:q, b in 1:q
+                V[a, b] += Zb[i, a] * Zb[i, b] * w2
+            end
+        end
+        cov_type === :hc1 && df2 > 0 && (V .*= T(n) / T(df2))
+    else
+        throw(ArgumentError(
+            "cov_type must be one of $_AR_VALID_COVS or :hac; got :$cov_type"))
+    end
+    wald, df_eff = _ar_psd_wald(gamma, V; psd_project=psd_proj)
+    df_eff == 0 && return (dot(gamma, gamma) <= eps(T)^2 ? zero(T) : T(NaN)), 0, df2, :chisq
+    return wald / T(df_eff), df_eff, df2, :chisq
 end
 
 """
@@ -282,125 +428,14 @@ first stage looks like.
 """
 function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
                   beta0::Vector{T}, cov_type::Symbol, m::Int;
-                  clusters::Union{Nothing,AbstractVector}=nothing,
-                  bandwidth::Int=0,
-                  df_absorb::Int=0,
-                  h_absorb::Union{Nothing,Vector{T}}=nothing,
-                  time_ids::Union{Nothing,AbstractVector}=nothing,
-                  entity_nested::Bool=false) where {T<:AbstractFloat}
-    n, q = size(Zb)
-    ytil = y .- Xen * beta0
-    ytil_perp = isempty(W) ? ytil : _partial_out(ytil, W)
-    gamma = Zb' * ytil_perp                     # Zb'Zb = I ⇒ these are the OLS coefficients
-    resid = ytil_perp .- Zb * gamma
-    df2 = n - m - df_absorb
-
-    if cov_type === :ols
-        df2 > 0 || throw(ArgumentError("n − m − df_absorb must be positive for the homoskedastic AR test"))
-        if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
-            return zero(T), df2, :F
-        end
-        s2 = dot(resid, resid) / T(df2)
-        stat = dot(gamma, gamma) / (T(q) * s2)
-        return stat, df2, :F
-    end
-
-    if cov_type === :cluster || cov_type === :twoway
-        clusters === nothing && throw(ArgumentError(
-            "cov_type=:$cov_type requires the clusters keyword"))
-        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
-    end
-    if cov_type === :twoway || cov_type === :driscoll_kraay
-        time_ids === nothing && throw(ArgumentError(
-            "cov_type=:$cov_type requires time_ids (available on PanelIVModel)"))
-        length(time_ids) == n || throw(ArgumentError("time_ids must have length $n"))
-    end
-
-    if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
-        return zero(T), df2, :chisq
-    end
-
-    if cov_type === :hac
-        # Heteroskedasticity- and autocorrelation-robust meat, for serially correlated
-        # residuals (LP-IV at horizon h has MA(h) overlap). newey_west returns the full
-        # sandwich; with an orthonormal Zb the bread is the identity, so the sandwich IS
-        # the meat and no rescaling is needed.
-        Vs = newey_west(Zb, resid; bandwidth=bandwidth)
-        wald_hac = dot(gamma, robust_inv(Symmetric(Matrix{T}(Vs))) * gamma)
-        return wald_hac / T(q), df2, :chisq
-    end
-
-    V = zeros(T, q, q)
-    if cov_type === :cluster
-        V_raw, G = _ar_cluster_meat(Zb, resid, clusters)
-        V .= V_raw .* (T(G) / T(G - 1) * T(n - 1) / T(max(df2, 1)))
-    elseif cov_type === :twoway
-        Ve, Ge = _ar_cluster_meat(Zb, resid, clusters)
-        Vt, Gt = _ar_cluster_meat(Zb, resid, time_ids)
-        pairs = [(clusters[i], time_ids[i]) for i in 1:n]
-        Vet, Get = _ar_cluster_meat(Zb, resid, pairs)
-        df_e = max(n - m - (entity_nested ? 0 : df_absorb), 1)
-        df_nonnested = max(df2, 1)
-        V .= (T(Ge) / T(Ge - 1) * T(n - 1) / T(df_e)) .* Ve .+
-             (T(Gt) / T(Gt - 1) * T(n - 1) / T(df_nonnested)) .* Vt .-
-             (T(Get) / T(Get - 1) * T(n - 1) / T(df_nonnested)) .* Vet
-        V = T(0.5) .* (V .+ V')
-        F_ev = eigen(Symmetric(V))
-        if any(<(zero(T)), F_ev.values)
-            V = Matrix{T}(F_ev.vectors * Diagonal(max.(F_ev.values, T(1e-12))) * F_ev.vectors')
-            V = T(0.5) .* (V .+ V')
-        end
-    elseif cov_type === :driscoll_kraay
-        utimes = sort(unique(time_ids))
-        Tu = length(utimes)
-        tpos = Dict(tval => ti for (ti, tval) in enumerate(utimes))
-        St = zeros(T, Tu, q)
-        @inbounds for i in 1:n
-            ti = tpos[time_ids[i]]
-            ri = resid[i]
-            for a in 1:q
-                St[ti, a] += Zb[i, a] * ri
-            end
-        end
-        L_dk = bandwidth > 0 ? bandwidth : max(1, floor(Int, 4 * (Tu / 100.0)^(2 / 9)))
-        V .= St' * St
-        for l in 1:min(L_dk, Tu - 1)
-            wl = one(T) - T(l) / T(L_dk + 1)
-            Gl = St[(l + 1):end, :]' * St[1:(end - l), :]
-            V .+= wl .* (Gl .+ Gl')
-        end
-        V = T(0.5) .* (V .+ V')
-        F_ev = eigen(Symmetric(V))
-        if any(<(zero(T)), F_ev.values)
-            V = Matrix{T}(F_ev.vectors * Diagonal(max.(F_ev.values, T(1e-12))) * F_ev.vectors')
-            V = T(0.5) .* (V .+ V')
-        end
-    elseif cov_type === :hc0 || cov_type === :hc1 || cov_type === :hc2 || cov_type === :hc3
-        h = (cov_type === :hc2 || cov_type === :hc3) ? _ar_hat_diag(W, Zb, h_absorb) : nothing
-        @inbounds for i in 1:n
-            ri2 = resid[i]^2
-            w2 = if cov_type === :hc2
-                ri2 / (one(T) - h[i])
-            elseif cov_type === :hc3
-                ri2 / (one(T) - h[i])^2
-            else
-                ri2
-            end
-            for a in 1:q, b in 1:q
-                V[a, b] += Zb[i, a] * Zb[i, b] * w2
-            end
-        end
-        cov_type === :hc1 && df2 > 0 && (V .*= T(n) / T(df2))
-    else
-        throw(ArgumentError(
-            "cov_type must be one of $_AR_VALID_COVS or :hac; got :$cov_type"))
-    end
-    wald = dot(gamma, robust_inv(Symmetric(V)) * gamma)
-    return wald / T(q), df2, :chisq
+                  kwargs...) where {T<:AbstractFloat}
+    stat, _, df2, dist = _ar_stat_with_df(y, Xen, W, Zb, beta0, cov_type, m; kwargs...)
+    return stat, df2, dist
 end
 
 _ar_pvalue(stat::T, q::Int, df2::Int, dist::Symbol) where {T} =
-    dist === :F ? T(ccdf(FDist(q, df2), stat)) : T(ccdf(Chisq(q), stat * q))
+    q <= 0 ? (isnan(stat) ? T(NaN) : one(T)) :
+    (dist === :F ? T(ccdf(FDist(q, df2), stat)) : T(ccdf(Chisq(q), stat * q)))
 
 _ar_critical(level::Real, q::Int, df2::Int, dist::Symbol, ::Type{T}) where {T} =
     dist === :F ? T(quantile(FDist(q, df2), level)) : T(quantile(Chisq(q), level) / q)
@@ -612,12 +647,12 @@ function test_anderson_rubin(model, beta0;
     entity_nested = df_absorb > 0 && def_cl !== nothing && eff_clusters !== nothing &&
                     length(eff_clusters) == length(def_cl) &&
                     _ar_fe_nested_in_clusters(def_cl, eff_clusters)
-    stat, df2, dist = _ar_stat(y, X[:, endog_t], W, Zb, b0, ct, m_inst;
-                               clusters=eff_clusters, df_absorb=df_absorb,
-                               h_absorb=h_absorb, time_ids=time_ids,
-                               entity_nested=entity_nested)
-    p = _ar_pvalue(stat, q, df2, dist)
-    return AndersonRubinTest{T}(b0, stat, p, q, df2, dist, ct, varnames[orig_endog])
+    stat, df_eff, df2, dist = _ar_stat_with_df(y, X[:, endog_t], W, Zb, b0, ct, m_inst;
+                                               clusters=eff_clusters, df_absorb=df_absorb,
+                                               h_absorb=h_absorb, time_ids=time_ids,
+                                               entity_nested=entity_nested)
+    p = _ar_pvalue(stat, df_eff, df2, dist)
+    return AndersonRubinTest{T}(b0, stat, p, df_eff, df2, dist, ct, varnames[orig_endog])
 end
 
 """
@@ -676,10 +711,17 @@ function anderson_rubin_ci(model;
     entity_nested = df_absorb > 0 && def_cl !== nothing && eff_clusters !== nothing &&
                     length(eff_clusters) == length(def_cl) &&
                     _ar_fe_nested_in_clusters(def_cl, eff_clusters)
-    arstat(b0) = _ar_stat(y, Xen, W, Zb, T[b0], ct, m_inst;
-                          clusters=eff_clusters, df_absorb=df_absorb,
-                          h_absorb=h_absorb, time_ids=time_ids,
-                          entity_nested=entity_nested)[1]
+    alpha = one(T) - T(lv)
+    function ar_accept(b0)
+        stat_b, df_eff_b, df2_b, dist_b = _ar_stat_with_df(
+            y, Xen, W, Zb, T[b0], ct, m_inst;
+            clusters=eff_clusters, df_absorb=df_absorb,
+            h_absorb=h_absorb, time_ids=time_ids,
+            entity_nested=entity_nested)
+        df_eff_b == 0 && return isfinite(stat_b) && stat_b == zero(T)
+        p_b = _ar_pvalue(stat_b, df_eff_b, df2_b, dist_b)
+        return isfinite(p_b) && p_b >= alpha
+    end
     _, df2, dist = _ar_stat(y, Xen, W, Zb, T[zero(T)], ct, m_inst;
                             clusters=eff_clusters, df_absorb=df_absorb,
                             h_absorb=h_absorb, time_ids=time_ids,
@@ -699,7 +741,7 @@ function anderson_rubin_ci(model;
     end
     glo, ghi = first(gvec), last(gvec)
 
-    inside = [arstat(b) <= crit for b in gvec]
+    inside = [ar_accept(b) for b in gvec]
 
     if !any(inside)
         return AndersonRubinCI{T}(Tuple{T,T}[], true, false, true, T(lv), crit,
@@ -716,7 +758,7 @@ function anderson_rubin_ci(model;
     function refine(a, b)
         for _ in 1:40
             mid = (a + b) / 2
-            if arstat(mid) <= crit
+            if ar_accept(mid)
                 a = mid
             else
                 b = mid

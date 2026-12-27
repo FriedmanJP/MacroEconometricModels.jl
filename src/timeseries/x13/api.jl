@@ -58,18 +58,29 @@ function _x13_run(y::Vector{Float64};
             X=X, outliers=outliers, outlier_types=outlier_types, critical_value=critical_value)
     else
         est_model = _X13ARIMAModel(model)
-        _x13_estimate!(est_model, working_y, X)
+        # Include an intercept column for stationary (d == 0, D == 0) models so the
+        # series mean is not mistaken for a level shift outlier at t = 1 (EMP-022).
+        X_est = (model.d == 0 && model.D == 0) ? hcat(X, ones(Float64, n, 1)) : X
+        _x13_estimate!(est_model, working_y, X_est)
         if outliers
-            detected_outliers = _x13_detect_outliers!(est_model, working_y, X;
+            detected_outliers = _x13_detect_outliers!(est_model, working_y, X_est;
                 types=outlier_types, critical_value=critical_value)
         end
     end
 
-    # Joint regARIMA GLS estimation & linearization (calendar + outlier pre-adjustment)
+    # Joint regARIMA GLS estimation & linearization (calendar + outlier pre-adjustment).
+    # Retain an intercept column whenever d == 0 && D == 0 so GLS separates the series
+    # mean from calendar and outlier coefficients (never absorbed into LS_1, EMP-022).
+    needs_intercept = (est_model.spec.d == 0 && est_model.spec.D == 0)
+    n_int = needs_intercept ? 1 : 0
     n_otl = length(detected_outliers)
     X_otl = n_otl > 0 ? hcat([_x13_make_outlier_regressor(o.type, o.position, n) for o in detected_outliers]...) :
                         Matrix{Float64}(undef, n, 0)
-    X_all = (n_cal > 0 && n_otl > 0) ? hcat(X, X_otl) : (n_otl > 0 ? X_otl : X)
+    X_parts = Matrix{Float64}[]
+    n_cal > 0 && push!(X_parts, X)
+    needs_intercept && push!(X_parts, ones(Float64, n, 1))
+    n_otl > 0 && push!(X_parts, X_otl)
+    X_all = isempty(X_parts) ? Matrix{Float64}(undef, n, 0) : hcat(X_parts...)
 
     reg_coefs = Dict{String,Float64}()
     cal_effect = zeros(n)
@@ -82,9 +93,12 @@ function _x13_run(y::Vector{Float64};
                 reg_coefs[cal_names[j]] = beta_all[j]
                 cal_effect .+= beta_all[j] .* @view(X[:, j])
             end
+            if needs_intercept
+                reg_coefs["Constant"] = beta_all[n_cal + 1]
+            end
             for j in 1:n_otl
                 o = detected_outliers[j]
-                b_o = beta_all[n_cal + j]
+                b_o = beta_all[n_cal + n_int + j]
                 detected_outliers[j] = _X13Outlier(o.type, o.position, o.tstat, b_o)
                 reg_coefs[_x13_outlier_name(o)] = b_o
                 eff_j = b_o .* @view(X_otl[:, j])
@@ -141,14 +155,20 @@ function _x13_run(y::Vector{Float64};
     if seats
         seats_spec = _X13SEATSSpec()
         try
-            raw_seats = _x13_seats(est_model, y_lin, frequency, seats_spec)
+            raw_seats = _x13_seats(est_model, y_lin, frequency, seats_spec; strict_admissible=true)
             # Re-integrate on working_y (additive / log) scale: LS -> trend, cal -> seasonal, AO/TC -> irregular
             tr_out = raw_seats.trend .+ ls_effect
             se_out = raw_seats.seasonal .+ cal_effect
             ir_out = raw_seats.irregular .+ ao_effect
             seats_result = _X13SEATSResult(tr_out, se_out, ir_out,
                                            raw_seats.trend_filter, raw_seats.seasonal_filter)
-        catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); end
+        catch _err
+            if _err isa SpecificationError
+                @warn "SEATS decomposition unavailable; falling back to X-11: $(_err.msg)"
+            elseif !(_is_optimizer_fallback_error(_err) || _err isa DataValidationError)
+                rethrow(_err)
+            end
+        end
     end
     return _X13InternalResult(ts, selected_transform, est_model, residuals_vec,
                               detected_outliers, reg_coefs, x11_result, seats_result)

@@ -93,7 +93,7 @@ panel_irfs = favar_panel_irf(favar, irf_result)
 function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, p::Int;
     method::Symbol=:two_step,
     panel_varnames::Union{Nothing, Vector{String}}=nothing,
-    slow_indices::Union{Nothing, AbstractVector{Int}}=nothing,
+    slow_indices::Union{Nothing, AbstractVector{<:Integer}}=nothing,
     n_draws::Int=5000,
     burnin::Int=1000,
     dates::Union{Nothing, AbstractVector}=nothing,
@@ -146,7 +146,8 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
 
     if method == :bayesian
         result = _estimate_favar_bayesian(Matrix{T}(X), Matrix{T}(Y_key), r, p,
-            n_draws, burnin, pvn, Y_key_indices, aug_varnames, rng; dates=dts)
+            n_draws, burnin, pvn, Y_key_indices, aug_varnames, rng;
+            dates=dts, slow_indices=slow_indices)
         return _with_manifest(result, capture_manifest(; seed=seed,
             settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                       "method" => "bayesian")))
@@ -254,16 +255,17 @@ end
 
 Estimate FAVAR where key variables are specified as column indices of X.
 """
-function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, p::Int;
+function estimate_favar(X::AbstractMatrix{T}, key_indices::AbstractVector{<:Integer}, r::Int, p::Int;
     kwargs...) where {T<:AbstractFloat}
 
     N = size(X, 2)
-    for idx in key_indices
+    key_idx_vec = collect(Int, key_indices)
+    for idx in key_idx_vec
         1 <= idx <= N || throw(ArgumentError(
             "Key variable index $idx is out of range [1, $N]"))
     end
 
-    Y_key = X[:, key_indices]
+    Y_key = X[:, key_idx_vec]
     # Pass panel_varnames if given in kwargs, and store key_indices
     result = estimate_favar(X, Y_key, r, p; kwargs...)
 
@@ -278,7 +280,7 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
             result.lambda_y_draws,
             result.X_panel,
             result.panel_varnames,
-            key_indices,
+            key_idx_vec,
             result.n_factors,
             result.n_key,
             result.n,
@@ -300,7 +302,7 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
         result.varnames,
         result.X_panel,
         result.panel_varnames,
-        key_indices,
+        key_idx_vec,
         result.n_factors,
         result.n_key,
         result.factors,
@@ -313,6 +315,9 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
         result.dates
     )
 end
+
+estimate_favar(X::AbstractMatrix, key_indices::AbstractVector{<:Integer}, r::Int, p::Int; kwargs...) =
+    estimate_favar(Float64.(X), key_indices, r, p; kwargs...)
 
 # Manual float fallback for two AbstractMatrix arguments
 # (@float_fallback only handles a single AbstractMatrix argument)
@@ -1060,24 +1065,43 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     n_draws::Int, burnin::Int, pvn::Vector{String},
     Y_key_indices::Vector{Int}, aug_varnames::Vector{String},
     rng::AbstractRNG=Random.default_rng();
-    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    dates::Union{Nothing,Vector{String}}=nothing,
+    slow_indices::Union{Nothing,AbstractVector{<:Integer}}=nothing) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
     n_key = size(Y_key, 2)
     n_var = r + n_key  # total VAR dimension
 
-    eff_burnin = burnin == 0 ? 200 : burnin
+    n_draws >= 1 || throw(ArgumentError("n_draws must be >= 1, got $n_draws"))
+    burnin >= 0 || throw(ArgumentError("burnin must be >= 0, got $burnin"))
+    eff_burnin = burnin
     total_iters = n_draws + eff_burnin
 
-    # --- Anchor rows for the BBE identification (see below) ---
-    # The anchors must be informational series, never the key variables themselves: pinning
-    # X_a = F_a would make a factor a noisy copy of a variable the VAR already contains.
-    anchor = setdiff(1:N, Y_key_indices)
-    length(anchor) >= r || throw(ArgumentError(
+    # --- Anchor rows & slow-moving restriction mask (BBE 2005, §IV) ---
+    # When slow_indices is supplied, anchors are drawn from the leading r non-key entries of
+    # slow_indices, and every non-key slow series enforces Λ_y[j, :] = 0 in every Gibbs sweep.
+    slow_mask = fill(false, N)
+    nonkey_pool = if slow_indices !== nothing
+        sidx = collect(Int, slow_indices)
+        all(i -> 1 <= i <= N, sidx) || throw(ArgumentError(
+            "slow_indices must be in [1, $N]"))
+        sidx_unique = unique(sidx)
+        sidx_nonkey = [i for i in sidx_unique if !(i in Y_key_indices)]
+        length(sidx_nonkey) >= r || throw(ArgumentError(
+            "slow_indices must contain at least r=$r non-key variables, got $(length(sidx_nonkey))"))
+        for i in sidx_nonkey
+            slow_mask[i] = true
+        end
+        sidx_nonkey
+    else
+        setdiff(1:N, Y_key_indices)
+    end
+    length(nonkey_pool) >= r || throw(ArgumentError(
         "Bayesian FAVAR needs at least r=$r panel columns that are not key variables to " *
-        "anchor the factors, but X has only $(length(anchor)) (N=$N, of which " *
+        "anchor the factors, but X has only $(length(nonkey_pool)) (N=$N, of which " *
         "$(length(Y_key_indices)) are key). Supply a larger panel or reduce r."))
-    anchor = anchor[1:r]
+    anchor = nonkey_pool[1:r]
+    has_extra_slow = any(slow_mask)
     anchor_pos = zeros(Int, N)          # panel row -> anchored factor index (0 = free row)
     for (i, a) in enumerate(anchor)
         anchor_pos[a] = i
@@ -1125,6 +1149,15 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     coef_init = Matrix{T}(robust_inv(W_init' * W_init)) * (W_init' * X_std)  # (r+n_key) x N
     Lambda_curr = Matrix{T}(permutedims(coef_init[1:r, :]))                  # N x r
     Lambda_y = Matrix{T}(permutedims(coef_init[(r+1):(r+n_key), :]))         # N x n_key
+    if has_extra_slow
+        FtF_init_inv = Matrix{T}(robust_inv(F_curr' * F_curr))
+        for j in 1:N
+            if slow_mask[j] && key_pos[j] == 0
+                Lambda_curr[j, :] = FtF_init_inv * (F_curr' * @view(X_std[:, j]))
+                Lambda_y[j, :] .= zero(T)
+            end
+        end
+    end
 
     # --- Step 3: BBE (2005, §IV) normalization: Λ[anchor, :] = I_r and Λ_y[anchor, :] = 0 ---
     # The likelihood pins down only the column space of Λ: any invertible r × r rotation G
@@ -1234,6 +1267,17 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
 
             L_WtW_inv = safe_cholesky(WtW_inv)
 
+            # Restricted slow-moving design F_curr alone for non-anchor j ∈ slow_indices
+            FtF_inv = has_extra_slow ? Matrix{T}(robust_inv(F_curr' * F_curr)) : Matrix{T}(undef, 0, 0)
+            if has_extra_slow
+                FtF_inv = T(0.5) * (FtF_inv + FtF_inv')
+                for i in 1:r
+                    FtF_inv[i, i] = max(FtF_inv[i, i], T(1e-10))
+                end
+            end
+            L_FtF_inv = has_extra_slow ? safe_cholesky(FtF_inv) : Matrix{T}(undef, 0, 0)
+            z_slow = has_extra_slow ? Vector{T}(undef, r) : T[]
+
             # Inverse-Gamma prior hyperparameters for measurement variances (BBE 2005 §IV)
             nu0_ig = T(3)
             s0_ig = T(0.01)
@@ -1259,6 +1303,22 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
                     alpha_a = Float64(T(0.5) * (nu0_ig + T(T_obs)))
                     beta_a = T(0.5) * (s0_ig + ssr_a)
                     sigma2_e[j] = clamp(beta_a / T(rand(rng, Gamma(alpha_a, 1.0))), T(1e-10), T(1e6))
+                    continue
+                end
+
+                if slow_mask[j]
+                    # Non-anchor slow-moving series: enforce Λ_y[j, :] = 0 and draw λ_j | F, X_j, σ²_j
+                    beta_slow = FtF_inv * (F_curr' * x_j)
+                    resid_slow = x_j - F_curr * beta_slow
+                    ssr_slow = dot(resid_slow, resid_slow)
+                    df_slow = max(T(T_obs - r), one(T))
+                    alpha_slow = Float64(T(0.5) * (nu0_ig + df_slow))
+                    beta_ig_s = T(0.5) * (s0_ig + ssr_slow)
+                    sigma2_j = clamp(beta_ig_s / T(rand(rng, Gamma(alpha_slow, 1.0))), T(1e-10), T(1e6))
+                    sigma2_e[j] = sigma2_j
+                    randn!(rng, z_slow)
+                    Lambda_curr[j, :] = beta_slow + sqrt(sigma2_j) * L_FtF_inv * z_slow
+                    Lambda_y[j, :] .= zero(T)
                     continue
                 end
 

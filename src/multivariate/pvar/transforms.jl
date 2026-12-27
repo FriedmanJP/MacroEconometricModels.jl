@@ -28,29 +28,105 @@ end
 # =============================================================================
 
 """
-    _panel_fod(Y::Matrix{T}) -> Matrix{T}
+    _panel_expand_calendar(Y_g, Xp_g, Xe_g, t_idx) -> (Y_cal, Xp_cal, Xe_cal, t_grid, has_gaps)
+
+Expand one entity's observed matrices onto a contiguous unit-step integer calendar lattice
+`t_min:t_max`, inserting `NaN` rows for missing interior periods so subsequent lags,
+first differences, forward orthogonal deviations, and GMM instrument blocks respect exact
+calendar spacing (`t - k`). Zero-copy pass-through when `t_idx` is already contiguous.
+"""
+function _panel_expand_calendar(Y_g::Matrix{T}, Xp_g::Matrix{T}, Xe_g::Matrix{T},
+                                t_idx::Vector{Int}) where {T<:AbstractFloat}
+    Ti = length(t_idx)
+    if Ti > 1 && !issorted(t_idx)
+        perm = sortperm(t_idx)
+        t_idx = t_idx[perm]
+        Y_g = Y_g[perm, :]
+        Xp_g = size(Xp_g, 2) > 0 ? Xp_g[perm, :] : Matrix{T}(undef, Ti, 0)
+        Xe_g = size(Xe_g, 2) > 0 ? Xe_g[perm, :] : Matrix{T}(undef, Ti, 0)
+    end
+    if Ti > 1
+        @inbounds for r in 2:Ti
+            t_idx[r] == t_idx[r - 1] && throw(ArgumentError(
+                "Duplicate calendar time_id $(t_idx[r]) within panel group."))
+        end
+    end
+    Ti == 0 && return Y_g, Xp_g, Xe_g, t_idx, false
+    t_min = t_idx[1]
+    t_max = t_idx[end]
+    T_span = t_max - t_min + 1
+    T_span == Ti && return Y_g, Xp_g, Xe_g, t_idx, false
+
+    m_dim = size(Y_g, 2)
+    n_pre = size(Xp_g, 2)
+    n_exo = size(Xe_g, 2)
+    Y_cal = fill(T(NaN), T_span, m_dim)
+    Xp_cal = n_pre > 0 ? fill(T(NaN), T_span, n_pre) : Matrix{T}(undef, T_span, 0)
+    Xe_cal = n_exo > 0 ? fill(T(NaN), T_span, n_exo) : Matrix{T}(undef, T_span, 0)
+    @inbounds for r in 1:Ti
+        pos = t_idx[r] - t_min + 1
+        for j in 1:m_dim
+            Y_cal[pos, j] = Y_g[r, j]
+        end
+        for j in 1:n_pre
+            Xp_cal[pos, j] = Xp_g[r, j]
+        end
+        for j in 1:n_exo
+            Xe_cal[pos, j] = Xe_g[r, j]
+        end
+    end
+    return Y_cal, Xp_cal, Xe_cal, collect(t_min:t_max), true
+end
+
+"""
+    _panel_fod(Y::Matrix{T}; valid_rows=nothing) -> Matrix{T}
 
 Forward orthogonal deviations (Helmert transform): removes fixed effects while
 preserving orthogonality of transformed errors (Arellano & Bover, 1995).
 
-For t = 1, ..., T-1:
-    z_t = √(s/(s+1)) * (y_t - ȳ_{t+1:T})
+For observed row `t` with `s` finite future observations in `(t+1):T`:
+    z_t = √(s/(s+1)) * (y_t - ȳ_{future})
 
-where s = T - t. Returns (T-1) × m matrix.
+Missing/gapped rows (marked `false` in `valid_rows` or containing non-finite entries) are
+excluded from future averages and assigned `NaN` in the output. Returns `(T-1) × m` matrix.
 """
-function _panel_fod(Y::Matrix{T}) where {T<:AbstractFloat}
+function _panel_fod(Y::Matrix{T};
+                    valid_rows::Union{Nothing,AbstractVector{Bool}}=nothing) where {T<:AbstractFloat}
     Ti, m_dim = size(Y)
-    Z = Matrix{T}(undef, Ti - 1, m_dim)
-    @inbounds for t in 1:(Ti-1)
-        s = Ti - t
+    Z = fill(T(NaN), max(Ti - 1, 0), m_dim)
+    Ti <= 1 && return Z
+    vrows = valid_rows === nothing ?
+            Bool[all(isfinite, @view Y[t, :]) for t in 1:Ti] :
+            valid_rows
+    if all(vrows)
+        @inbounds for t in 1:(Ti - 1)
+            s = Ti - t
+            scale = sqrt(T(s) / T(s + 1))
+            for j in 1:m_dim
+                fwd_mean = zero(T)
+                for tt in (t + 1):Ti
+                    fwd_mean += Y[tt, j]
+                end
+                fwd_mean /= s
+                Z[t, j] = scale * (Y[t, j] - fwd_mean)
+            end
+        end
+        return Z
+    end
+    @inbounds for t in 1:(Ti - 1)
+        vrows[t] || continue
+        s = 0
+        for tt in (t + 1):Ti
+            vrows[tt] && (s += 1)
+        end
+        s == 0 && continue
         scale = sqrt(T(s) / T(s + 1))
         for j in 1:m_dim
-            fwd_mean = zero(T)
-            for tt in (t+1):Ti
-                fwd_mean += Y[tt, j]
+            fwd_sum = zero(T)
+            for tt in (t + 1):Ti
+                vrows[tt] && (fwd_sum += Y[tt, j])
             end
-            fwd_mean /= s
-            Z[t, j] = scale * (Y[t, j] - fwd_mean)
+            Z[t, j] = scale * (Y[t, j] - fwd_sum / T(s))
         end
     end
     Z

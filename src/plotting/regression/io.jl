@@ -12,7 +12,7 @@
 Bar chart of per-sector gross-output losses from hypothetical extraction.
 """
 function plot_result(r::ExtractionResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_extract")
     labs = ["sector $(i)" for i in 1:length(r.sector_loss)]
     rows = [Pair{String,String}["x" => _json(labs[i]), "Loss" => _json(r.sector_loss[i])]
@@ -38,7 +38,7 @@ end
 Bar chart of sectoral price changes ``Δp`` from the cost-push price model.
 """
 function plot_result(r::PriceModelResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_price")
     rows = [Pair{String,String}["x" => _json(r.sectors[i]), "Δp" => _json(r.dp[i])]
             for i in 1:length(r.dp)]
@@ -63,7 +63,7 @@ end
 Bar chart of per-sector impacts from a final-demand scenario.
 """
 function plot_result(r::ImpactResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_impact")
     rows = [Pair{String,String}["x" => _json(r.sectors[i]),
                                 "Impact" => _json(r.by_sector[i])]
@@ -89,7 +89,7 @@ end
 Bar chart of Domar weights from network statistics.
 """
 function plot_result(r::NetworkStatsResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_network")
     rows = [Pair{String,String}["x" => _json(r.sectors[i]),
                                 "Domar" => _json(r.domar[i])]
@@ -114,7 +114,7 @@ end
 
 Bar chart of sectoral multipliers.
 """
-function plot_result(m::IOMultipliers; title::String="", save_path::Union{String,Nothing}=nothing)
+function plot_result(m::IOMultipliers; title::String="", save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_mult")
     rows = [Pair{String,String}["x" => _json(m.sectors[i]), "Multiplier" => _json(m.values[i])]
             for i in 1:length(m.values)]
@@ -204,7 +204,7 @@ Bar chart of real-sector log output changes `dlog x` from an exact B&F
 counterfactual.
 """
 function plot_result(eq::BFEquilibrium; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_eq")
     rows = [Pair{String,String}["x" => _json(eq.sectors[i]),
                                 "dlog x" => _json(eq.dlog_x[i])]
@@ -231,7 +231,7 @@ Bar chart of base Domar weights on real-sector outer nodes. With wedges, plots
 cost-based (`λ̃`) and revenue-based (`λ`) side by side.
 """
 function plot_result(net::ProductionNetwork; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_net")
     λ = [net.lambda[g] for g in net.outer_nodes]
     λr = [net.lambda_rev[g] for g in net.outer_nodes]
@@ -275,7 +275,7 @@ end
 Bar chart of cost-based vs revenue-based Domar weights from a wedge decomposition.
 """
 function plot_result(w::BFWedgeDecomp; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_wedge")
     rows = [Pair{String,String}["x" => _json(w.sectors[i]),
                                 "Cost-based λ̃" => _json(w.lambda_cost[i]),
@@ -308,7 +308,7 @@ second-order Harberger term. Includes `First-order` when that term is
 nonzero (`:observed`).
 """
 function plot_result(m::BFMisallocation; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_misalloc")
     show_fo = abs(m.first_order) > 1e-14
     row = Pair{String,String}["x" => _json("L"),
@@ -346,7 +346,7 @@ Bar chart of Hulten first-order (Domar) elasticities from a generalized local
 B&F approximation.
 """
 function plot_result(bf::BFLocal; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_local")
     rows = [Pair{String,String}["x" => _json(bf.sectors[i]),
                                 "Hulten" => _json(bf.first_order[i])]
@@ -372,7 +372,7 @@ end
 Heatmap of real-sector price incidence ``∂ log p_i / ∂ log A_j``.
 """
 function plot_result(e::BFElasticities; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_elast")
     secs = e.sectors
     n = length(secs)
@@ -401,7 +401,7 @@ Three-series line chart of exact ``Δ log Y``, Hulten, and second-order Taylor
 along a one-sector productivity shock grid (the signature B&F concavity figure).
 """
 function plot_result(sc::BFShockCurve; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_bf_shock")
     rows = [Pair{String,String}[
                 "x" => _json(sc.shocks[i]),
@@ -436,7 +436,7 @@ end
 Grouped bar chart of KWW (2014) DVA / RDV / FVA / PDC components of gross exports.
 """
 function plot_result(ed::ExportDecomposition; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_kww")
     labs = ["DVA", "RDV", "FVA", "PDC"]
     vals = [ed.dva, ed.rdv, ed.fva, ed.pdc]
@@ -462,7 +462,7 @@ end
 Bar chart of sectoral foreign content in exports (HIY / KWW VS).
 """
 function plot_result(vs::VerticalSpecialization; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_vs")
     labs = ["sector $(i)" for i in 1:length(vs.by_sector)]
     rows = [Pair{String,String}["x" => _json(labs[i]),
@@ -491,7 +491,7 @@ components `c1..cn` of `total` (one bar per component, stacked by factor in
 `r.factors`).
 """
 function plot_result(r::SDAResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_sda")
     facs = isempty(r.factors) ? sort(collect(keys(r.effects))) : collect(r.factors)
     n = length(r.total)
@@ -533,7 +533,7 @@ end
 Heatmap of the balanced matrix ``X``.
 """
 function plot_result(r::RASResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_ras")
     m, n = size(r.X)
     row_labs = [string(i) for i in 1:m]
@@ -568,7 +568,7 @@ Grouped bar of production-based vs consumption-based totals by region (first
 stressor row).
 """
 function plot_result(fp::RegionalFootprintResult; title::String="",
-                     save_path::Union{String,Nothing}=nothing)
+                     save_path::Union{AbstractString,Nothing}=nothing)
 
     id = _next_plot_id("io_rfp")
     s = 1                                          # first stressor
@@ -592,6 +592,108 @@ function plot_result(fp::RegionalFootprintResult; title::String="",
     sub = "$(fp.name) — stressor: $(fp.stressors[s]) (production vs consumption)"
     panel = _PanelSpec(id, "", js)
     p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(io::IOData; view=:flows, title="", save_path=nothing) -> PlotOutput
+
+Visualize an input-output table ([`IOData`](@ref)):
+- `:flows` (default) — sequential heatmap of intermediate transactions `Z`.
+- `:output` — horizontal bar chart of sectoral gross output `x`.
+"""
+function plot_result(io::IOData; view::Symbol=:flows, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
+    view in (:flows, :output) ||
+        throw(ArgumentError("Unknown view :$view for IOData; use :flows or :output"))
+    secs = io.sectors
+    n = length(secs)
+    if view === :flows
+        id = _next_plot_id("io_data_z")
+        rows = [Pair{String,String}["x" => _json(secs[j]), "y" => _json(secs[i]),
+                                    "v" => _json(io.Z[i, j])]
+                for i in 1:n for j in 1:n]
+        mx = maximum(io.Z; init=0.0)
+        mx = mx > 0 ? float(mx) : 1.0
+        mn = minimum(io.Z; init=0.0)
+        hscale = mn >= 0 ? :sequential : :diverging
+        cdom = mn >= 0 ? [0.0, mx] : [-max(abs(float(mn)), mx), max(abs(float(mn)), mx)]
+        js = _render_heatmap_js(id, _json_array_of_objects(rows), _json(secs), _json(secs);
+                                xlabel="using sector", ylabel="supplying sector",
+                                scale=hscale, color_domain=cdom)
+        fttl = isempty(title) ? "Input-Output Intermediate Flows (Z)" : title
+        sub = "$(n) sectors, $(length(io.regions)) region(s), unit=$(io.unit)"
+    else
+        id = _next_plot_id("io_data_x")
+        rows = [Pair{String,String}["x" => _json(secs[i]), "Output" => _json(io.x[i])]
+                for i in 1:n]
+        s_json = _series_json(["Gross output"], [_PLOT_SERIES[1]]; keys=["Output"])
+        js = _render_bar_js(id, _json_array_of_objects(rows), s_json;
+                            mode="grouped", orientation="h",
+                            xlabel="Gross output ($(io.unit))", ylabel="")
+        fttl = isempty(title) ? "Input-Output Gross Output" : title
+        sub = "$(n) sectors, $(length(io.regions)) region(s)"
+    end
+    p = _make_plot([_PanelSpec(id, "", js)]; title=fttl, subtitle=sub, ncols=1,
+                   profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(m::GhoshModel; title="", save_path=nothing) -> PlotOutput
+
+Heatmap of the Ghosh supply-side inverse matrix `G`.
+"""
+function plot_result(m::GhoshModel; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
+    id = _next_plot_id("io_ghosh")
+    secs = m.io.sectors
+    n = length(secs)
+    rows = [Pair{String,String}["x" => _json(secs[j]), "y" => _json(secs[i]),
+                                "v" => _json(m.G[i, j])]
+            for i in 1:n for j in 1:n]
+    mx = maximum(m.G; init=0.0)
+    mx = mx > 0 ? float(mx) : 1.0
+    js = _render_heatmap_js(id, _json_array_of_objects(rows), _json(secs), _json(secs);
+                            xlabel="using sector", ylabel="supplying sector",
+                            scale=:sequential, color_domain=[0.0, mx])
+    fttl = isempty(title) ? "Ghosh inverse" : title
+    sub = "Supply-side direct & indirect allocation requirements (n = $(n) sectors)"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=fttl, subtitle=sub, ncols=1,
+                   profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(fp::FootprintResult; view=:by_sector, title="", save_path=nothing) -> PlotOutput
+
+Horizontal bar chart of consumption-based environmental footprints
+([`FootprintResult`](@ref)) for the first stressor:
+- `:by_sector` (default) — footprint by supplying sector (`fp.by_sector`).
+- `:by_fd` — footprint by final-demand category (`fp.total`).
+"""
+function plot_result(fp::FootprintResult; view::Symbol=:by_sector, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
+    view in (:by_sector, :by_fd) ||
+        throw(ArgumentError("Unknown view :$view for FootprintResult; use :by_sector or :by_fd"))
+    id = _next_plot_id("io_fp")
+    s = 1
+    vals = view === :by_sector ? @view(fp.by_sector[s, :]) : @view(fp.total[s, :])
+    lbl_prefix = view === :by_sector ? "sector" : "fd"
+    labs = ["$(lbl_prefix) $(i)" for i in eachindex(vals)]
+    rows = [Pair{String,String}["x" => _json(labs[i]), "Footprint" => _json(vals[i])]
+            for i in eachindex(vals)]
+    s_json = _series_json([fp.stressors[s]], [_PLOT_SERIES[1]]; keys=["Footprint"])
+    js = _render_bar_js(id, _json_array_of_objects(rows), s_json;
+                        mode="grouped", orientation="h",
+                        xlabel=fp.stressors[s], ylabel="")
+    fttl = isempty(title) ? "Consumption-Based Footprint" : title
+    sub = "$(fp.name) — stressor: $(fp.stressors[s]) ($(view))"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=fttl, subtitle=sub, ncols=1,
+                   profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

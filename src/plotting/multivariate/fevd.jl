@@ -20,9 +20,9 @@ Plot forecast error variance decomposition as stacked area charts.
 `f.proportions` is n_vars × n_shocks × H.
 """
 function plot_result(f::FEVD{T};
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n_vars, n_shocks, H = size(f.proportions)
 
     # C3: var accepts Int or variable name, bounds-checked via _resolve_var.
@@ -70,10 +70,10 @@ that was previously discarded (audit M23). `stat` selects the central line:
   `f.quantile_levels`, else an `ArgumentError`).
 """
 function plot_result(f::BayesianFEVD{T};
-                     var::Union{Int,String,Nothing}=nothing,
-                     shock::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      stat::Symbol=:mean, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     stat in (:mean, :median) ||
         throw(ArgumentError("stat must be :mean or :median, got :$stat"))
     H = f.horizon
@@ -130,17 +130,17 @@ Plot LP-FEVD (Gorodnichenko & Lee 2019).
 `f.proportions` and `f.bias_corrected` are `n_vars × n_shocks × H`.
 
 # Keyword Arguments
-- `var::Union{Int,String,Nothing}=nothing`: optional single response variable selector (`nothing` plots all).
+- `var::Union{Integer,AbstractString,Symbol,Nothing}=nothing`: optional single response variable selector (`nothing` plots all).
 - `bias_corrected::Bool=true`: when `true` and `f.bias_correction` is available, plot
   bias-corrected variance shares (`f.bias_corrected`) instead of raw `f.proportions`.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(f::LPFEVD{T};
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      bias_corrected::Bool=true, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     source = bias_corrected && f.bias_correction ? f.bias_corrected : f.proportions
     n_vars, n_shocks, H = size(source)
 

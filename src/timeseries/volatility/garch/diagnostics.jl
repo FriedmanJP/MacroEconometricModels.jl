@@ -14,7 +14,7 @@ News impact curve for GARCH-family models.
 Compute the news impact curve: how a shock εₜ₋₁ maps to σ²ₜ, holding all else at unconditional values.
 
 # Arguments
-- `m::AbstractVolatilityModel`: Fitted volatility model (`GARCHModel`, `GJRGARCHModel`,
+- `m::AbstractVolatilityModel`: Fitted volatility model (`ARCHModel`, `GARCHModel`, `GJRGARCHModel`,
   `EGARCHModel`, `IGARCHModel`, `CGARCHModel`, `APARCHModel`, `FIGARCHModel`, or `FIEGARCHModel`).
 
 # Keyword Arguments
@@ -38,6 +38,24 @@ function news_impact_curve(m::GARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0),
     end
     for j in 1:m.p
         base += m.beta[j] * h_bar
+    end
+
+    variance = map(shocks) do e
+        max(base + m.alpha[1] * e^2, eps(T))
+    end
+
+    (shocks=shocks, variance=variance)
+end
+
+function news_impact_curve(m::ARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
+    uv = unconditional_variance(m)
+    h_bar = isfinite(uv) ? uv : var(m.y)
+    sigma = sqrt(h_bar)
+    shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
+
+    base = m.omega
+    for i in 2:m.q
+        base += m.alpha[i] * h_bar
     end
 
     variance = map(shocks) do e

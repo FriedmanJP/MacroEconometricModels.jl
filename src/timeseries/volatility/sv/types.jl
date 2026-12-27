@@ -83,6 +83,12 @@ function persistence(m::SVModel{T}) where {T}
     mean(m.phi_post)
 end
 
+function halflife(m::SVModel{T}) where {T}
+    p = persistence(m)
+    (p <= zero(p) || p >= one(p)) && return T(Inf)
+    return log(T(0.5)) / log(p)
+end
+
 function unconditional_variance(m::SVModel{T}) where {T}
     mu = mean(m.mu_post)
     phi = mean(m.phi_post)
@@ -204,7 +210,8 @@ test_sign_bias(m::SVModel) = test_sign_bias(residuals(m))
 function test_arch_lm(m::SVModel, q::Int=5)
     q < 1 && throw(ArgumentError("Number of lags q must be ≥ 1"))
     z = residuals(m)
-    length(z) < q + 2 && throw(ArgumentError("Need at least q+2 observations"))
+    length(z) < 2 * q + 2 && throw(ArgumentError(
+        "Need at least 2q + 2 = $(2 * q + 2) observations for ARCH-LM($q) (got n=$(length(z)); n_eff = n - q must exceed q + 1)"))
     _arch_lm_core(z .^ 2, q)
 end
 

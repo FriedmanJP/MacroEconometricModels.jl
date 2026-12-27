@@ -722,4 +722,31 @@ using MacroEconometricModels
         end
     end
 
+    @testset "EMP-102: Float32 precision preservation (:two_step, :em, standardize=false)" begin
+        rng = Xoshiro(812)
+        X64 = dgp_dynamic_factors(rng; A=[0.6 0.0; 0.0 0.5], N=8, T=100, idio_sd=0.3).X
+        X32 = Float32.(X64)
+
+        m32_ts = estimate_dynamic_factors(X32, 2, 1; method=:two_step)
+        @test m32_ts isa DynamicFactorModel{Float32}
+        @test eltype(m32_ts.factor_residuals) === Float32
+        @test eltype(m32_ts.Sigma_eta) === Float32
+        @test typeof(m32_ts.loglik) === Float32
+        m64_ts = estimate_dynamic_factors(X64, 2, 1; method=:two_step)
+        @test isapprox(Float64(m32_ts.loglik), m64_ts.loglik; rtol=1e-3)
+
+        m32_raw = estimate_dynamic_factors(X32 .+ 5.0f0, 2, 1; method=:two_step, standardize=false)
+        @test m32_raw isa DynamicFactorModel{Float32}
+        @test isfinite(m32_raw.loglik)
+
+        m32_em = estimate_dynamic_factors(X32, 2, 1; method=:em, max_iter=5, tol=1e-4)
+        @test m32_em isa DynamicFactorModel{Float32}
+        @test typeof(m32_em.loglik) === Float32
+        @test isfinite(m32_em.loglik)
+
+        sel32 = select_dynamic_factors(X32, 2, 2; method=:two_step)
+        @test eltype(sel32.AIC) === Float32
+        @test eltype(sel32.BIC) === Float32
+    end
+
 end

@@ -152,7 +152,7 @@ confidence level `conf_level` (default `0.68`, `DEFAULT_CI_MACRO`) (`theta`/`the
 with a zero reference line.
 """
 function plot_result(m::PMGModel{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pmg_coef", m.xnames, m.theta, m.theta_se;
@@ -163,6 +163,7 @@ function plot_result(m::PMGModel{T};
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # Ordered logit / probit
@@ -178,7 +179,7 @@ scale, so they get their own panel rather than sharing the coefficient axis.
 Confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`) applies to both panels.
 """
 function plot_result(m::OrderedModel{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     K = length(m.beta)
     z = _conf_z(conf_level)
@@ -209,8 +210,8 @@ categories) is given, only that outcome's panel is drawn (plotrule C3).
 Whiskers are `β ± z·SE` at confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`).
 """
 function plot_result(m::MultinomialLogitModel{T};
-                     category::Union{Int,String,Nothing}=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     category::Union{Integer,AbstractString,Symbol,Nothing}=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     K, Jm1 = size(m.beta)
@@ -237,27 +238,27 @@ end
 
 """
     plot_result(me::MultinomialMarginalEffects; category=nothing, ncols=0, title="",
-                save_path=nothing, conf_level=DEFAULT_CI_MICRO)
+                save_path=nothing, conf_level=nothing)
 
-Per-outcome average-marginal-effect facets from `effects` (K × J, base = column 1),
-one panel per non-base category. When `me.se === nothing` the whiskers collapse to
+Per-outcome average-marginal-effect facets from `effects` (K × J), one panel per
+category (including category 1). When `me.se === nothing` the whiskers collapse to
 the point (no fabricated CI) and the subtitle says so (plotrule C6). `category`
-selects one non-base outcome by Int index or label. Whiskers are `effect ± z·SE`
-at confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`).
+selects one outcome by 1-based `Integer` index, `Symbol`, or label. Whiskers are
+`effect ± z·SE` at confidence level `conf_level` (default `nothing` uses
+`default_ci_level(me)` / `me.conf_level`).
 """
 function plot_result(me::MultinomialMarginalEffects{T};
-                     category::Union{Int,String,Nothing}=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing,
-                     conf_level::Real=DEFAULT_CI_MICRO) where {T}
-    z = _conf_z(conf_level)
+                     category::Union{Integer,AbstractString,Symbol,Nothing}=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
+                     conf_level::Union{Real,Nothing}=nothing) where {T}
+    lv = conf_level === nothing ? Float64(me.conf_level) : _validate_conf_level(conf_level)
+    z = _conf_z(lv)
     K, J = size(me.effects)
-    nonbase = String[string(me.categories[j]) for j in 2:J]
-    base = string(me.categories[1])
+    cats = String[string(me.categories[j]) for j in 1:J]
     has_se = me.se !== nothing
-    sel = category === nothing ? collect(1:(J - 1)) : [_resolve_category(category, nonbase)]
+    sel = category === nothing ? collect(1:J) : [_resolve_category(category, cats)]
     panels = _PanelSpec[]
-    for c in sel
-        j = c + 1                       # column into effects/se (skip base col 1)
+    for j in sel
         id = _next_plot_id("mme_coef")
         eff = me.effects[:, j]
         if has_se
@@ -269,7 +270,7 @@ function plot_result(me::MultinomialMarginalEffects{T};
             sub = " — SE unavailable, points only"
         end
         js = _render_coef_plot_js(id, data_json; ref_value=0, xlabel="dy/dx", ylabel="")
-        push!(panels, _PanelSpec(id, "$(nonbase[c]) (vs $base)$sub", js))
+        push!(panels, _PanelSpec(id, "Pr(y = $(cats[j])) ($(_ci_pct(lv))% CI)$sub", js))
     end
     ftitle = isempty(title) ? "Multinomial Marginal Effects" : title
     p = _make_plot(panels; title=ftitle, ncols=ncols, profile=:cross_section)
@@ -307,14 +308,17 @@ function plot_result(r::OddsRatio{T};
         exp.(log.(max.(r.or, eps(T))) .+ z .* se_log)
     end
     data_json = _coef_ci_json(r.varnames, r.or, ci_lo, ci_hi)
+    xlab = (occursin("IRR", uppercase(r.ratio_label)) || occursin("INCIDENCE", uppercase(r.title))) ?
+           "Incidence rate ratio (log scale)" : "Odds ratio (log scale)"
     js = _render_coef_plot_js(id, data_json; logx=true, ref_value=1,
-                              xlabel="Odds ratio (log scale)", ylabel="")
+                              xlabel=xlab, ylabel="")
     panel = _PanelSpec(id, "$(r.title) ($(_ci_pct(lv))% CI, ref = 1)", js)
     ftitle = isempty(title) ? r.title : title
     p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # Heckman selection — two-equation view
@@ -332,7 +336,7 @@ Coefficient plot for one equation of the Heckman selection model:
 """
 function plot_result(m::HeckmanModel{T};
                      view::Symbol=:outcome, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     if view === :outcome
@@ -351,6 +355,7 @@ function plot_result(m::HeckmanModel{T};
     p
 end
 
+
 # =============================================================================
 # Tobit / truncated / cointegrating regression — single coefficient panels
 # =============================================================================
@@ -362,7 +367,7 @@ Horizontal coefficient plot of the Tobit slopes `β ± z·SE` at confidence leve
 `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`); intercept omitted.
 """
 function plot_result(m::TobitModel{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     # vcov_mat is (k+1)×(k+1) with σ last — take the β block only.
     z = _conf_z(conf_level)
@@ -375,6 +380,7 @@ function plot_result(m::TobitModel{T};
     p
 end
 
+
 """
     plot_result(m::TruncRegModel; title="", save_path=nothing, conf_level=DEFAULT_CI_MICRO)
 
@@ -382,7 +388,7 @@ Horizontal coefficient plot of the truncated-regression slopes `β ± z·SE` at
 confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`).
 """
 function plot_result(m::TruncRegModel{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     # vcov_mat is (k+1)×(k+1) with σ last — take the β block only.
     z = _conf_z(conf_level)
@@ -395,6 +401,7 @@ function plot_result(m::TruncRegModel{T};
     p
 end
 
+
 """
     plot_result(m::CointRegModel; title="", save_path=nothing, conf_level=DEFAULT_CI_MACRO)
 
@@ -403,7 +410,7 @@ Horizontal coefficient plot of the cointegrating-regression coefficients
 `diag(vcov)`); intercept/trend rows omitted.
 """
 function plot_result(m::CointRegModel{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("cr_coef", m.varnames, m.coef, _diag_se(m.vcov);
@@ -414,6 +421,7 @@ function plot_result(m::CointRegModel{T};
     p
 end
 
+
 # =============================================================================
 # SUR / 3SLS — one coefficient panel per equation
 # =============================================================================
@@ -422,7 +430,7 @@ end
 function _system_coef_plot(eqnames::Vector{String}, varnames::Vector{Vector{String}},
                            betas::Vector{Vector{T}}, ses::Vector{Vector{T}},
                            nobs_val::Int, label::String, title::String,
-                           save_path::Union{String,Nothing}, ncols::Int,
+                           save_path::Union{AbstractString,Nothing}, ncols::Int,
                            conf_level::Real=DEFAULT_CI_MICRO) where {T}
     panels = _PanelSpec[]
     for j in eachindex(eqnames)
@@ -447,7 +455,7 @@ per-equation Student-``t`` critical values at confidence level `conf_level`
 (default `0.90`, `DEFAULT_CI_MICRO`), matching `report()` and `confint()`.
 """
 plot_result(m::SURModel{T}; ncols::Int=0, title::String="",
-            save_path::Union{String,Nothing}=nothing,
+            save_path::Union{AbstractString,Nothing}=nothing,
             conf_level::Real=DEFAULT_CI_MICRO) where {T} =
     _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses, m.nobs,
                       "SUR System Coefficients", title, save_path, ncols, conf_level)
@@ -460,7 +468,7 @@ Whiskers use per-equation Student-``t`` critical values at confidence level `con
 (default `0.90`, `DEFAULT_CI_MICRO`), matching `report()` and `confint()`.
 """
 plot_result(m::ThreeSLSModel{T}; ncols::Int=0, title::String="",
-            save_path::Union{String,Nothing}=nothing,
+            save_path::Union{AbstractString,Nothing}=nothing,
             conf_level::Real=DEFAULT_CI_MICRO) where {T} =
     _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses, m.nobs,
                       "3SLS System Coefficients", title, save_path, ncols, conf_level)
@@ -478,7 +486,7 @@ Panel logit coefficients as a horizontal dot-and-whisker plot
 pseudo-R² are stated in the panel subtitle.
 """
 function plot_result(m::PanelLogitModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("plogit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
@@ -489,6 +497,7 @@ function plot_result(m::PanelLogitModel{T}; title::String="",
     p
 end
 
+
 """
     plot_result(m::PanelProbitModel; title="", save_path=nothing, conf_level=DEFAULT_CI_MICRO)
 
@@ -498,7 +507,7 @@ reference line. Estimation method and pseudo-R² are stated in the panel
 subtitle.
 """
 function plot_result(m::PanelProbitModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pprobit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
@@ -509,6 +518,7 @@ function plot_result(m::PanelProbitModel{T}; title::String="",
     p
 end
 
+
 """
     plot_result(m::PanelCointRegModel; title="", save_path=nothing, conf_level=DEFAULT_CI_MACRO)
 
@@ -518,7 +528,7 @@ stored `se`), with a zero reference line. Method, pooling, and cross-section
 size are stated in the panel subtitle.
 """
 function plot_result(m::PanelCointRegModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pcreg_coef", m.varnames, m.coef, m.se;
@@ -529,6 +539,7 @@ function plot_result(m::PanelCointRegModel{T}; title::String="",
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
 
 # =============================================================================
 # Discrete-Choice Rational Inattention (#923)
@@ -592,7 +603,7 @@ Unknown `view` throws `ArgumentError`.
 function plot_result(sol::RIDiscreteChoiceSolution{T};
                      view::Symbol=:choice_curves,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :choice_curves
         panels = [_ri_dc_cond_panel(sol), _ri_dc_kkt_panel(sol)]
         ftitle = isempty(title) ? "RI Discrete-Choice Policy & Consideration Set" : title
@@ -616,7 +627,7 @@ IIA violations under menu expansion.
 """
 function plot_result(d::RIIIADiagnostic{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     J = length(d.base_solution.uncond_probs)
     alt_names = String["Alt $j" for j in 1:J]
     p_base = d.base_solution.uncond_probs[1:J]
@@ -647,7 +658,7 @@ and a zero reference line.
 function plot_result(m::RILogitModel{T};
                      conf_level::Real=DEFAULT_CI_MICRO,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     z = _conf_z(conf_level)
     names = vcat(m.varnames, ["omega"])
     est = vcat(m.beta, [m.omega])
@@ -658,4 +669,70 @@ function plot_result(m::RILogitModel{T};
     p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
+end
+
+# =============================================================================
+# Count & LDV specification tests: DispersionTest, BrantTestResult, HausmanIIAResult
+# =============================================================================
+
+"""
+    plot_result(r::DispersionTest; alpha=0.05, title="", save_path=nothing)
+
+Plot Cameron–Trivedi overdispersion test p-values (NB2 and NB1) against significance
+level `alpha` (default `0.05`).
+"""
+function plot_result(r::DispersionTest{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    labels = ["NB2 (var=μ+αμ²)", "NB1 (var=μ+αμ)"]
+    pvs = Float64[r.nb2.p_value, r.nb1.p_value]
+    sub = "α̂_NB2=$(_fmt(r.nb2.alpha; digits=3)) (t=$(_fmt(r.nb2.t_stat; digits=2))), " *
+          "α̂_NB1=$(_fmt(r.nb1.alpha; digits=3)) (t=$(_fmt(r.nb1.t_stat; digits=2))), n=$(r.n)"
+    _pvalue_bar_plot("dispersion", labels, pvs, "Overdispersion Test", sub;
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::BrantTestResult; alpha=0.05, title="", save_path=nothing)
+
+Plot the Brant parallel-regression test for ordered logit/probit models
+([`BrantTestResult`](@ref)): omnibus statistic versus χ²(df) 1/5/10% critical values.
+"""
+function plot_result(r::BrantTestResult{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if r.df >= 1 && isfinite(r.statistic)
+        _chisq_bar_plot("brant", "Brant χ²", r.statistic, r.df,
+            "Brant Parallel-Regression Test",
+            "df=$(r.df), p=$(_format_pvalue(r.pvalue))";
+            title=title, save_path=save_path, alpha=alpha)
+    else
+        _pvalue_bar_plot("brant", ["Brant omnibus"], [Float64(r.pvalue)],
+            "Brant Parallel-Regression Test",
+            "χ²=$(_fmt(r.statistic; digits=3)), df=$(r.df)";
+            title=title, save_path=save_path, alpha=alpha)
+    end
+end
+
+"""
+    plot_result(r::HausmanIIAResult; alpha=0.05, title="", save_path=nothing)
+
+Plot the Hausman–McFadden IIA test for multinomial logit models
+([`HausmanIIAResult`](@ref)): statistic versus χ²(df) 1/5/10% critical values (or
+p-value bar when `df <= 0` or statistic is non-finite).
+"""
+function plot_result(r::HausmanIIAResult{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if r.df >= 1 && isfinite(r.statistic) && r.statistic >= 0
+        _chisq_bar_plot("hausman_iia", "Hausman–McFadden χ²", r.statistic, r.df,
+            "Hausman–McFadden IIA Test",
+            "omitted=$(r.omitted_category), df=$(r.df), p=$(_format_pvalue(r.pvalue))";
+            title=title, save_path=save_path, alpha=alpha)
+    else
+        _pvalue_bar_plot("hausman_iia", ["IIA test"], [Float64(r.pvalue)],
+            "Hausman–McFadden IIA Test",
+            "omitted=$(r.omitted_category), χ²=$(_fmt(r.statistic; digits=3)), df=$(r.df)";
+            title=title, save_path=save_path, alpha=alpha)
+    end
 end

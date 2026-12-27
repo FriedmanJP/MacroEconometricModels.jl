@@ -75,7 +75,7 @@ using Logging
 
         # Full horizon match against true_var_irf on 3-var non-identity B0 system
         slp3 = estimate_structural_lp(Y_var3, 10; method=:cholesky, lags=2)
-        truth3 = true_var_irf(A3, B0_3, 10)  # (11, 3, 3) covering h = 0:10
+        truth3 = true_var_irf(A3, B0_3, 11)  # (11, 3, 3) covering h = 0:10
         var_ir3 = irf(slp3.var_model, 11; method=:cholesky).values
         @test size(slp3.irf.values) == (11, 3, 3)
         @test maximum(abs, slp3.irf.values - truth3) < 0.12
@@ -149,9 +149,11 @@ using Logging
         @test slp_wh.lags == 2 && slp_wh.var_model.p == 4
         @test all(slp_wh.se .> 0)
 
-        # Float32 promotion & large horizon decay
+        # Float32 precision preservation & parity (EMP-070 / EMP-102) + large horizon decay
         slp_f32 = estimate_structural_lp(Float32.(Y_med), 5; method=:cholesky, lags=2)
-        @test slp_f32 isa StructuralLP{Float64}
+        slp_f64 = estimate_structural_lp(Y_med, 5; method=:cholesky, lags=2)
+        @test slp_f32 isa StructuralLP{Float32}
+        @test slp_f32.irf.values ≈ Float32.(slp_f64.irf.values) atol=1f-4
 
         slp_big = estimate_structural_lp(Y_med, 30; method=:cholesky, lags=2)
         @test size(slp_big.irf.values) == (31, 3, 3)

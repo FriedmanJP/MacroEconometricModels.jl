@@ -6655,6 +6655,175 @@ title = "Risk Matters: The Real Effects of Volatility Shocks"
 volume = "101"
 year = 2011
 
+[references.andrews_stock_sun2019]
+authors = "Andrews, Isaiah and Stock, James H. and Sun, Liyang"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Annual Review of Economics"
+pages = "727--753"
+publisher = ""
+title = "Weak Instruments in Instrumental Variables Regression: Theory and Practice"
+volume = "11"
+year = 2019
+
+[references.bartlett1955]
+authors = "Bartlett, Maurice S."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "An Introduction to Stochastic Processes"
+volume = ""
+year = 1955
+
+[references.becker_enders_lee2006]
+authors = "Becker, Ralf and Enders, Walter and Lee, Junsoo"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Time Series Analysis"
+pages = "381--409"
+publisher = ""
+title = "A Stationarity Test in the Presence of an Unknown Number of Smooth Breaks"
+volume = "27"
+year = 2006
+
+[references.box_pierce1970]
+authors = "Box, George E. P. and Pierce, David A."
+doi = "10.1080/01621459.1970.10481180"
+entry_type = "article"
+isbn = ""
+issue = "332"
+journal = "Journal of the American Statistical Association"
+pages = "1509--1526"
+publisher = ""
+title = "Distribution of Residual Autocorrelations in Autoregressive-Integrated Moving Average Time Series Models"
+volume = "65"
+year = 1970
+
+[references.durbin_watson1950]
+authors = "Durbin, James and Watson, Geoffrey S."
+doi = "10.1093/biomet/37.3-4.409"
+entry_type = "article"
+isbn = ""
+issue = "3-4"
+journal = "Biometrika"
+pages = "409--428"
+publisher = ""
+title = "Testing for Serial Correlation in Least Squares Regression. I"
+volume = "37"
+year = 1950
+
+[references.enders_lee2012]
+authors = "Enders, Walter and Lee, Junsoo"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "574--599"
+publisher = ""
+title = "A Unit Root Test Using a Fourier Series to Approximate Smooth Breaks"
+volume = "74"
+year = 2012
+
+[references.fisher1929]
+authors = "Fisher, Ronald A."
+doi = "10.1098/rspa.1929.0151"
+entry_type = "article"
+isbn = ""
+issue = "796"
+journal = "Proceedings of the Royal Society of London. Series A"
+pages = "54--59"
+publisher = ""
+title = "Tests of Significance in Harmonic Analysis"
+volume = "125"
+year = 1929
+
+[references.gregory_hansen1996]
+authors = "Gregory, Allan W. and Hansen, Bruce E."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "99--126"
+publisher = ""
+title = "Residual-Based Tests for Cointegration in Models with Regime Shifts"
+volume = "70"
+year = 1996
+
+[references.lee_strazicich2003]
+authors = "Lee, Junsoo and Strazicich, Mark C."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "1082--1089"
+publisher = ""
+title = "Minimum Lagrange Multiplier Unit Root Test with Two Structural Breaks"
+volume = "85"
+year = 2003
+
+[references.lee_strazicich2013]
+authors = "Lee, Junsoo and Strazicich, Mark C."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Economics Bulletin"
+pages = "2483--2492"
+publisher = ""
+title = "Minimum LM Unit Root Test with One Structural Break"
+volume = "33"
+year = 2013
+
+[references.ljung_box1978]
+authors = "Ljung, Greta M. and Box, George E. P."
+doi = "10.1093/biomet/65.2.297"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Biometrika"
+pages = "297--303"
+publisher = ""
+title = "On a Measure of Lack of Fit in Time Series Models"
+volume = "65"
+year = 1978
+
+[references.lumsdaine_papell1997]
+authors = "Lumsdaine, Robin L. and Papell, David H."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economics and Statistics"
+pages = "212--218"
+publisher = ""
+title = "Multiple Trend Breaks and the Unit-Root Hypothesis"
+volume = "79"
+year = 1997
+
+[references.montiel_olea_pflueger2013]
+authors = "Montiel Olea, Jos{\\'e} Luis and Pflueger, Carolin"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "358--369"
+publisher = ""
+title = "A Robust Test for Weak Instruments"
+volume = "31"
+year = 2013
+
 [type_refs]
 DataTransform = ["mccracken_ng2016", "mccracken_ng2020"]
 RaggedEdgeSummary = ["banbura_modugno2014", "mccracken_ng2016"]
@@ -7232,3 +7401,29 @@ us_nsa_q = ["census_bea_nsa", "hegy1990", "beaulieu_miron1993"]
 head_start_rd = ["ludwig_miller2007", "calonico_cattaneo_titiunik2014"]
 us_counties = ["census_cbp_bea_bls", "conley1999", "cameron_gelbach_miller2008", "cameron_trivedi1986"]
 nls_wages = ["bls_nls_yw", "hausman_taylor1981"]
+WildClusterBootstrap = ["cameron_gelbach_miller2008"]
+AndersonRubinTest = ["anderson_rubin1949"]
+AndersonRubinCI = ["anderson_rubin1949"]
+ArellanoBondARTestResult = ["arellano_bond1991"]
+BrantTestResult = ["brant1990"]
+HausmanIIAResult = ["hausman_mcfadden1984"]
+HansenJTestResult = ["hansen1982"]
+MontielOleaPfluegerF = ["montiel_olea_pflueger2013", "andrews_stock_sun2019"]
+LPIVARBand = ["anderson_rubin1949", "montiel_olea_pflueger2013", "stock_watson2018"]
+RDDResult = ["calonico_cattaneo_titiunik2014"]
+MultinomialMarginalEffects = ["mcfadden1974", "wooldridge2010"]
+OddsRatio = ["wooldridge2010", "cameron_trivedi2013"]
+DFGLSResult = ["ers1996"]
+LMUnitRootResult = ["lee_strazicich2003", "lee_strazicich2013"]
+ADF2BreakResult = ["lumsdaine_papell1997"]
+FourierADFResult = ["enders_lee2012"]
+FourierKPSSResult = ["becker_enders_lee2006"]
+GregoryHansenResult = ["gregory_hansen1996"]
+STARLinearityTest = ["luukkonen1988", "terasvirta1994"]
+NyblomTestResult = ["nyblom1989"]
+SignBiasTestResult = ["engle_ng1993"]
+BartlettWhiteNoiseResult = ["bartlett1955"]
+FisherTestResult = ["fisher1929"]
+LjungBoxResult = ["ljung_box1978"]
+BoxPierceResult = ["box_pierce1970"]
+DurbinWatsonResult = ["durbin_watson1950"]

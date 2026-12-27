@@ -177,17 +177,20 @@ _sarima_ok(phi, theta, Phi, Theta) =
 Negative Kalman log-likelihood of the expanded ARMA at the seasonal parameterization.
 Returns a large penalty outside the stationary/invertible region.
 """
-function _sarima_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int,
+function _sarima_negloglik(params::AbstractVector{P_t}, y::AbstractVector{T}, p::Int, q::Int,
                            P::Int, Q::Int, s::Int;
-                           include_intercept::Bool=true) where {T<:AbstractFloat}
+                           include_intercept::Bool=true) where {P_t<:Real, T<:AbstractFloat}
+    R = float(promote_type(P_t, T))
     c, phi, theta, Phi, Theta, sigma2 = _unpack_sarima(params, p, q, P, Q;
                                                        include_intercept=include_intercept,
                                                        has_log_sigma2=true)
-    penalty = T(1e10)
+    penalty = R(1e10)
     _sarima_ok(phi, theta, Phi, Theta) || return penalty
+    sigma2_val = _kalman_val(sigma2)
+    (!isfinite(sigma2_val) || !(sigma2_val > zero(typeof(sigma2_val)))) && return penalty
     loglik = _arma_loglik(y, c, _expand_ar(phi, Phi, s), _expand_ma(theta, Theta, s), sigma2)
     (isnan(loglik) || isinf(loglik)) && return penalty
-    return -loglik
+    return R(-loglik)
 end
 
 """
@@ -261,7 +264,7 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
                                include_intercept=include_intercept)
         obj = params -> _sarima_css_objective(params, y_unit, p, q, P, Q, s;
                                               include_intercept=include_intercept)
-        g_tight = min(tol, T(1e-10))
+        g_tight = T === Float64 ? min(tol, T(1e-10)) : max(min(tol, T(1e-10)), sqrt(eps(T)))
         res = try
             _minimize_unconstrained(obj, params0; method=:lbfgs,
                                     iterations=max_iter, g_tol=g_tight)
@@ -523,7 +526,7 @@ and delta method from process mean `μ` back to AR intercept `c`.
 function _sarima_mle_stderror(m::SARIMAModel)
     T_f = eltype(m.y)
     V = _sarima_mle_vcov(m)
-    return sqrt.(max.(diag(V), zero(T_f)))
+    return T_f[(isfinite(V[i, i]) && V[i, i] > zero(T_f)) ? sqrt(V[i, i]) : T_f(NaN) for i in 1:size(V, 1)]
 end
 
 """
@@ -583,7 +586,11 @@ function _sarima_css_vcov(m::SARIMAModel)
     return T_f(0.5) .* (C_work .+ C_work')
 end
 
-_sarima_css_stderror(m::SARIMAModel) = sqrt.(max.(diag(_sarima_css_vcov(m)), zero(eltype(m.y))))
+function _sarima_css_stderror(m::SARIMAModel)
+    T_f = eltype(m.y)
+    V = _sarima_css_vcov(m)
+    return T_f[(isfinite(V[i, i]) && V[i, i] > zero(T_f)) ? sqrt(V[i, i]) : T_f(NaN) for i in 1:size(V, 1)]
+end
 
 """Full covariance matrix of the SARIMA coefficients."""
 StatsAPI.vcov(m::SARIMAModel) = m.method === :css ? _sarima_css_vcov(m) : _sarima_mle_vcov(m)

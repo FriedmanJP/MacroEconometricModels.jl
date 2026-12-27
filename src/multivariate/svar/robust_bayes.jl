@@ -294,15 +294,14 @@ function _n2_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestric
             end
         end
         candidates = T[]
-        if !isempty(eqs)
-            # Each equality has two roots on the circle; keep those that satisfy all.
-            shock0, a0, b0 = eqs[1]
-            R0 = hypot(a0, b0)
-            R0 < ang_tol && continue
+        eqs_nt = Tuple{Int,T,T}[e for e in eqs if hypot(e[2], e[3]) >= ang_tol]
+        if !isempty(eqs_nt)
+            # Each non-trivial equality has two roots on the circle; keep those that satisfy all.
+            shock0, a0, b0 = eqs_nt[1]
             α0 = atan(b0, a0)
             for θ in (α0 + T(π) / 2, α0 + 3T(π) / 2)
                 θn = mod(θ, T(2π))
-                _n2_point_feasible(θn, s, eqs, ineqs, ang_tol) && push!(candidates, θn)
+                _n2_point_feasible(θn, s, eqs_nt, ineqs, ang_tol) && push!(candidates, θn)
             end
             isempty(candidates) && continue
             for θ in candidates
@@ -637,7 +636,7 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
     lower, upper = _draws_identified_set_bounds(model, restrictions, horizon;
                                                 n_draws=n_haar, rng=rng, threaded=false)
 
-    setup = _AriasSVARSetup(restrictions, n, T; rng=rng)
+    setup = _AriasSVARSetup(restrictions, n, T; rng=rng, Phi=Phi, L=L, B=model.B, C1=C1)
     dim = setup.dim
     dim < 1 && throw(IdentificationError("Zero restrictions over-constrain Q"))
 

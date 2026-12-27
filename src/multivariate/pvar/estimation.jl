@@ -28,6 +28,25 @@ function _ab_h_matrix(::Type{T}, r::Int) where {T<:AbstractFloat}
     SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0)))
 end
 
+function _ab_h_matrix(::Type{T}, ts::AbstractVector{<:Integer}) where {T<:AbstractFloat}
+    r = length(ts)
+    r <= 0 && return SymTridiagonal(T[], T[])
+    if r == 1 || all(i -> ts[i] - ts[i - 1] == 1, 2:r)
+        return SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0)))
+    end
+    H = zeros(T, r, r)
+    @inbounds for i in 1:r
+        H[i, i] = T(2)
+        for j in (i + 1):r
+            if abs(ts[i] - ts[j]) == 1
+                H[i, j] = -one(T)
+                H[j, i] = -one(T)
+            end
+        end
+    end
+    Symmetric(H)
+end
+
 function _panel_unique_dates(d::PanelData)::Union{Nothing,Vector{String}}
     uniq_tids = sort(unique(d.time_id))
     isempty(uniq_tids) && return nothing
@@ -153,46 +172,76 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
 
     method = system_instruments ? :system_gmm : :fd_gmm
 
-    # Extract per-group data, validating finiteness and filtering groups with Ti < p + 2
+    # Extract per-group data, validate finiteness on observed rows, expand onto
+    # calendar time_id lattice (inserting NaN for interior gaps), and track surviving group IDs.
     N_raw = ngroups(d)
     group_Y_levels = Matrix{T}[]
     group_X_predet = Matrix{T}[]
     group_X_exog = Matrix{T}[]
+    group_t_grids = Vector{Int}[]
+    active_groups = Int[]
     obs_counts = Int[]
     n_dropped_short = 0
+    min_Ti = p + 2 + common_sample_skip
 
     for g in 1:N_raw
         gd = group_data(d, g)
-        Y_g = Matrix{T}(gd.data[:, dep_idx])
-        all(isfinite, Y_g) || throw(ArgumentError(
+        Y_obs = Matrix{T}(gd.data[:, dep_idx])
+        all(isfinite, Y_obs) || throw(ArgumentError(
             "estimate_pvar: dependent variables contain NaN or Inf in group $g"))
-        Xp_g = n_predet > 0 ? Matrix{T}(gd.data[:, predet_idx]) : Matrix{T}(undef, size(Y_g, 1), 0)
-        n_predet > 0 && (all(isfinite, Xp_g) || throw(ArgumentError(
+        Xp_obs = n_predet > 0 ? Matrix{T}(gd.data[:, predet_idx]) : Matrix{T}(undef, size(Y_obs, 1), 0)
+        n_predet > 0 && (all(isfinite, Xp_obs) || throw(ArgumentError(
             "estimate_pvar: predetermined variables contain NaN or Inf in group $g")))
-        Xe_g = n_exog > 0 ? Matrix{T}(gd.data[:, exog_idx]) : Matrix{T}(undef, size(Y_g, 1), 0)
-        n_exog > 0 && (all(isfinite, Xe_g) || throw(ArgumentError(
+        Xe_obs = n_exog > 0 ? Matrix{T}(gd.data[:, exog_idx]) : Matrix{T}(undef, size(Y_obs, 1), 0)
+        n_exog > 0 && (all(isfinite, Xe_obs) || throw(ArgumentError(
             "estimate_pvar: exogenous variables contain NaN or Inf in group $g")))
-        Ti = size(Y_g, 1)
-        min_Ti = p + 2 + common_sample_skip
-        if Ti < min_Ti
+        Ti_obs = size(Y_obs, 1)
+        if Ti_obs < min_Ti
             n_dropped_short += 1
             continue
         end
-        push!(group_Y_levels, Y_g)
-        push!(group_X_predet, Xp_g)
-        push!(group_X_exog, Xe_g)
-        push!(obs_counts, Ti)
+        Y_cal, Xp_cal, Xe_cal, t_grid, _ = _panel_expand_calendar(Y_obs, Xp_obs, Xe_obs, gd.time_index)
+        T_span = size(Y_cal, 1)
+        if T_span < min_Ti
+            n_dropped_short += 1
+            continue
+        end
+        # Pre-verify at least one valid transformed row remains after accounting for calendar gaps
+        Y_eff_chk, X_lag_chk = _panel_lag_levels(Y_cal, p)
+        X_full_chk = X_lag_chk
+        n_predet > 0 && (X_full_chk = hcat(X_full_chk, Xp_cal[(p + 1):end, :]))
+        n_exog > 0 && (X_full_chk = hcat(X_full_chk, Xe_cal[(p + 1):end, :]))
+        n_eff_chk = size(Y_eff_chk, 1)
+        valid_eff_chk = Bool[all(isfinite, @view Y_eff_chk[r, :]) && all(isfinite, @view X_full_chk[r, :]) for r in 1:n_eff_chk]
+        has_valid_tr = if transformation == :fd
+            any(s -> s > common_sample_skip && valid_eff_chk[s] && valid_eff_chk[s + 1], 1:(n_eff_chk - 1))
+        else
+            any(s -> s > common_sample_skip && valid_eff_chk[s] && any(@view valid_eff_chk[(s + 1):n_eff_chk]), 1:(n_eff_chk - 1))
+        end
+        if !has_valid_tr
+            n_dropped_short += 1
+            continue
+        end
+        push!(group_Y_levels, Y_cal)
+        push!(group_X_predet, Xp_cal)
+        push!(group_X_exog, Xe_cal)
+        push!(group_t_grids, t_grid)
+        push!(active_groups, g)
+        push!(obs_counts, Ti_obs)
     end
     N = length(group_Y_levels)
-    min_Ti = p + 2 + common_sample_skip
     N >= 2 || throw(ArgumentError(
         "estimate_pvar: need at least 2 groups with ≥ $min_Ti observations (got $N active of $N_raw groups)."))
     n_dropped_short > 0 && @warn "estimate_pvar: dropped $n_dropped_short group(s) with fewer than $min_Ti observations."
+
+    global_t_min = minimum(first, group_t_grids)
+    global_t_max = maximum(last, group_t_grids)
 
     # Build per-group transformed data and separate instrument blocks (aligned across groups below)
     group_Y_trans = Vector{Matrix{T}}(undef, N)
     group_X_trans = Vector{Matrix{T}}(undef, N)
     group_T_fd = Vector{Int}(undef, N)
+    group_ts_fd = Vector{Vector{Int}}(undef, N)
     Z_fd_endo = Vector{Matrix{T}}(undef, N)
     Z_fd_predet = n_predet > 0 ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
     Z_fd_exog = n_exog > 0 ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
@@ -200,8 +249,9 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
 
     for g in 1:N
         Y_g = group_Y_levels[g]
+        t_grid = group_t_grids[g]
 
-        # Build level response and lagged regressors
+        # Build level response and lagged regressors on calendar grid
         Y_eff, X_lag = _panel_lag_levels(Y_g, p)
 
         # Append predetermined and exogenous covariates
@@ -212,32 +262,45 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         if n_exog > 0
             X_full = hcat(X_full, group_X_exog[g][(p+1):end, :])
         end
+        n_eff_g = size(Y_eff, 1)
+        valid_eff = Bool[all(isfinite, @view Y_eff[r, :]) && all(isfinite, @view X_full[r, :]) for r in 1:n_eff_g]
 
-        # Apply transformation (:fd or :fod), then align to common sample when skipping leading rows
+        # Apply transformation (:fd or :fod), then align to common sample and drop gap-invalid rows
         if transformation == :fd
-            Y_trans = _panel_first_difference(Y_eff)
-            X_trans = _panel_first_difference(X_full)
+            Y_trans_full = _panel_first_difference(Y_eff)
+            X_trans_full = _panel_first_difference(X_full)
         else  # :fod
-            Y_trans = _panel_fod(Y_eff)
-            X_trans = _panel_fod(X_full)
+            Y_trans_full = _panel_fod(Y_eff; valid_rows=valid_eff)
+            X_trans_full = _panel_fod(X_full; valid_rows=valid_eff)
         end
         if common_sample_skip > 0
-            Y_trans = Y_trans[(common_sample_skip + 1):end, :]
-            X_trans = X_trans[(common_sample_skip + 1):end, :]
+            Y_trans_full = Y_trans_full[(common_sample_skip + 1):end, :]
+            X_trans_full = X_trans_full[(common_sample_skip + 1):end, :]
         end
+        keep_tr = findall(s -> all(isfinite, @view Y_trans_full[s, :]) && all(isfinite, @view X_trans_full[s, :]),
+                          axes(Y_trans_full, 1))
+        Y_trans = Y_trans_full[keep_tr, :]
+        X_trans = X_trans_full[keep_tr, :]
         T_fd_g = size(Y_trans, 1)
         group_T_fd[g] = T_fd_g
+        group_ts_fd[g] = if transformation == :fd
+            Int[t_grid[p + 1 + common_sample_skip + s] for s in keep_tr]
+        else
+            Int[t_grid[p + common_sample_skip + s] for s in keep_tr]
+        end
 
         # Endogenous GMM instruments for transformed equations (alignment matches :fd vs :fod).
-        # Under pca_instruments=true, build lag-indexed (collapsed) GMM columns before stacked
-        # cross-entity SVD so low-rank components span all time periods rather than collapsing
-        # onto the fixed-effect averages of the last few time blocks (Mehrhoff 2009, MV1-C10).
+        # Missing lagged levels on calendar gaps become 0 (Holtz-Eakin, Newey & Rosen 1988).
         collapse_gmm = collapse || pca_instruments
         Z_fd_endo[g] = _build_instruments_fd(Y_g, p, m_dim;
                                              min_lag=min_lag_endo, max_lag=max_lag_endo,
                                              collapse=collapse_gmm,
                                              transformation=transformation,
-                                             skip_rows=common_sample_skip)
+                                             skip_rows=common_sample_skip,
+                                             t_grid=t_grid,
+                                             global_t_min=global_t_min,
+                                             global_t_max=global_t_max,
+                                             keep_rows=keep_tr)
         # Predetermined GMM instruments: lags >= 1 for :fd, lags >= 0 for :fod
         if n_predet > 0
             min_lag_pre = transformation == :fod ? 0 : 1
@@ -245,7 +308,11 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
                                                    min_lag=min_lag_pre, max_lag=max_lag_endo,
                                                    collapse=collapse_gmm,
                                                    transformation=transformation,
-                                                   skip_rows=common_sample_skip)
+                                                   skip_rows=common_sample_skip,
+                                                   t_grid=t_grid,
+                                                   global_t_min=global_t_min,
+                                                   global_t_max=global_t_max,
+                                                   keep_rows=keep_tr)
         end
         # Strictly exogenous IV-style instruments: transformed exog columns directly
         if n_exog > 0
@@ -254,9 +321,13 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         end
 
         if system_instruments
-            # Level equations: Y_lev = X_lev * Phi + e_lev (matched T_fd_g rows)
-            Y_lev = Y_eff[(2 + common_sample_skip):end, :]
-            X_lev = X_full[(2 + common_sample_skip):end, :]
+            # Level equations: Y_lev = X_lev * Phi + e_lev (valid calendar rows only)
+            Y_lev_full = Y_eff[(2 + common_sample_skip):end, :]
+            X_lev_full = X_full[(2 + common_sample_skip):end, :]
+            keep_lev = findall(s -> all(isfinite, @view Y_lev_full[s, :]) && all(isfinite, @view X_lev_full[s, :]),
+                               axes(Y_lev_full, 1))
+            Y_lev = Y_lev_full[keep_lev, :]
+            X_lev = X_lev_full[keep_lev, :]
             T_lev_g = size(Y_lev, 1)
             if has_sys_const
                 # Constant annihilated in FD/FOD block (0), active in level block (1)
@@ -270,7 +341,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
                 include_constant=system_constant,
                 X_predet=(n_predet > 0 ? group_X_predet[g] : nothing),
                 X_exog=(n_exog > 0 ? group_X_exog[g] : nothing),
-                skip_rows=common_sample_skip)
+                skip_rows=common_sample_skip,
+                keep_rows=keep_lev)
         else
             group_Y_trans[g] = Y_trans
             group_X_trans[g] = X_trans
@@ -384,14 +456,14 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
             Z_fd_part = @view Z_g[1:T_fd_g, :]
             Z_lev_part = @view Z_g[(T_fd_g + 1):end, :]
             if transformation == :fd
-                W1_accum .+= Z_fd_part' * (_ab_h_matrix(T, T_fd_g) * Z_fd_part)
+                W1_accum .+= Z_fd_part' * (_ab_h_matrix(T, group_ts_fd[g]) * Z_fd_part)
             else
                 W1_accum .+= Z_fd_part' * Z_fd_part
             end
             W1_accum .+= Z_lev_part' * Z_lev_part
         else
             if transformation == :fd
-                W1_accum .+= Z_g' * (_ab_h_matrix(T, size(Z_g, 1)) * Z_g)
+                W1_accum .+= Z_g' * (_ab_h_matrix(T, group_ts_fd[g]) * Z_g)
             else
                 W1_accum .+= Z_g' * Z_g
             end
@@ -578,7 +650,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         group_Z, group_resid_trans, W_final, n_inst,
         d, coef_vcov;
         weighting_matrices=W_eq,
-        dates=pvar_dts
+        dates=pvar_dts,
+        active_groups=active_groups
     )
 end
 
@@ -731,13 +804,20 @@ function _compute_innovation_sigma(group_Y_levels::Vector{Matrix{T}},
         if n_exog > 0
             X_full = hcat(X_full, group_X_exog[g][(p+1):end, :])
         end
+        n_eff_g = size(Y_eff, 1)
+        valid_eff = Bool[all(isfinite, @view Y_eff[r, :]) && all(isfinite, @view X_full[r, :]) for r in 1:n_eff_g]
         if transformation == :fd
-            Yt = _panel_first_difference(Y_eff)
-            Xt = _panel_first_difference(X_full)
+            Yt_full = _panel_first_difference(Y_eff)
+            Xt_full = _panel_first_difference(X_full)
         else
-            Yt = _panel_fod(Y_eff)
-            Xt = _panel_fod(X_full)
+            Yt_full = _panel_fod(Y_eff; valid_rows=valid_eff)
+            Xt_full = _panel_fod(X_full; valid_rows=valid_eff)
         end
+        keep_r = findall(s -> all(isfinite, @view Yt_full[s, :]) && all(isfinite, @view Xt_full[s, :]),
+                         axes(Yt_full, 1))
+        isempty(keep_r) && continue
+        Yt = Yt_full[keep_r, :]
+        Xt = Xt_full[keep_r, :]
         Xu = Xt[:, 1:min(size(Xt, 2), K)]
         if size(Xu, 2) < K
             Xu = hcat(Xu, zeros(T, size(Xu, 1), K - size(Xu, 2)))
@@ -816,40 +896,46 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     # Collect demeaned data per group, then pool
     Y_pool = Matrix{T}(undef, 0, m_dim)
     X_pool = Matrix{T}(undef, 0, K)
-    group_ranges = Vector{UnitRange{Int}}(undef, N)
+    group_ranges = Vector{Union{Nothing,UnitRange{Int}}}(nothing, N)
     obs_counts = Int[]
     row_offset = 0
 
     for g in 1:N
         gd = group_data(d, g)
-        Y_g = Matrix{T}(gd.data[:, dep_idx])
-        all(isfinite, Y_g) || throw(ArgumentError(
+        Y_obs = Matrix{T}(gd.data[:, dep_idx])
+        all(isfinite, Y_obs) || throw(ArgumentError(
             "estimate_pvar_feols: dependent variables contain NaN or Inf in group $g"))
-        Ti = size(Y_g, 1)
-        push!(obs_counts, Ti)
+        Ti_obs = size(Y_obs, 1)
+        push!(obs_counts, Ti_obs)
 
-        Ti <= p && continue
+        Xp_obs = n_predet > 0 ? Matrix{T}(gd.data[:, predet_idx]) : Matrix{T}(undef, Ti_obs, 0)
+        n_predet > 0 && (all(isfinite, Xp_obs) || throw(ArgumentError(
+            "estimate_pvar_feols: predetermined variables contain NaN or Inf in group $g")))
+        Xe_obs = n_exog > 0 ? Matrix{T}(gd.data[:, exog_idx]) : Matrix{T}(undef, Ti_obs, 0)
+        n_exog > 0 && (all(isfinite, Xe_obs) || throw(ArgumentError(
+            "estimate_pvar_feols: exogenous variables contain NaN or Inf in group $g")))
 
-        Y_eff = Y_g[(p+1):end, :]
-        X_lag = _panel_lag(Y_g, p)
+        Ti_obs <= p && continue
 
-        X_full = X_lag
-        if n_predet > 0
-            Xp_g = gd.data[(p+1):end, predet_idx]
-            all(isfinite, Xp_g) || throw(ArgumentError(
-                "estimate_pvar_feols: predetermined variables contain NaN or Inf in group $g"))
-            X_full = hcat(X_full, Xp_g)
-        end
-        if n_exog > 0
-            Xe_g = gd.data[(p+1):end, exog_idx]
-            all(isfinite, Xe_g) || throw(ArgumentError(
-                "estimate_pvar_feols: exogenous variables contain NaN or Inf in group $g"))
-            X_full = hcat(X_full, Xe_g)
-        end
+        Y_g, Xp_g, Xe_g, _, _ = _panel_expand_calendar(Y_obs, Xp_obs, Xe_obs, gd.time_index)
+        size(Y_g, 1) <= p && continue
 
-        # Demean
+        Y_eff_full = Y_g[(p+1):end, :]
+        X_full = _panel_lag(Y_g, p)
+        n_predet > 0 && (X_full = hcat(X_full, Xp_g[(p+1):end, :]))
+        n_exog > 0 && (X_full = hcat(X_full, Xe_g[(p+1):end, :]))
+
+        keep_g = findall(r -> all(isfinite, @view Y_eff_full[r, :]) && all(isfinite, @view X_full[r, :]),
+                         axes(Y_eff_full, 1))
+        # Within-group FE demeaning annihilates singleton effective rows (Y_dm == 0, X_dm == 0),
+        # so require >= 2 valid rows after lags to contribute to estimation and DoF.
+        length(keep_g) < 2 && continue
+        Y_eff = Y_eff_full[keep_g, :]
+        X_use = X_full[keep_g, :]
+
+        # Demean strictly over valid calendar-aligned rows
         Y_dm = _panel_demean(Y_eff)
-        X_dm = _panel_demean(X_full)
+        X_dm = _panel_demean(X_use)
 
         T_eff = size(Y_dm, 1)
         Y_pool = vcat(Y_pool, Y_dm)
@@ -859,7 +945,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     end
 
     total_obs = size(Y_pool, 1)
-    n_active_groups = count(g -> isassigned(group_ranges, g), 1:N)
+    n_active_groups = count(!isnothing, group_ranges)
     n_active_groups >= 2 || throw(ArgumentError(
         "estimate_pvar_feols: requires at least 2 active groups with > $p observations (got $n_active_groups)."))
     total_obs > n_active_groups + K || throw(ArgumentError(
@@ -881,9 +967,9 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         e_eq = y_eq - X_pool * phi_eq
         meat = zeros(T, K, K)
         for g in 1:N
-            if isassigned(group_ranges, g)
-                rng = group_ranges[g]
-                Xe = X_pool[rng, :]' * e_eq[rng]
+            gr = group_ranges[g]
+            if gr !== nothing
+                Xe = X_pool[gr, :]' * e_eq[gr]
                 meat .+= Xe * Xe'
             end
         end
@@ -907,10 +993,11 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     dof_fe = total_obs - n_active_groups - K
     Sigma = (E_pool' * E_pool) ./ T(dof_fe)
 
-    eff_obs = [length(group_ranges[g]) for g in 1:N if isassigned(group_ranges, g)]
+    active_groups = Int[g for g in 1:N if group_ranges[g] !== nothing]
+    eff_obs = Int[length(group_ranges[g]::UnitRange{Int}) for g in active_groups]
     n_periods_max = maximum(obs_counts)
-    empty_Z = [zeros(T, 0, 0) for _ in 1:N]
-    group_E = [isassigned(group_ranges, g) ? Matrix{T}(E_pool[group_ranges[g], :]) : zeros(T, 0, m_dim) for g in 1:N]
+    empty_Z = [zeros(T, 0, 0) for _ in active_groups]
+    group_E = [Matrix{T}(E_pool[group_ranges[g]::UnitRange{Int}, :]) for g in active_groups]
 
     _pvar_check_boundary_roots("estimate_pvar_feols", Phi, m_dim, p)
 
@@ -921,11 +1008,12 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         dep_names, predet_vars, exog_vars,
         :fe_ols, :demean, :one_step, false,
         2, 99, false, false, 0,   # instrument knobs unused for FE-OLS
-        N, n_periods_max, total_obs,
+        n_active_groups, n_periods_max, total_obs,
         (min=minimum(eff_obs), avg=mean(eff_obs), max=maximum(eff_obs)),
         empty_Z, group_E, zeros(T, 0, 0), 0,
         d, coef_vcov;
-        dates=pvar_dts
+        dates=pvar_dts,
+        active_groups=active_groups
     )
 end
 

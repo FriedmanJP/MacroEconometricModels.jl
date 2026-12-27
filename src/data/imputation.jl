@@ -1489,6 +1489,12 @@ function _imp_em_mvn_core(X::Matrix{Float64}; max_iter::Int=500, tol::Float64=1e
     valid_rows = [i for i in 1:n_obs if any(@view obs_a[i, :])]
     isempty(valid_rows) && return out, true, 0
     if !any(!, @view obs_a[valid_rows, :])
+        @inbounds for (k, j) in enumerate(active)
+            μ_k = mean(@view Xa[valid_rows, k])
+            for i in 1:n_obs
+                obs_a[i, k] || (out[i, j] = μ_k)
+            end
+        end
         return out, true, 0
     end
 
@@ -1586,8 +1592,10 @@ function _imp_em_mvn_core(X::Matrix{Float64}; max_iter::Int=500, tol::Float64=1e
         end
     end
 
-    @inbounds for (k, j) in enumerate(active), i in valid_rows
-        obs_a[i, k] || (out[i, j] = X_imp[i, k])
+    @inbounds for (k, j) in enumerate(active), i in 1:n_obs
+        if !obs_a[i, k]
+            out[i, j] = any(@view obs_a[i, :]) ? X_imp[i, k] : μ[k]
+        end
     end
     return out, converged, iters
 end
@@ -2560,13 +2568,13 @@ function impute_data(d::D;
                 out_f[:, j] .= tmp[:, j]
             end
         end
-        # Honor max_gap if explicitly requested on ordered TimeSeriesData / PanelData
-        if max_gap !== nothing && (d isa TimeSeriesData || d isa PanelData)
+        # Honor fill_edges and max_gap on ordered TimeSeriesData / PanelData
+        if (!fill_edges || max_gap !== nothing) && (d isa TimeSeriesData || d isa PanelData)
             if d isa TimeSeriesData
                 for j in target_cols
                     col_mask = Vector{Bool}(isfinite.(@view work[:, j]))
                     col_v = out_f[:, j]
-                    _imp_apply_edge_and_gap_mask!(col_v, col_mask, true, max_gap)
+                    _imp_apply_edge_and_gap_mask!(col_v, col_mask, fill_edges, max_gap)
                     out_f[:, j] .= col_v
                 end
             else
@@ -2576,7 +2584,7 @@ function impute_data(d::D;
                     for j in target_cols
                         col_mask = Vector{Bool}(isfinite.(@view work[sidx, j]))
                         col_v = out_f[sidx, j]
-                        _imp_apply_edge_and_gap_mask!(col_v, col_mask, true, max_gap)
+                        _imp_apply_edge_and_gap_mask!(col_v, col_mask, fill_edges, max_gap)
                         @inbounds for (p_i, r_i) in enumerate(sidx)
                             out_f[r_i, j] = col_v[p_i]
                         end

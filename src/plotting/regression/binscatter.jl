@@ -231,11 +231,11 @@ Cattaneo et al. (2024) semi-linear covariate adjustment; `fit` ∈ `:linear/:qua
 """
 function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
                           n_bins::Int=0,
-                          controls::Union{Vector,Nothing}=nothing,
+                          controls::Union{AbstractVector,Nothing}=nothing,
                           fit::Symbol=:auto, demean::Symbol=:none,
                           group_id::Union{AbstractVector,Nothing}=nothing,
                           title::String="", ncols::Int=0,
-                          save_path::Union{String,Nothing}=nothing)
+                          save_path::Union{AbstractString,Nothing}=nothing)
     (x === nothing || y === nothing) &&
         throw(ArgumentError("binscatter requires both x and y variable selectors"))
     fitn = fit === :auto || fit === :ols ? :linear : fit

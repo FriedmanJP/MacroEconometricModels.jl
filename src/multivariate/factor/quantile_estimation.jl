@@ -444,7 +444,7 @@ where:
   `:bootstrap` asymmetric wild quantile bootstrap with Procrustes alignment)
 - `hac_bandwidth::Union{Symbol,Int} = :auto` — Newey–West Bartlett lag truncation across `t`
   for `se_loadings` (`:auto` selects via Andrews 1991 plug-in; `0` disables HAC lags)
-- `n_boot::Int = 200` — bootstrap replications when `se=:bootstrap`
+- `n_boot::Int = 200` — bootstrap replications when `cov_type=:bootstrap`
 - `rng::AbstractRNG = Random.default_rng()` — RNG for random starts and bootstrap draws
 - `seed::Union{Integer,Nothing} = nothing` — integer seed overriding `rng` via `Xoshiro(seed)`
 

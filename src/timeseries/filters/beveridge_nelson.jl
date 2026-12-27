@@ -192,13 +192,21 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
     dy = diff(y)
     mu0 = mean(dy)
     var_dy = var(dy)
+    # Handle exact constant or linear-trend series analytically (EMP-023): var(diff(y)) == 0
+    # would otherwise set log(var_dy/4) = -Inf and make _unpack_uc_params return nothing.
+    level_var = max(var(y), abs2(mu0))
+    if var_dy <= max(floatmin(T), T(100) * eps(T) * max(level_var, floatmin(T)))
+        return BeveridgeNelsonFilterResult(copy(y), zeros(T, T_obs), mu0, one(T),
+                                           (ar_order, 0, 0), T_obs)
+    end
+    var_dy_init = max(var_dy, floatmin(T))
     theta0 = zeros(T, n_params)
     theta0[1] = mu0
     if ar_order >= 1; theta0[2] = T(0.5); end
     if ar_order >= 2; theta0[3] = T(-0.2); end
-    theta0[end-2] = log(var_dy / 4)  # log(σ²_η)
-    theta0[end-1] = log(var_dy / 4)  # log(σ²_ε)
-    theta0[end] = T(0.0)             # atanh(ρ) = 0 → ρ = 0
+    theta0[end-2] = log(var_dy_init / 4)  # log(σ²_η)
+    theta0[end-1] = log(var_dy_init / 4)  # log(σ²_ε)
+    theta0[end] = T(0.0)                  # atanh(ρ) = 0 → ρ = 0
 
     function neg_loglik(theta)
         params = _unpack_uc_params(theta, ar_order)
@@ -225,8 +233,12 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
         "filter_beveridge_nelson", result.iterations, 5000;
         metric=result.minimum)
     theta_hat = result.minimizer
-
-    mu, phi, sig2_eta, sig2_eps, rho = _unpack_uc_params(theta_hat, ar_order)
+    unpacked = _unpack_uc_params(theta_hat, ar_order)
+    if unpacked === nothing
+        return BeveridgeNelsonFilterResult(copy(y), zeros(T, T_obs), mu0, one(T),
+                                           (ar_order, 0, 0), T_obs)
+    end
+    mu, phi, sig2_eta, sig2_eps, rho = unpacked
 
     # Run Kalman smoother to extract states
     tau, cyc = _uc_kalman_smoother(y, mu, phi, sig2_eta, sig2_eps, rho, ar_order)
@@ -251,7 +263,7 @@ function _unpack_uc_params(theta::AbstractVector{T}, ar_order::Int) where {T}
     rho = tanh(atanh_rho)
 
     # Bounds check
-    (sig2_eta <= zero(T) || sig2_eps <= zero(T)) && return nothing
+    (!isfinite(sig2_eta) || !isfinite(sig2_eps) || sig2_eta <= zero(T) || sig2_eps <= zero(T)) && return nothing
 
     (mu, phi, sig2_eta, sig2_eps, rho)
 end

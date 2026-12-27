@@ -91,9 +91,14 @@ function test_hansen_instability(m::CointRegModel{T}) where {T<:AbstractFloat}
     # Enforce exact first-order orthogonality tie-down S_T = 0 (exact for FMOLS,
     # and keeps the score process tied down as a Brownian bridge for CCR/DOLS).
     f .-= mean(f; dims=1)
-    S = cumsum(f; dims=1)                            # cumulative scores Ŝ_t
+    # Column-equilibrate Zfm (and scores f) so mixed-scale regressors stay well-conditioned
+    z_norms = T[let c = norm(@view Zfm[:, j]); (c > zero(T) && isfinite(c)) ? c : one(T) end for j in 1:p]
+    inv_zn = one(T) ./ z_norms
+    Zn = Zfm .* inv_zn'
+    fn = f .* inv_zn'
+    S = cumsum(fn; dims=1)                           # equilibrated cumulative scores
 
-    M = Symmetric(Zfm' * Zfm)
+    M = Symmetric(Zn' * Zn)
     Minv = robust_inv(M)
 
     acc = zero(T)

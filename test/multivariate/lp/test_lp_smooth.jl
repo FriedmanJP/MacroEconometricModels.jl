@@ -189,4 +189,20 @@ using Random
         @test_throws ArgumentError estimate_smooth_lp(Y_tiny, 1, 5; cov_type=:bogus, lags=1)
         @test_throws ArgumentError cross_validate_lambda(Y_tiny, 1, 5; k_folds=1, lags=1)
     end
+
+    @testset "5. EMP-105: Integer lambda & compare_smooth_lp smooth-only kwargs" begin
+        sm_int = estimate_smooth_lp(Y_pers, 1, 6; degree=3, n_knots=3, lambda=1, lags=2)
+        sm_flt = estimate_smooth_lp(Y_pers, 1, 6; degree=3, n_knots=3, lambda=1.0, lags=2)
+        @test isapprox(sm_int.irf_values, sm_flt.irf_values; atol=1e-12)
+        @test sm_int.lambda === 1.0
+
+        cmp_kw = compare_smooth_lp(Y_pers, 1, 6; degree=3, n_knots=3, lambda=2, lags=2, response_vars=1:2)
+        @test cmp_kw.standard_irf isa LPImpulseResponse
+        @test cmp_kw.smooth_irf isa LPImpulseResponse
+        @test isapprox(cmp_kw.smooth_irf.values,
+                       estimate_smooth_lp(Y_pers, 1, 6; degree=3, n_knots=3, lambda=2.0, lags=2, response_vars=[1, 2]).irf_values;
+                       atol=1e-12)
+        grid_int = cross_validate_lambda(Y_pers, 1, 6; lambda_grid=[0, 1, 5], k_folds=3, lags=2, degree=2, n_knots=3)
+        @test grid_int in [0.0, 1.0, 5.0]
+    end
 end

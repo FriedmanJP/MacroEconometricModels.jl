@@ -133,8 +133,7 @@ per Doornik & Hansen (2008): satisfies Z'Z / T = I_k and is invariant to variabl
 ordering, scaling, and location shifts."""
 function _standardize_residuals(Uc::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
     k = size(Sigma, 1)
-    s_diag = max.(diag(Sigma), eps(T))
-    inv_sd = one(T) ./ sqrt.(s_diag)
+    inv_sd = T[d > floatmin(T) ? one(T) / sqrt(d) : zero(T) for d in diag(Sigma)]
     # Correlation matrix C = V^{-1} * S * V^{-1}
     C = (inv_sd .* Sigma) .* inv_sd'
     eig = eigen(Symmetric((C + C') / 2))
@@ -149,8 +148,7 @@ end
 `uᵢ' Σ⁻¹ uⱼ = (uᵢ ⊘ s)' C⁻¹ (uⱼ ⊘ s)` are strictly invariant to column scaling even across
 many orders of magnitude (avoiding false ill-conditioning in `robust_inv`)."""
 function _corr_standardize(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
-    s_diag = max.(diag(Sigma), eps(T))
-    inv_sd = one(T) ./ sqrt.(s_diag)
+    inv_sd = T[d > floatmin(T) ? one(T) / sqrt(d) : zero(T) for d in diag(Sigma)]
     Us = U .* inv_sd'
     C = (inv_sd .* Sigma) .* inv_sd'
     return Us, Matrix{T}(Symmetric((C + C') / 2))

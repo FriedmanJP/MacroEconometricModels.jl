@@ -410,12 +410,15 @@ StatsAPI.vcov(m::PanelIVModel) = m.vcov_mat
 StatsAPI.residuals(m::PanelIVModel) = m.residuals
 StatsAPI.predict(m::PanelIVModel) = m.fitted
 StatsAPI.nobs(m::PanelIVModel) = m.n_obs
-StatsAPI.dof(m::PanelIVModel) = length(m.beta)
+StatsAPI.dof(m::PanelIVModel) = length(m.beta) + (m.method == :fe_iv ? m.n_groups : 1)
 StatsAPI.islinear(::PanelIVModel) = true
-StatsAPI.r2(m::PanelIVModel) = m.r2_within
+function StatsAPI.r2(m::PanelIVModel)
+    m.method in (:re, :re_iv, :hausman_taylor, :between) && return m.r2_overall
+    return m.r2_within
+end
 
 function StatsAPI.dof_residual(m::PanelIVModel)
-    m.n_obs - length(m.beta) - (m.method == :fe_iv ? m.n_groups : 1)
+    m.n_obs - StatsAPI.dof(m)
 end
 
 function StatsAPI.stderror(m::PanelIVModel{T}) where {T}

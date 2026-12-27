@@ -98,7 +98,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
         result_hq = test_lm_unitroot(y_stat; breaks=0, lags=:hqic)
         @test result_hq isa LMUnitRootResult && result_hq.lags >= 0
 
-        # Pillar 2: strict scale invariance across 0, 1, 2 breaks & IC lag selection
+        # Pillar 2: strict scale invariance across 0, 1, 2 breaks & IC lag selection (EMP-140: 1e-12..1e12)
         for (br, lopt) in ((0, :aic), (0, :hqic), (1, :aic), (1, :bic))
             y_src = br == 0 ? y_stat : y_break[1:120]
             r_lo = test_lm_unitroot(0.01 .* y_src; breaks=br, lags=lopt)
@@ -106,6 +106,16 @@ using Test, MacroEconometricModels, Random, StatsAPI
             @test r_lo.lags == r_hi.lags
             @test r_lo.break_dates == r_hi.break_dates
             @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+        end
+        for br in 0:2, tr in (:level, :both)
+            y_src = br == 2 ? y_break[1:80] : y_break[1:100]
+            r_base = test_lm_unitroot(y_src; breaks=br, trend=tr, lags=0)
+            for sc in (1e-12, 1e12)
+                r_ext = test_lm_unitroot(sc .* y_src; breaks=br, trend=tr, lags=0)
+                @test r_ext.break_dates == r_base.break_dates
+                @test r_ext.statistic ≈ r_base.statistic atol=1e-8
+                @test r_ext.pvalue ≈ r_base.pvalue atol=1e-8
+            end
         end
 
         # M-05: short-sample boundary break safety (drops all-zero trimmed pulse columns cleanly)
@@ -137,6 +147,8 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, lags=:bogus)
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, lags=-1)
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=1, trim=0.5)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=2, trim=0.35)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=2, trim=0.45)
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, max_lags=-1)
         @test_throws DataValidationError test_lm_unitroot(ones(100))
         y_nan = copy(y_stat); y_nan[5] = NaN

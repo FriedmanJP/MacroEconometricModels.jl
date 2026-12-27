@@ -45,6 +45,8 @@ struct ModelCoefTable
     conf_level::Float64
 end
 
+default_ci_level(ct::ModelCoefTable) = Float64(ct.conf_level)
+
 function Base.show(io::IO, ct::ModelCoefTable)
     nr = length(ct.rownms)
     nc = length(ct.colnms)
@@ -165,9 +167,13 @@ for MT in (
     :PanelRegModel, :PanelIVModel, :PanelLogitModel, :PanelProbitModel,
     :TobitModel, :TruncRegModel, :MultinomialLogitModel, :PenalizedRegModel,
     :ARDLModel, :SURModel, :ThreeSLSModel, :KernelRegression, :LowessFit,
+    :ARCHModel, :GARCHModel, :EGARCHModel, :GJRGARCHModel,
+    :IGARCHModel, :APARCHModel, :FIGARCHModel, :FIEGARCHModel,
+    :CGARCHModel,
 )
     @eval StatsAPI.fitted(m::$MT) = m.fitted
 end
+StatsAPI.fitted(m::GARCHMIDASModel) = fill(m.mu, length(m.ret_idx))
 
 # Models whose 0-arg `predict(m)` returns in-sample fitted values
 for MT in (
@@ -175,9 +181,7 @@ for MT in (
     :FactorModel, :DynamicFactorModel, :GeneralizedDynamicFactorModel,
     :StructuralDFM, :FHLZModel, :CointegratedGDFM,
     :LPModel, :LPIVModel, :SmoothLPModel, :StateLPModel, :PropensityLPModel,
-    :ARCHModel, :GARCHModel, :EGARCHModel, :GJRGARCHModel,
-    :IGARCHModel, :APARCHModel, :FIGARCHModel, :FIEGARCHModel,
-    :CGARCHModel, :GARCHMIDASModel, :SVModel,
+    :SVModel,
 )
     @eval StatsAPI.fitted(m::$MT) = predict(m)
 end
@@ -476,6 +480,8 @@ StatsAPI.coefnames(m::ARDLModel) = _safe_labels(m.coefnames, length(m.coef), "x"
 StatsAPI.coefnames(m::NARDLModel) = coefnames(m.ardl)
 StatsAPI.coefnames(m::PMGModel) = _safe_labels(m.xnames, length(m.theta), "x")
 function StatsAPI.coefnames(m::MIDASModel)
+    n_coef = length(m.beta) + length(m.theta)
+    length(m.varnames) == n_coef && return copy(m.varnames)
     vns = _safe_labels(m.varnames, length(m.beta), "x")
     return vcat(vns, String["theta_$i" for i in eachindex(m.theta)])
 end
@@ -656,9 +662,9 @@ function StatsAPI.adjr2(m::PanelRegModel{T}) where {T}
     return one(T) - (one(T) - r2(m)) * T(n - 1) / T(dr)
 end
 function StatsAPI.adjr2(m::PenalizedRegModel{T}) where {T}
-    n = nobs(m); k = length(m.active_set)
-    dr = max(n - k - 1, 1)
-    return one(T) - (one(T) - r2(m)) * T(n - 1) / T(dr)
+    n = nobs(m)
+    dr = max(T(n - 1) - T(m.df_star), one(T))
+    return one(T) - (one(T) - T(r2(m))) * T(n - 1) / dr
 end
 function StatsAPI.adjr2(m::ARDLModel{T}) where {T}
     y_eff = @view m.y[(end - m.n + 1):end]
@@ -672,6 +678,11 @@ function StatsAPI.adjr2(m::VARModel{T}) where {T}
     Teff = effective_nobs(m)
     dr = max(dof_residual(m), 1)
     return T[one(T) - (one(T) - r) * T(Teff - 1) / T(dr) for r in r2s]
+end
+
+# Pseudo R² for discrete-choice / LDV models storing `.pseudo_r2`
+for MT in (:LogitModel, :ProbitModel, :OrderedLogitModel, :OrderedProbitModel, :MultinomialLogitModel)
+    @eval StatsAPI.r2(m::$MT) = m.pseudo_r2
 end
 
 # Deviance & null log-likelihood across LDV / discrete-choice models
@@ -689,6 +700,7 @@ for MT in (
     :OrderedLogitModel, :OrderedProbitModel, :MultinomialLogitModel,
     :PoissonModel, :NegBinModel, :TobitModel, :TruncRegModel,
     :HeckmanModel, :PenalizedRegModel, :QuantileRegModel,
+    :PanelRegModel, :PanelIVModel, :PanelLogitModel, :PanelProbitModel,
     :ARDLModel, :CointRegModel,
 )
     @eval StatsAPI.modelmatrix(m::$MT) = m.X
@@ -827,3 +839,41 @@ StatsAPI.dof(cr::ConstrainedOPPResult) = cr.result.wald_df
 
 StatsAPI.pvalue(md::ModestyDiagnostic) = md.mahalanobis_pvalue
 StatsAPI.dof(md::ModestyDiagnostic) = md.mahalanobis_df
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. HypothesisTest StatsAPI Completeness (pvalue / nobs / dof)
+# ─────────────────────────────────────────────────────────────────────────────
+
+for TT in (
+    :GrangerCausalityResult, :LRTestResult, :LMTestResult,
+    :PanelTestResult, :PVARTestResult, :RegDiagnosticResult,
+    :VECMRestrictionTest, :IdentifiabilityTestResult,
+)
+    @eval StatsAPI.pvalue(r::$TT) = r.pvalue
+end
+StatsAPI.pvalue(r::WildClusterBootstrap) = r.p_value
+
+for TT in (:NormalityTestResult, :MCARTestResult)
+    @eval StatsAPI.nobs(r::$TT) = r.n_obs
+end
+for TT in (:RegDiagnosticResult, :DispersionTest, :ARDLBoundsTest, :StabilityResult)
+    @eval StatsAPI.nobs(r::$TT) = r.n
+end
+for TT in (:ClarkWestResult, :DMTestResult, :ForecastEncompassingResult, :MincerZarnowitzResult)
+    @eval StatsAPI.nobs(r::$TT) = r.T_obs
+end
+
+for TT in (
+    :NormalityTestResult, :PanelTestResult, :PVARTestResult,
+    :RegDiagnosticResult, :VECMRestrictionTest, :MCARTestResult,
+    :BrantTestResult, :HausmanIIAResult, :HansenJTestResult,
+    :PretrendTestResult, :NARDLSymmetryTest, :CorTestResult,
+)
+    @eval StatsAPI.dof(r::$TT) = r.df
+end
+StatsAPI.dof(r::AndersonRubinTest) = r.df1
+StatsAPI.dof(r::StabilityResult) = r.k
+StatsAPI.dof(r::EngleGrangerResult) = r.k
+StatsAPI.dof(r::PhillipsOuliarisResult) = r.k
+StatsAPI.dof(r::ParkAddedResult) = r.q_add
+StatsAPI.dof(r::HansenInstabilityResult) = r.nparam

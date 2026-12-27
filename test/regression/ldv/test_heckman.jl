@@ -356,5 +356,15 @@ end
         @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:cluster)
         @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:cluster, clusters=ones(Int, n_m))
         @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:bogus)
+
+        # EMP-125: cov_type stored/displayed and two-step propagates Stage-1 probit non-convergence
+        mt_hc1 = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step, cov_type=:hc1)
+        @test mt_hc1.cov_type === :hc1
+        @test occursin("Greene two-step (HC1", sprint(show, mt_hc1))
+        mm_hc1_s = sprint(show, mm_hc1)
+        @test occursin("HC1", mm_hc1_s)
+        mt_nc = @test_logs (:warn, r"did not converge") estimate_heckman(
+            s.lwage, s.X, s.inlf, s.Z; method=:two_step, max_iter=1)
+        @test !mt_nc.converged
     end
 end

@@ -807,7 +807,20 @@ function estimate_propensity_score(d::CrossSectionData{T}, treatment::_CSColSel,
                                    kwargs...) where {T}
     ti = _cs_col_index(d, treatment)
     xis = _cs_col_indices(d, covariates)
-    tr = Bool[d.data[i, ti] != zero(T) for i in 1:d.N_obs]
+    tr = Vector{Bool}(undef, d.N_obs)
+    @inbounds for i in 1:d.N_obs
+        v = d.data[i, ti]
+        isfinite(v) || throw(DataValidationError(
+            "Treatment column '$(d.varnames[ti])' contains missing/non-finite value at row $i"))
+        if v == zero(T)
+            tr[i] = false
+        elseif v == one(T)
+            tr[i] = true
+        else
+            throw(DataValidationError(
+                "Treatment column '$(d.varnames[ti])' must be binary {0, 1}; got $v at row $i"))
+        end
+    end
     X = Matrix{T}(d.data[:, xis])
     return estimate_propensity_score(tr, X; kwargs...)
 end
@@ -862,10 +875,23 @@ function estimate_heckman(d::CrossSectionData{T},
 end
 
 function estimate_rdd(d::CrossSectionData{T}, depvar::_CSColSel,
-                      running_var::_CSColSel; kwargs...) where {T}
+                      running_var::_CSColSel;
+                      fuzzy=nothing, kwargs...) where {T}
     yi = _cs_col_index(d, depvar)
     ri = _cs_col_index(d, running_var)
-    return estimate_rdd(Vector{T}(d.data[:, yi]), Vector{T}(d.data[:, ri]); kwargs...)
+    fuzzy_vec = if fuzzy === nothing
+        nothing
+    elseif fuzzy isa _CSColSel
+        fi = _cs_col_index(d, fuzzy)
+        Vector{T}(d.data[:, fi])
+    elseif fuzzy isa AbstractVector
+        fuzzy
+    else
+        throw(ArgumentError(
+            "fuzzy must be nothing, a column selector, or an AbstractVector; got $(typeof(fuzzy))"))
+    end
+    return estimate_rdd(Vector{T}(d.data[:, yi]), Vector{T}(d.data[:, ri]);
+                        fuzzy=fuzzy_vec, kwargs...)
 end
 
 # =============================================================================

@@ -74,6 +74,17 @@ using Test, MacroEconometricModels, Random, StatsAPI
             @test r_lo.break1 == r_hi.break1 && r_lo.break2 == r_hi.break2
             @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
         end
+        # EMP-140: extreme scale invariance (1e-12..1e12) for both :level and :both
+        for mod in (:level, :both)
+            r_base = test_adf_2break(y_short; trend=mod, lags=1)
+            for sc in (1e-12, 1e12)
+                r_ext = test_adf_2break(sc .* y_short; trend=mod, lags=1)
+                @test r_ext.break1 == r_base.break1
+                @test r_ext.break2 == r_base.break2
+                @test r_ext.statistic ≈ r_base.statistic atol=1e-8
+                @test r_ext.pvalue ≈ r_base.pvalue atol=1e-8
+            end
+        end
         # Short sample with large max_lags stays well-conditioned when tb1 <= max_lags + 1
         r_edge = test_adf_2break(randn(Random.Xoshiro(88995), 50); trend=:both, lags=:aic, max_lags=10)
         @test r_edge isa ADF2BreakResult && isfinite(r_edge.statistic)
@@ -100,6 +111,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test_throws ArgumentError test_adf_2break(y_short; lags=:bogus)
         @test_throws ArgumentError test_adf_2break(y_short; lags=-1)
         @test_throws ArgumentError test_adf_2break(y_short; trim=0.5)
+        @test_throws ArgumentError test_adf_2break(y_short; trim=0.49)
         @test_throws ArgumentError test_adf_2break(y_short; max_lags=-1)
         @test_throws DataValidationError test_adf_2break(ones(100))
         y_nan = copy(y_short); y_nan[5] = NaN

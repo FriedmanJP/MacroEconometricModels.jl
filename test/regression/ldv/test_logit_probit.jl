@@ -636,6 +636,15 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         mp_strong = @test_logs min_level=Test.Logging.Warn estimate_probit(yp, Xp)
         @test mp_strong.converged
         @test isapprox(coef(mp_strong)[2], 2.0; atol=0.4)
+
+        # EMP-129: constant y (all 1s / all 0s) triggers separation warning & converged == false
+        Xc = hcat(ones(80), randn(rng, 80))
+        for y_const in (ones(80), zeros(80))
+            ml_c = @test_logs (:warn, r"separation") estimate_logit(y_const, Xc)
+            @test !ml_c.converged
+            mp_c = @test_logs (:warn, r"separation") estimate_probit(y_const, Xc)
+            @test !mp_c.converged
+        end
     end
 
 end

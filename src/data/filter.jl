@@ -325,9 +325,15 @@ function apply_filter(d::PanelData{T}, spec;
                       component::Symbol=:cycle,
                       vars::Union{Nothing, AbstractVector}=nothing,
                       kwargs...) where {T}
-    # Collect filtered group data
+    # Collect filtered group data (group_data sorts each entity chronologically by time_id)
     group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
+    orig_by_gt = Vector{Dict{Int,Int}}(undef, d.n_groups)
     for g in 1:d.n_groups
+        gmap = Dict{Int,Int}()
+        @inbounds for i in 1:d.T_obs
+            d.group_id[i] == g && (gmap[d.time_id[i]] = i)
+        end
+        orig_by_gt[g] = gmap
         gd = group_data(d, g)
         if spec isa AbstractVector
             group_datas[g] = apply_filter(gd, spec; component=component, kwargs...)
@@ -336,47 +342,46 @@ function apply_filter(d::PanelData{T}, spec;
         end
     end
 
-    # Reassemble into PanelData preserving element type T and time_labels
+    # Reassemble into PanelData preserving element type T, time_labels, and input row order.
     total_rows = sum(nobs(gd) for gd in group_datas)
     n_v = d.n_vars
+    surv = Vector{Tuple{Int,Int,Int}}(undef, total_rows)
+    pos = 0
+    for g in 1:d.n_groups
+        gd = group_datas[g]
+        gmap = orig_by_gt[g]
+        nr = nobs(gd)
+        @inbounds for j in 1:nr
+            pos += 1
+            surv[pos] = (gmap[gd.time_index[j]], g, j)
+        end
+    end
+    if !issorted(surv; by=first)
+        sort!(surv; by=first)
+    end
     new_data = Matrix{T}(undef, total_rows, n_v)
     new_group_id = Vector{Int}(undef, total_rows)
     new_time_id = Vector{Int}(undef, total_rows)
     new_time_labels = d.time_labels === nothing ? nothing :
         similar(d.time_labels, total_rows)
+    new_cohort_id = d.cohort_id === nothing ? nothing : Vector{Int}(undef, total_rows)
 
-    row = 1
-    for g in 1:d.n_groups
+    @inbounds for r in 1:total_rows
+        orig_i, g, j = surv[r]
         gd = group_datas[g]
-        nr = nobs(gd)
-        new_data[row:row+nr-1, :] = gd.data
-        new_group_id[row:row+nr-1] .= g
-        new_time_id[row:row+nr-1] = gd.time_index
+        new_data[r, :] = @view gd.data[j, :]
+        new_group_id[r] = g
+        new_time_id[r] = gd.time_index[j]
         if new_time_labels !== nothing
-            new_time_labels[row:row+nr-1] = gd.dates
+            new_time_labels[r] = gd.dates[j]
         end
-        row += nr
+        if new_cohort_id !== nothing
+            new_cohort_id[r] = d.cohort_id[orig_i]
+        end
     end
 
     # Detect balanced using exact aligned time-period sets across all groups
     balanced = _panel_is_balanced(new_group_id, new_time_id, d.n_groups)
-
-    new_cohort_id = if d.cohort_id !== nothing
-        group_cohort = Dict{Int, Int}()
-        for i in 1:d.T_obs
-            group_cohort[d.group_id[i]] = d.cohort_id[i]
-        end
-        cid = Vector{Int}(undef, total_rows)
-        r = 1
-        for g in 1:d.n_groups
-            nr = nobs(group_datas[g])
-            cid[r:r+nr-1] .= group_cohort[g]
-            r += nr
-        end
-        cid
-    else
-        nothing
-    end
 
     PanelData{T}(new_data, copy(d.varnames), d.frequency, copy(d.tcode),
                  new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
@@ -469,7 +474,7 @@ function _invert_forecast_matrix_stage(mat::Matrix{T}, tr::DataTransform, s::Int
                     else
                         out[:, local_j] = cumsum(@view(out[:, local_j]))
                     end
-                elseif tc in (3, 6)
+                elseif tc in (3, 6, 7)
                     if is_se
                         fill!(@view(out[:, local_j]), T(NaN))
                     else
@@ -556,6 +561,71 @@ function _invert_forecast_vec(fc_v::Vector{T}, lo_v::Union{Nothing,Vector{T}},
            se_m === nothing ? nothing : vec(se_m)
 end
 
+function _has_cumulative_tcode(tr::DataTransform, cols::Vector{Int})::Bool
+    for s in 1:length(tr.stage_kinds)
+        tr.stage_kinds[s] == :tcode || continue
+        eff_tc = tr.tcodes[s]
+        any(j -> eff_tc[j] in (2, 3, 5, 6, 7), cols) && return true
+    end
+    return false
+end
+
+function _weighted_quantile_vec(vals::AbstractVector{<:Real}, w::AbstractVector{<:Real}, q::Real)::Float64
+    perm = sortperm(vals)
+    vs = Float64.(vals[perm])
+    ws = Float64.(w[perm])
+    wt = sum(ws)
+    (wt > 0.0 && isfinite(wt)) || return Float64(quantile(vals, q))
+    cp = (cumsum(ws) .- 0.5 .* ws) ./ wt
+    qf = Float64(q)
+    qf <= cp[1] && return vs[1]
+    qf >= cp[end] && return vs[end]
+    hi = searchsortedfirst(cp, qf)
+    lo = hi - 1
+    t = (qf - cp[lo]) / (cp[hi] - cp[lo])
+    return vs[lo] + t * (vs[hi] - vs[lo])
+end
+
+function _recompute_ci_from_draws_3d!(lo::Matrix{T}, hi::Matrix{T},
+                                      dr::Array{T,3}, conf_level::Real) where {T<:AbstractFloat}
+    alpha = 1.0 - Float64(conf_level)
+    ql, qh = alpha / 2.0, 1.0 - alpha / 2.0
+    for j in axes(lo, 2), h in axes(lo, 1)
+        col = @view dr[:, h, j]
+        if all(isfinite, col)
+            lo[h, j] = T(quantile(col, ql))
+            hi[h, j] = T(quantile(col, qh))
+        else
+            lo[h, j] = T(NaN)
+            hi[h, j] = T(NaN)
+        end
+    end
+    return lo, hi
+end
+
+function _recompute_ci_from_draws_4d!(lo::Array{T,3}, hi::Array{T,3},
+                                      dr::Array{T,4}, conf_level::Real,
+                                      weights::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
+    alpha = 1.0 - Float64(conf_level)
+    ql, qh = alpha / 2.0, 1.0 - alpha / 2.0
+    for sh in axes(lo, 3), j in axes(lo, 2), h in axes(lo, 1)
+        col = @view dr[:, h, j, sh]
+        if all(isfinite, col)
+            if weights !== nothing
+                lo[h, j, sh] = T(_weighted_quantile_vec(col, weights, ql))
+                hi[h, j, sh] = T(_weighted_quantile_vec(col, weights, qh))
+            else
+                lo[h, j, sh] = T(quantile(col, ql))
+                hi[h, j, sh] = T(quantile(col, qh))
+            end
+        else
+            lo[h, j, sh] = T(NaN)
+            hi[h, j, sh] = T(NaN)
+        end
+    end
+    return lo, hi
+end
+
 function invert_transform(fc::VARForecast{T}, tr::DataTransform; kind::Symbol=:levels) where {T}
     kind in (:levels, :irf) || throw(ArgumentError("kind must be :levels or :irf, got :$kind"))
     cols = _match_var_cols(fc.varnames, tr.varnames)
@@ -563,6 +633,9 @@ function invert_transform(fc::VARForecast{T}, tr::DataTransform; kind::Symbol=:l
     f_out, lo_out, hi_out, _, dr_out = _invert_forecast_arrays(
         fc.forecast, has_ci ? fc.ci_lower : nothing, has_ci ? fc.ci_upper : nothing,
         nothing, fc._draws, tr, cols, kind)
+    if has_ci && dr_out !== nothing && _has_cumulative_tcode(tr, cols)
+        _recompute_ci_from_draws_3d!(lo_out, hi_out, dr_out, fc.conf_level)
+    end
     return VARForecast{T}(f_out,
                           has_ci ? lo_out : copy(fc.ci_lower),
                           has_ci ? hi_out : copy(fc.ci_upper),
@@ -576,6 +649,9 @@ function invert_transform(fc::BVARForecast{T}, tr::DataTransform; kind::Symbol=:
     cols = _match_var_cols(fc.varnames, tr.varnames)
     f_out, lo_out, hi_out, _, dr_out = _invert_forecast_arrays(
         fc.forecast, fc.ci_lower, fc.ci_upper, nothing, fc._draws, tr, cols, kind)
+    if dr_out !== nothing && _has_cumulative_tcode(tr, cols)
+        _recompute_ci_from_draws_3d!(lo_out, hi_out, dr_out, fc.conf_level)
+    end
     return BVARForecast{T}(f_out, lo_out, hi_out, fc.horizon, fc.conf_level,
                            fc.point_estimate, copy(fc.varnames), dr_out,
                            fc.dates === nothing ? nothing : copy(fc.dates))
@@ -588,7 +664,68 @@ function invert_transform(fc::VECMForecast{T}, tr::DataTransform; kind::Symbol=:
     f_out, lo_out, hi_out, _, _ = _invert_forecast_arrays(
         fc.levels, has_ci ? fc.ci_lower : nothing, has_ci ? fc.ci_upper : nothing,
         nothing, nothing, tr, cols, kind)
-    return VECMForecast{T}(f_out, copy(fc.differences),
+    d_out = copy(fc.differences)
+    H = size(d_out, 1)
+    if _has_cumulative_tcode(tr, cols) && kind == :levels
+        # Under cumulative tcodes, recover level differences directly from inverted levels.
+        xp_last = nothing
+        for s in 1:length(tr.stage_kinds)
+            if tr.stage_kinds[s] == :tcode
+                xp_dict = tr.x_prevs[s]
+                xp_cand = get(xp_dict, "__tail__", get(xp_dict, "__ts__", nothing))
+                if xp_cand !== nothing && size(xp_cand, 1) >= 1
+                    xp_last = xp_cand[end, cols]
+                end
+                break
+            end
+        end
+        @inbounds for (lj, _) in enumerate(cols)
+            d_out[1, lj] = xp_last === nothing ? T(NaN) : (f_out[1, lj] - T(xp_last[lj]))
+            for h in 2:H
+                d_out[h, lj] = f_out[h, lj] - f_out[h - 1, lj]
+            end
+        end
+    else
+        for s in length(tr.stage_kinds):-1:1
+            sk = tr.stage_kinds[s]
+            if sk == :scale || sk == :rebase
+                _assert_global_stage(tr, s)
+                active = tr.active_masks[s]
+                smat = tr.scales[s]
+                @inbounds for (lj, j) in enumerate(cols)
+                    active[j] || continue
+                    sj = T(smat[1, j])
+                    for h in 1:H
+                        isfinite(d_out[h, lj]) && (d_out[h, lj] *= sj)
+                    end
+                end
+            elseif sk == :detrend && kind == :levels
+                haskey(tr.trend_coefs[s], "__ts__") || throw(ArgumentError(
+                    "Cannot invert panel detrend stage on a forecast object"))
+                meta = tr.trend_meta[s]["__ts__"]
+                t_grid = Float64(meta[3]) .+ Float64(meta[4]) .* (0:H)
+                tmat = _eval_trend_matrix(tr, s, "__ts__", t_grid)
+                active = tr.active_masks[s]
+                @inbounds for (lj, j) in enumerate(cols)
+                    active[j] || continue
+                    for h in 1:H
+                        isfinite(d_out[h, lj]) && (d_out[h, lj] += T(tmat[h + 1, j] - tmat[h, j]))
+                    end
+                end
+            elseif sk == :tcode && kind == :irf
+                eff_tc = tr.tcodes[s]
+                for (lj, j) in enumerate(cols)
+                    tc = eff_tc[j]
+                    if tc in (2, 5)
+                        d_out[:, lj] = cumsum(@view(d_out[:, lj]))
+                    elseif tc in (3, 6, 7)
+                        d_out[:, lj] = cumsum(cumsum(@view(d_out[:, lj])))
+                    end
+                end
+            end
+        end
+    end
+    return VECMForecast{T}(f_out, d_out,
                            has_ci ? lo_out : copy(fc.ci_lower),
                            has_ci ? hi_out : copy(fc.ci_upper),
                            fc.horizon, fc.ci_method, fc.conf_level,
@@ -784,7 +921,7 @@ function _invert_irf_3d_stage(arr::Array{T,3}, tr::DataTransform, s::Int,
                 for sh in 1:ns
                     out[:, lj, sh] = cumsum(@view(out[:, lj, sh]))
                 end
-            elseif tc in (3, 6)
+            elseif tc in (3, 6, 7)
                 for sh in 1:ns
                     out[:, lj, sh] = cumsum(cumsum(@view(out[:, lj, sh])))
                 end
@@ -829,6 +966,9 @@ function invert_transform(ir::ImpulseResponse{T}, tr::DataTransform; kind::Symbo
         end
     end
     w = _get_irf_weights(ir)
+    if has_ci && dr !== nothing && _has_cumulative_tcode(tr, cols)
+        _recompute_ci_from_draws_4d!(lo, hi, dr, ir._conf_level, w)
+    end
     return ImpulseResponse{T}(vals, lo, hi, ir.horizon, copy(ir.variables),
                               copy(ir.shocks), ir.ci_type, dr, ir._conf_level;
                               _weights=w, manifest=ir.manifest)
@@ -863,6 +1003,21 @@ function invert_transform(ir::BayesianImpulseResponse{T}, tr::DataTransform; kin
             dr = new_dr
         end
     end
+    if dr !== nothing && _has_cumulative_tcode(tr, cols)
+        bw = ir._weights
+        for q in 1:nq
+            qlv = ir.quantile_levels[q]
+            for sh in axes(qs, 3), j in axes(qs, 2), h in axes(qs, 1)
+                col = @view dr[:, h, j, sh]
+                if all(isfinite, col)
+                    qs[h, j, sh, q] = bw !== nothing ?
+                        T(_weighted_quantile_vec(col, bw, qlv)) : T(quantile(col, qlv))
+                else
+                    qs[h, j, sh, q] = T(NaN)
+                end
+            end
+        end
+    end
     return BayesianImpulseResponse{T}(qs, pe, ir.horizon, copy(ir.variables),
                                       copy(ir.shocks), copy(ir.quantile_levels), dr,
                                       ir.n_requested, ir.n_effective, ir.n_failed,
@@ -876,6 +1031,7 @@ function invert_transform(ir::LPImpulseResponse{T}, tr::DataTransform; kind::Sym
     v_out, lo_out, hi_out, se_out, _ = _invert_forecast_arrays(
         ir.values, ir.ci_lower, ir.ci_upper, ir.se, nothing, tr, cols, kind)
     H1 = size(ir.values, 1)
+    has_cum_tc = _has_cumulative_tcode(tr, cols)
     cc_out = if ir._cross_cov === nothing
         nothing
     else
@@ -897,7 +1053,7 @@ function invert_transform(ir::LPImpulseResponse{T}, tr::DataTransform; kind::Sym
                             L = _cumsum_matrix_op(H1, 1)
                             cc_j = L * cc_j * L'
                             cc_j .= 0.5 .* (cc_j .+ cc_j')
-                        elseif tc in (3, 6)
+                        elseif tc in (3, 6, 7)
                             L2 = _cumsum_matrix_op(H1, 2)
                             cc_j = L2 * cc_j * L2'
                             cc_j .= 0.5 .* (cc_j .+ cc_j')
@@ -921,6 +1077,20 @@ function invert_transform(ir::LPImpulseResponse{T}, tr::DataTransform; kind::Sym
             se_out[:, lj] = T[isfinite(cc_j[h, h]) ? sqrt(max(cc_j[h, h], 0.0)) : NaN for h in 1:H1]
         end
         res
+    end
+    # Never return cumsummed pointwise CI bounds on cumulative tcode transforms:
+    # recompute from exact transformed SEs (or NaN when cross-horizon covariance is unavailable).
+    if has_cum_tc
+        z_crit = T(Distributions.quantile(Distributions.Normal(), 0.5 + 0.5 * Float64(ir.conf_level)))
+        @inbounds for lj in eachindex(cols), h in 1:H1
+            if isfinite(v_out[h, lj]) && isfinite(se_out[h, lj])
+                lo_out[h, lj] = v_out[h, lj] - z_crit * se_out[h, lj]
+                hi_out[h, lj] = v_out[h, lj] + z_crit * se_out[h, lj]
+            else
+                lo_out[h, lj] = T(NaN)
+                hi_out[h, lj] = T(NaN)
+            end
+        end
     end
     return LPImpulseResponse{T}(v_out, lo_out, hi_out, se_out, ir.horizon,
                                 copy(ir.response_vars), ir.shock_var,

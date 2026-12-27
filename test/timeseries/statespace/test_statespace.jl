@@ -580,4 +580,50 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
             @test m_ll isa StateSpaceModel && isfinite(m_ll.loglik)
         end
     end
+
+    @testset "v2.2.2 Regressions (EMP-036, EMP-040, EMP-044)" begin
+        # EMP-036: estimate_local_level(init_mode=:diffuse) forwards to exact diffuse kernel
+        nile = load_example(:nile).data[:, 1]
+        m_d1 = estimate_local_level(nile; init_mode=:diffuse, kappa=1e6)
+        m_d2 = estimate_local_level(nile; init_mode=:diffuse, kappa=1e9)
+        @test m_d1.filtered_state[1, 1] ≈ 1120.0 atol=1e-8
+        @test m_d1.loglik ≈ m_d2.loglik atol=1e-6
+        @test m_d1.theta ≈ m_d2.theta rtol=1e-4
+        ll_exact = MacroEconometricModels._kalman_filter!(
+            nothing, reshape(nile, 1, :), m_d1.Z, m_d1.Tt, m_d1.Q, m_d1.H;
+            a0=[0.0], P0=[0.0;;], predict_first=false, init_mode=:diffuse)
+        @test m_d1.loglik ≈ ll_exact atol=1e-10
+
+        # EMP-040: m.builder(m.theta) reconstructs fitted matrices accurately (never exp(15099)=Inf)
+        m_ll = estimate_local_level(nile)
+        nt_ll = m_ll.builder(m_ll.theta)
+        @test nt_ll.H ≈ m_ll.H rtol=1e-10
+        @test nt_ll.Q ≈ m_ll.Q rtol=1e-10
+        m_llt = estimate_local_linear_trend(nile)
+        nt_llt = m_llt.builder(m_llt.theta)
+        @test nt_llt.H ≈ m_llt.H rtol=1e-10
+        @test nt_llt.Q ≈ m_llt.Q rtol=1e-10
+        # Custom theta_transform without theta_inverse sets builder = nothing rather than lying
+        build_c = θ -> (Z=[1.0;;], H=[exp(θ[1]);;], T=[1.0;;], Q=[exp(θ[2]);;])
+        m_notinv = estimate_statespace(nile, build_c, [log(15000.0), log(1500.0)];
+                                       theta_transform=(θ -> exp.(θ)))
+        @test m_notinv.builder === nothing
+
+        # EMP-044: estimate_tvp_reg preserves full time-varying Z_tv for kalman_simulation_smoother
+        rng = Xoshiro(4401)
+        T_tvp = 100
+        X_tvp = randn(rng, T_tvp, 1)
+        b_true = cumsum(0.05 .* randn(rng, T_tvp))
+        y_tvp = 1.0 .+ b_true .* X_tvp[:, 1] .+ 0.2 .* randn(rng, T_tvp)
+        tvp = estimate_tvp_reg(y_tvp, X_tvp)
+        @test tvp.Z_tv !== nothing
+        @test size(tvp.Z_tv) == (1, 2, T_tvp)
+        @test tvp.Z_tv[1, :, end] ≈ vec(tvp.Z) atol=1e-12
+        sim_tvp = kalman_simulation_smoother(tvp; n_draws=200, antithetic=true, seed=4402)
+        mean_tvp = dropdims(mean(sim_tvp; dims=3); dims=3)
+        @test maximum(abs, mean_tvp .- tvp.smoothed_state) < 1e-10
+        tvp_refilt = estimate_statespace(tvp.y, tvp)
+        @test tvp_refilt.loglik ≈ tvp.loglik atol=1e-10
+        @test tvp_refilt.smoothed_state ≈ tvp.smoothed_state atol=1e-10
+    end
 end

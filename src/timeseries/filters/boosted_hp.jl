@@ -79,6 +79,8 @@ function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     dts = _coerce_model_dates(dates; len=T_obs)
     stopping ∈ (:adf, :bic, :fixed) || throw(ArgumentError(
         "stopping must be :adf, :bic, or :fixed, got :$stopping"))
+    stopping === :adf && T_obs < 20 && throw(ArgumentError(
+        "Boosted HP with stopping=:adf requires at least 20 observations, got $T_obs"))
 
     lam = T(lambda)
     sig = T(alpha)
@@ -341,13 +343,14 @@ end
 """Get ADF p-value for cycle stationarity check."""
 function _adf_pvalue(cyc::Vector{T}) where {T<:AbstractFloat}
     n = length(cyc)
-    n < 5 && return one(T)  # too short to test
+    n < 20 && throw(ArgumentError(
+        "Boosted HP with stopping=:adf requires at least 20 observations, got $n"))
     lag_count = floor(Int, (n - 1)^(1//3))
     try
         result = test_adf(cyc; trend=:trend, lags=lag_count)
         return T(result.pvalue)
     catch _err
-        (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
-        return one(T)  # if test fails, assume non-stationary
+        (_is_numerical_fallback_error(_err) || _err isa DataValidationError) || rethrow(_err)
+        return one(T)  # if numerical check fails (e.g., constant cycle), assume non-stationary
     end
 end

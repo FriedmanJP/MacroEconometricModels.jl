@@ -57,7 +57,7 @@ shows `m⁺_h` and `m⁻_h` (with their bootstrap bands, if present) and the asy
 curve `m⁺_h − m⁻_h`, converging to θ⁺ / θ⁻ as `h` grows.
 """
 function plot_result(mm::NARDLMultipliers{T}; view::Symbol=:multipliers,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view == :multipliers ||
         throw(ArgumentError("view must be :multipliers for NARDLMultipliers; got :$view"))
     panels = [_plot_nardl_multiplier_panel(mm, i) for i in eachindex(mm.reg_names)]
@@ -117,7 +117,7 @@ ARDL levels-model coefficients as a horizontal dot-and-whisker plot
 the panel subtitle. Only `view=:coef` is defined.
 """
 function plot_result(m::ARDLModel{T}; view::Symbol=:coef, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     view === :coef ||
         throw(ArgumentError("unknown view :$view; valid views: :coef"))
@@ -142,7 +142,7 @@ in the subtitle. Bands exist only at the stored level, so no `level` keyword
 applies.
 """
 function plot_result(b::ARDLBoundsTest{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     idx = findfirst(==(b.level), b.levels)
     if idx === nothing
         idx = argmin(abs.(b.levels .- b.level))
@@ -173,7 +173,7 @@ ARDL long-run multipliers as a horizontal dot-and-whisker plot
 reference line.
 """
 function plot_result(lr::ARDLLongRun{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("ardl_lr", lr.varnames, lr.theta, lr.se;
@@ -185,7 +185,7 @@ function plot_result(lr::ARDLLongRun{T}; title::String="",
 end
 
 """
-    plot_result(s::NARDLSymmetryTest; title="", save_path=nothing, level=5)
+    plot_result(s::NARDLSymmetryTest; title="", save_path=nothing, alpha=0.05)
 
 NARDL long/short-run symmetry Wald tests: per-regressor χ² and F p-values as
 bars against `α` (default 5%). Long-run (`θ⁺ = θ⁻`) and short-run (cumulative

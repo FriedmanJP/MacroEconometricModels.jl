@@ -392,4 +392,24 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
         @test_throws DataValidationError estimate_nardl(y_nan, x; p=1, q=1)
         @test_throws DataValidationError estimate_nardl(y, x_inf; p=1, q=1)
     end
+
+    @testset "v2.2.2 regression: EMP-065 test_bounds(::NARDLModel) forwards kwargs" begin
+        rng = Xoshiro(222065)
+        x = cumsum(randn(rng, 55))
+        y = 0.6 .* x .+ randn(rng, 55)
+        m = estimate_nardl(y, x; p=1, q=1, case=3)
+        @test test_bounds(m) === m.bounds
+        bt_nar = test_bounds(m; cv_source=:narayan, alpha=0.01)
+        bt_nar_ref = test_bounds(m.ardl; cv_source=:narayan, alpha=0.01)
+        @test bt_nar.cv_source === :narayan
+        @test bt_nar.level ≈ 0.01 atol=1e-12
+        @test bt_nar.fstat ≈ bt_nar_ref.fstat atol=1e-12
+        @test bt_nar.f_upper ≈ bt_nar_ref.f_upper atol=1e-12
+        bt_c2 = test_bounds(m; case=2, alpha=0.10)
+        bt_c2_ref = test_bounds(m.ardl; case=2, alpha=0.10)
+        @test bt_c2.case == 2
+        @test bt_c2.fstat ≈ bt_c2_ref.fstat atol=1e-12
+        @test_throws ArgumentError test_bounds(m; cv_source=:bogus)
+        @test_throws ArgumentError test_bounds(m; cv_source=:narayan, alpha=0.025)
+    end
 end

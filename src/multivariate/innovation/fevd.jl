@@ -26,8 +26,10 @@ function _fevd_from_setid_draws(model::VARModel{T}, horizon::Int, method::Symbol
     end
     decomp = zeros(T, n, n, horizon)
     props = zeros(T, n, n, horizon)
+    use_wts = wts !== nothing && length(wts) == n_acc &&
+              (maximum(wts) - minimum(wts) > eps(T))
     @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
-        if wts === nothing
+        if !use_wts
             decomp[v, sh, h] = quantile(@view(decomp_draws[:, v, sh, h]), T(0.5))
             props[v, sh, h] = quantile(@view(props_draws[:, v, sh, h]), T(0.5))
         else
@@ -62,7 +64,7 @@ function _fevd_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method:
         identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
         identify_narrative(model, check_func, narrative_check, horizon;
                            max_draws=max_draws, store_all=true, rng=rng)
-    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, s.n_accepted, nothing)
+    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, s.n_accepted, s.weights)
 end
 
 const _FEVD_SETID_DISPATCH = Dict{Symbol,Function}(
@@ -291,7 +293,7 @@ function fevd(post::BVARPosterior, horizon::Int;
     ET = eltype(use_data)
 
     # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
-    if method === :arias
+    if method === :arias || (method === :narrative && restrictions !== nothing && check_func === nothing)
         rng_a, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; rng=rng, kwargs...)
         use_data_a = isempty(data) ? nothing : data
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
@@ -302,6 +304,44 @@ function fevd(post::BVARPosterior, horizon::Int;
         return BayesianFEVD{ET}(fv.quantiles, fv.point_estimate, fv.horizon,
             fv.variables, shock_names, fv.quantile_levels,
             fv.n_requested, fv.n_effective, fv.n_failed)
+    end
+
+    # ADRR (2018) importance-weighted identified-set posterior for :sign / :narrative
+    if method === :sign || method === :narrative
+        n_nar_sims = Int(get(kwargs, :n_narrative_sims, 200))
+        extra_kw = Base.structdiff((; kwargs...), NamedTuple{(:n_narrative_sims,)})
+        _validate_compute_Q_kwargs(method, extra_kw; caller="fevd(::BVARPosterior)", include_common=true)
+        all_irfs, w_norm, valid_idx = _process_bvar_setid_weighted(
+            post, method, horizon;
+            use_data=use_data, check_func=check_func, narrative_check=narrative_check,
+            max_draws=max_draws, n_narrative_sims=n_nar_sims, threaded=threaded, rng=rng)
+        samples = length(valid_idx)
+        all_fevds = zeros(ET, samples, n, n, horizon)
+        @inbounds for s in 1:samples
+            _, props = _compute_fevd(all_irfs[s, :, :, :], n, horizon)
+            all_fevds[s, :, :, :] = props
+        end
+        q_vec = ET.(quantiles)
+        fevd_q = zeros(ET, n, n, horizon, length(q_vec))
+        fevd_m = zeros(ET, n, n, horizon)
+        @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
+            vals = @view all_fevds[:, v, sh, h]
+            fevd_m[v, sh, h] = est_central === :median ? _weighted_quantile(vals, w_norm, ET(0.5)) : sum(w_norm .* vals)
+            for (qi, q) in enumerate(q_vec)
+                fevd_q[v, sh, h, qi] = _weighted_quantile(vals, w_norm, q)
+            end
+        end
+        snames = if shock_names !== nothing
+            length(shock_names) == n || throw(ArgumentError(
+                "shock_names length ($(length(shock_names))) must match n ($n)",
+            ))
+            Vector{String}(shock_names)
+        else
+            post.varnames
+        end
+        n_req = post.n_draws
+        return BayesianFEVD{ET}(fevd_q, fevd_m, horizon, post.varnames, snames, q_vec,
+                                n_req, samples, n_req - samples)
     end
 
     _validate_compute_Q_kwargs(method, kwargs; caller="fevd(::BVARPosterior)", include_common=true)
@@ -576,8 +616,8 @@ end
 
 """
     generalized_fevd(post::BVARPosterior, horizon; normalize=false, quantiles=[0.16, 0.5, 0.84],
-                     point_estimate=:mean, shock_names=nothing, max_draws=1000,
-                     threaded=true) -> BayesianFEVD
+                     point_estimate=:mean, shock_names=nothing, n_draws=nothing,
+                     max_draws=nothing, threaded=true) -> BayesianFEVD
 
 Bayesian generalized FEVD (Pesaran & Shin 1998) with posterior credible bands.
 
@@ -596,7 +636,8 @@ contributes, and there is no rotation to accept or reject.
 - `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Labels for the shock dimension (defaults to `post.varnames`).
-- `max_draws::Int=1000`: Maximum number of posterior draws processed.
+- `n_draws::Union{Nothing,Int}=nothing`: Maximum number of posterior draws processed (`nothing` uses `max_draws` or `min(post.n_draws, 1000)`).
+- `max_draws::Union{Nothing,Int}=nothing`: Backward-compatible alias for `n_draws`.
 - `threaded::Bool=true`: Parallelize quantile aggregation across threads when beneficial.
 
 # Returns
@@ -611,14 +652,18 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
                           point_estimate::Symbol=:mean,
                           central::Union{Nothing,Symbol}=nothing,
                           shock_names::Union{Nothing,Vector{String}}=nothing,
-                          max_draws::Int=1000, threaded::Bool=true)
+                          n_draws::Union{Nothing,Int}=nothing,
+                          max_draws::Union{Nothing,Int}=nothing,
+                          threaded::Bool=true)
     est_central = _resolve_bvar_central(point_estimate, central)
     horizon > 0 || throw(ArgumentError("horizon must be positive, got $horizon"))
+    cap = n_draws !== nothing ? n_draws : (max_draws !== nothing ? max_draws : 1000)
+    cap >= 1 || throw(ArgumentError("n_draws must be positive, got $cap"))
     n = post.n
     p = post.p
     ET = eltype(post.Sigma_draws)
-    n_draws = size(post.B_draws, 1)
-    n_use = min(n_draws, max_draws)
+    n_avail = size(post.B_draws, 1)
+    n_use = min(n_avail, cap)
 
     # Stack in (variable, shock, horizon) order — unified with FEVD (#527).
     # Filter non-stationary draws to prevent explosive Φ_h overflow and report MC counts

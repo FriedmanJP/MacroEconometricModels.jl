@@ -223,7 +223,7 @@ single hue with a color legend (plotrule PLT-15 / Heatmaps rule 3), and the sele
 minimum-IC cell is marked. Unknown `view` throws `ArgumentError`.
 """
 function plot_result(sel::ARIMAOrderSelection; view::Symbol=:aic, title::String="",
-                     ncols::Int=0, save_path::Union{String,Nothing}=nothing)
+                     ncols::Int=0, save_path::Union{AbstractString,Nothing}=nothing)
     if view === :aic
         M = sel.aic_matrix; bp = sel.best_p_aic; bq = sel.best_q_aic; lbl = "AIC"
     elseif view === :bic
@@ -246,4 +246,59 @@ function plot_result(sel::ARIMAOrderSelection; view::Symbol=:aic, title::String=
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols)
     save_path !== nothing && save_plot(p, save_path)
     p
+end
+
+# =============================================================================
+# Long-memory estimators: GPHResult & LocalWhittleResult
+# =============================================================================
+
+"""
+    plot_result(r::GPHResult; conf_level=DEFAULT_CI_MACRO, title="", save_path=nothing)
+
+Plot the Geweke–Porter-Hudak fractional-differencing estimate ``\\hat{d}`` with its
+`conf_level` normal confidence interval against a zero reference line (`H₀: d = 0`).
+"""
+function plot_result(r::GPHResult{T};
+                     conf_level::Real=DEFAULT_CI_MACRO,
+                     title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    lv = _validate_conf_level(conf_level)
+    z = _conf_z(lv)
+    lo = Float64(r.d) - z * Float64(r.se)
+    hi = Float64(r.d) + z * Float64(r.se)
+    id = _next_plot_id("gph_d")
+    data = "[{\"name\":\"d̂ (GPH)\",\"effect\":$(_json(Float64(r.d))),\"ci_lo\":$(_json(lo)),\"ci_hi\":$(_json(hi))}]"
+    js = _render_coef_plot_js(id, data; ref_value=0, xlabel="Fractional integration d", ylabel="")
+    ft = isempty(title) ? "GPH Fractional-Integration Estimate" : title
+    sub = "d̂=$(_fmt(r.d; digits=4)), SE=$(_fmt(r.se; digits=4)), t=$(_fmt(r.tstat; digits=3)), " *
+          "p=$(_format_pvalue(r.pval)), m=$(r.m), n=$(r.n), $(_ci_pct(lv))% CI"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ft, subtitle=sub, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(r::LocalWhittleResult; conf_level=DEFAULT_CI_MACRO, title="",
+                save_path=nothing)
+
+Plot the Local Whittle fractional-differencing estimate ``\\hat{d}`` with its
+`conf_level` normal confidence interval against a zero reference line (`H₀: d = 0`).
+"""
+function plot_result(r::LocalWhittleResult{T};
+                     conf_level::Real=DEFAULT_CI_MACRO,
+                     title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    lv = _validate_conf_level(conf_level)
+    z = _conf_z(lv)
+    lo = Float64(r.d) - z * Float64(r.se)
+    hi = Float64(r.d) + z * Float64(r.se)
+    id = _next_plot_id("lw_d")
+    data = "[{\"name\":\"d̂ (Local Whittle)\",\"effect\":$(_json(Float64(r.d))),\"ci_lo\":$(_json(lo)),\"ci_hi\":$(_json(hi))}]"
+    js = _render_coef_plot_js(id, data; ref_value=0, xlabel="Fractional integration d", ylabel="")
+    ft = isempty(title) ? "Local Whittle Fractional-Integration Estimate" : title
+    sub = "d̂=$(_fmt(r.d; digits=4)), SE=$(_fmt(r.se; digits=4)), t=$(_fmt(r.tstat; digits=3)), " *
+          "p=$(_format_pvalue(r.pval)), m=$(r.m), n=$(r.n), $(_ci_pct(lv))% CI"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ft, subtitle=sub, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
 end

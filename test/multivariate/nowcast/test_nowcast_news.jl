@@ -290,4 +290,14 @@ end
     Y32 = Float32.(randn(Random.Xoshiro(3500), 40, 3)); Y32[35:40, 2] .= NaN32
     m32 = estimate_nowcast_dfm(Y32, 3, 0; r=1, p=1, max_iter=10, tol=1e-2)
     @test m32 isa NowcastDFM{Float32} && !any(isnan, m32.X_sm)
+
+    # EMP-109: nowcast_news accepts Symbol varnames on both NowcastDFM and NowcastBVAR
+    X_sym_old = copy(_NC_Y); X_sym_old[end, 1] = NaN
+    sym_names = [:M1, :M2, :M3, :M4, :GDP]
+    ns_dfm = nowcast_news(_NC_M, X_sym_old, _NC_Y, 60; target_var=5, varnames=sym_names)
+    ns_bvar = nowcast_news(_NC_MB, X_sym_old, _NC_Y, 60; target_var=5, varnames=sym_names)
+    @test ns_dfm.group_names == ["M1", "M2", "M3", "M4", "GDP"]
+    @test ns_bvar.group_names == ["M1", "M2", "M3", "M4", "GDP"]
+    @test startswith(ns_dfm.variable_names[1], "M1_")
+    @test startswith(ns_bvar.variable_names[1], "M1_")
 end

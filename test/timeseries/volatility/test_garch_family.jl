@@ -403,4 +403,68 @@ end
         @test_throws ArgumentError estimate_figarch(y_short, 1, 1)
         @test_throws ArgumentError estimate_fiegarch(y_short, 1, 1)
     end
+
+    @testset "v2.2.2 Regressions (EMP-053, EMP-054, EMP-055, EMP-057)" begin
+        Mod = MacroEconometricModels
+        # EMP-053: _egarch_filter sets pre-sample news g(z_{t-i}) = 0 for t - i < 1
+        y_unit = [0.5, -0.3, 0.8, -1.2, 0.4]
+        _, _, lh = Mod._egarch_filter(0.0, [0.3], [0.0], [0.9], y_unit, 1.0)
+        @test lh[1] ≈ 0.9 atol=1e-12
+
+        # EMP-054: EGARCH(:student_t) has Inf unconditional variance when alpha or gamma != 0
+        m_eg_t = EGARCHModel(y_sym, 1, 1, 0.0, -0.1, [0.15], [-0.05], [0.85],
+                             ones(length(y_sym)), y_sym, y_sym, zeros(length(y_sym)),
+                             -200.0, 412.0, 430.0, :mle, true, 10,
+                             Matrix{Float64}(I, 6, 6), :student_t, 6.0)
+        @test isinf(unconditional_variance(m_eg_t))
+        m_eg_t0 = EGARCHModel(y_sym, 1, 1, 0.0, -0.1, [0.0], [0.0], [0.85],
+                              ones(length(y_sym)), y_sym, y_sym, zeros(length(y_sym)),
+                              -200.0, 412.0, 430.0, :mle, true, 10,
+                              Matrix{Float64}(I, 6, 6), :student_t, 6.0)
+        @test unconditional_variance(m_eg_t0) ≈ exp(-0.1 / 0.15) rtol=1e-12
+
+        # EMP-054: _simplex_from_logits overflow stabilization
+        w_hi = Mod._simplex_from_logits([800.0, 0.0], 3)
+        @test all(isfinite, w_hi)
+        @test w_hi ≈ [1.0, 0.0, 0.0] atol=1e-12
+        w_lo = Mod._simplex_from_logits([-800.0, -800.0], 3)
+        @test w_lo ≈ [0.0, 0.0, 1.0] atol=1e-12
+
+        # EMP-055: reject constant zero-variance series across all volatility estimators
+        y_const = fill(5.0, 100)
+        @test_throws ArgumentError estimate_arch(y_const, 1)
+        @test_throws ArgumentError estimate_garch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_egarch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_gjr_garch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_igarch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_aparch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_cgarch(y_const)
+        @test_throws ArgumentError estimate_figarch(y_const, 1, 1)
+        @test_throws ArgumentError estimate_fiegarch(y_const, 1, 1)
+        rng = Xoshiro(5555)
+        Y_c = hcat(fill(1.0, 100), randn(rng, 100))
+        @test_throws ArgumentError estimate_ccc(Y_c)
+        @test_throws ArgumentError estimate_dcc(Y_c)
+        @test_throws ArgumentError estimate_bekk(Y_c)
+
+        # EMP-057: confint(::MGARCHModel), predict(::MGARCHModel, h), news_impact_curve(::ARCHModel)
+        Y_mg = dgp_mgarch(Xoshiro(5758); kind=:dcc, T=200).Y
+        m_ccc = estimate_ccc(Y_mg)
+        @test size(confint(m_ccc)) == (0, 2)
+        m_dcc = estimate_dcc(Y_mg)
+        ci68 = confint(m_dcc; level=0.68)
+        ci95 = confint(m_dcc; level=0.95)
+        @test size(ci68) == (2, 2)
+        @test all((ci95[:, 2] .- ci95[:, 1]) .> (ci68[:, 2] .- ci68[:, 1]))
+        fc_mg = forecast(m_dcc, 4)
+        pr_mg = predict(m_dcc, 4)
+        @test pr_mg ≈ fc_mg.covariance atol=1e-12
+
+        m_arch = estimate_arch(y_sym, 2)
+        nic_a = news_impact_curve(m_arch; range=(-2.0, 2.0), n_points=21)
+        @test length(nic_a.shocks) == 21
+        @test length(nic_a.variance) == 21
+        @test all(nic_a.variance .> 0)
+        @test nic_a.variance[1] ≈ nic_a.variance[end] rtol=1e-12
+    end
 end

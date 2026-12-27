@@ -125,12 +125,64 @@ function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
     return hcat(est .- z .* se, est .+ z .* se)
 end
 
+function _did_cs_confint_rescale(r::DIDResult{T}, level::Union{Nothing,Real}) where {T}
+    level === nothing && return hcat(r.ci_lower, r.ci_upper)
+    lv = _validate_conf_level(level)
+    isapprox(lv, Float64(r.conf_level); atol=1e-12) && return hcat(r.ci_lower, r.ci_upper)
+    for i in eachindex(r.att)
+        if isfinite(r.att[i]) && !isfinite(r.se[i])
+            throw(ArgumentError(
+                "cannot rescale DiD confidence intervals analytically to level=$level " *
+                "because standard error at index $i is non-finite"))
+        end
+    end
+    z_lv = T(_conf_z(lv))
+    active = findall(i -> isfinite(r.att[i]) && isfinite(r.se[i]) && r.se[i] > zero(T),
+                     eachindex(r.att))
+    if r.method === :callaway_santanna && r.att_vcov !== nothing && length(active) >= 2
+        n_act = length(active)
+        V_act = Matrix{T}(r.att_vcov[active, active])
+        inv_d = T[one(T) / r.se[i] for i in active]
+        C = Matrix{T}(undef, n_act, n_act)
+        @inbounds for j in 1:n_act, i in 1:n_act
+            C[i, j] = V_act[i, j] * inv_d[i] * inv_d[j]
+        end
+        C = T(0.5) .* (C .+ C')
+        F = eigen(Symmetric(C))
+        L_sqrt = F.vectors * Diagonal(sqrt.(max.(F.values, zero(T))))
+        rng = Xoshiro(0x4353_4449_445F_4349)
+        n_sim = 5000
+        sup_t = Vector{T}(undef, n_sim)
+        z_raw = Vector{T}(undef, n_act)
+        z_cor = Vector{T}(undef, n_act)
+        for b in 1:n_sim
+            randn!(rng, z_raw)
+            mul!(z_cor, L_sqrt, z_raw)
+            mval = zero(T)
+            @inbounds for j in 1:n_act
+                a = abs(z_cor[j])
+                a > mval && (mval = a)
+            end
+            sup_t[b] = mval
+        end
+        c_sim_lv = T(quantile(sup_t, Float64(lv)))
+        c_sim_st = T(quantile(sup_t, Float64(r.conf_level)))
+        c_ratios = T[(r.ci_upper[i] - r.ci_lower[i]) / (T(2) * r.se[i]) for i in active]
+        c_stored = median(c_ratios)
+        anchor = (isfinite(c_stored) && c_stored > zero(T) && c_sim_st > zero(T)) ?
+                 (c_stored / c_sim_st) : one(T)
+        c_unif = max(c_sim_lv * anchor, z_lv)
+        return hcat(r.att .- c_unif .* r.se, r.att .+ c_unif .* r.se)
+    end
+    return hcat(r.att .- z_lv .* r.se, r.att .+ z_lv .* r.se)
+end
+
 # StatsAPI interface
 StatsAPI.nobs(r::DIDResult) = r.n_obs
 StatsAPI.coef(r::DIDResult) = r.att
 StatsAPI.stderror(r::DIDResult) = r.se
 StatsAPI.confint(r::DIDResult; level::Union{Nothing,Real}=nothing) =
-    _did_confint_rescale(r.att, r.se, r.ci_lower, r.ci_upper, r.conf_level, level)
+    _did_cs_confint_rescale(r, level)
 StatsAPI.vcov(r::DIDResult) = r.att_vcov
 
 # =============================================================================
@@ -472,14 +524,18 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
     use_simult_ci = (r.method === :callaway_santanna) &&
-                    isapprox(lv, Float64(r.conf_level); atol=1e-12) &&
                     length(r.ci_lower) == length(r.att) &&
-                    length(r.ci_upper) == length(r.att)
+                    length(r.ci_upper) == length(r.att) &&
+                    (isapprox(lv, Float64(r.conf_level); atol=1e-12) ||
+                     (r.att_vcov !== nothing &&
+                      count(i -> isfinite(r.att[i]) && isfinite(r.se[i]) && r.se[i] > zero(T),
+                            eachindex(r.att)) >= 2))
+    ci_disp = use_simult_ci ? _did_cs_confint_rescale(r, lv) : nothing
     _coef_table(io, "Event-Study Coefficients", evt_names,
                 T.(r.att), T.(r.se); dist=:z, level=lv, ref_rows=ref_rows,
                 omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted),
-                ci_lower=use_simult_ci ? T.(r.ci_lower) : nothing,
-                ci_upper=use_simult_ci ? T.(r.ci_upper) : nothing)
+                ci_lower=ci_disp !== nothing ? T.(ci_disp[:, 1]) : nothing,
+                ci_upper=ci_disp !== nothing ? T.(ci_disp[:, 2]) : nothing)
     if use_simult_ci
         _show_note(io, "Note: Event-study CIs are simultaneous uniform confidence bands (Callaway & Sant'Anna 2021 multiplier bootstrap).")
     end
@@ -511,7 +567,7 @@ end
 
 function Base.show(io::IO, r::EventStudyLP{T}; conf_level::Real=r.conf_level) where {T}
     lv = _validate_conf_level(conf_level)
-    lp_str = r.clean_controls ? "LP-DiD (Dube et al. 2025)" : "Event Study LP"
+    lp_str = "Event Study LP"
 
     left = Pair{String,Any}[
         "Dependent variable" => r.outcome_var,
