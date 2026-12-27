@@ -490,6 +490,269 @@ function kalman_simulation_smoother(
     return draw_obs ? (states=states, obs=obs) : states
 end
 
+# Time-varying observation matrix Z_tv (n_obs × n_state × T_obs) Kalman filter & smoother helpers
+function _tvz_kalman_filter!(store::KalmanFilterStore{T}, Ym::AbstractMatrix{T},
+                              Z_tv::AbstractArray{T,3}, Tm::AbstractMatrix{T},
+                              RQRm::AbstractMatrix{T}, Hm::AbstractMatrix{T};
+                              d::Union{Nothing,Vector{T}}=nothing,
+                              b::Union{Nothing,Vector{T}}=nothing,
+                              a0::AbstractVector{T}, P0::AbstractMatrix{T},
+                              predict_first::Bool=false) where {T<:AbstractFloat}
+    n_obs, T_obs = size(Ym)
+    n_state = length(a0)
+    keep_innov = store.v !== nothing
+    a = Vector{T}(a0)
+    P = Matrix{T}(P0)
+    _symmetrize!(P)
+    ap = Vector{T}(undef, n_state)
+    Pp = Matrix{T}(undef, n_state, n_state)
+    ll = zero(T)
+    log2pi = T(log(2π))
+    eps_T = eps(T)
+
+    for t in 1:T_obs
+        if t == 1 && !predict_first
+            copyto!(ap, a)
+            copyto!(Pp, P)
+            _symmetrize!(Pp)
+        else
+            mul!(ap, Tm, a)
+            if b !== nothing
+                @inbounds for i in 1:n_state
+                    ap[i] += b[i]
+                end
+            end
+            Pp = Tm * P * Tm' .+ RQRm
+            _symmetrize!(Pp)
+        end
+        @inbounds store.a_pred[:, t] = ap
+        @inbounds store.P_pred[:, :, t] = Pp
+
+        obs_idx = findall(i -> !isnan(Ym[i, t]), 1:n_obs)
+        k = length(obs_idx)
+        if k == 0
+            copyto!(a, ap)
+            copyto!(P, Pp)
+            if keep_innov
+                store.v[t] = zeros(T, 0)
+                store.F[t] = zeros(T, 0, 0)
+                store.K[t] = zeros(T, n_state, 0)
+            end
+        elseif n_obs == 1 && k == 1
+            zt = Vector{T}(@view Z_tv[1, :, t])
+            PZ = Pp * zt
+            h11 = Hm[1, 1]
+            f = dot(zt, PZ) + h11
+            f = f > zero(T) ? f : eps_T
+            di = d === nothing ? zero(T) : d[1]
+            v = Ym[1, t] - di - dot(zt, ap)
+            Kk = PZ ./ f
+            a = ap .+ Kk .* v
+            IKZ = Matrix{T}(I, n_state, n_state) .- Kk * zt'
+            P = IKZ * Pp * IKZ' .+ h11 .* (Kk * Kk')
+            _symmetrize!(P)
+            ll += -T(0.5) * (log2pi + log(f) + (v * v) / f)
+            if keep_innov
+                store.v[t] = T[v]
+                store.F[t] = fill(f, 1, 1)
+                store.K[t] = reshape(copy(Kk), n_state, 1)
+            end
+        else
+            Zt = Matrix{T}(@view Z_tv[obs_idx, :, t])
+            Ht = Matrix{T}(Hm[obs_idx, obs_idx])
+            dt = d === nothing ? zeros(T, k) : d[obs_idx]
+            v = Vector{T}(Ym[obs_idx, t]) .- dt .- Zt * ap
+            F = Zt * Pp * Zt' .+ Ht
+            _symmetrize!(F)
+            L = safe_cholesky(F)
+            logdetF = T(2) * sum(log, diag(L))
+            ZPt = Zt * Pp'
+            ldiv!(L, ZPt)
+            ldiv!(L', ZPt)
+            Kt = Matrix{T}(ZPt')
+            a = ap .+ Kt * v
+            IKZ = Matrix{T}(I, n_state, n_state) .- Kt * Zt
+            P = IKZ * Pp * IKZ' .+ Kt * Ht * Kt'
+            _symmetrize!(P)
+            w = L \ v
+            ll += -T(0.5) * (k * log2pi + logdetF + dot(w, w))
+            if keep_innov
+                store.v[t] = v
+                store.F[t] = F
+                store.K[t] = Kt
+            end
+        end
+        @inbounds store.a_filt[:, t] = a
+        @inbounds store.P_filt[:, :, t] = P
+    end
+    return ll
+end
+
+function _tvz_simulation_smoother(
+    Ym::Matrix{T}, Z_tv::Array{T,3}, Tm::Matrix{T}, Rm::Matrix{T},
+    Hm::Matrix{T}, Qm::Matrix{T}, a1m::Vector{T}, P1m::Matrix{T};
+    c::Union{Nothing,Vector{T}}=nothing,
+    d::Union{Nothing,Vector{T}}=nothing,
+    predict_first::Bool=false,
+    n_draws::Int=1,
+    draw_obs::Bool=false,
+    antithetic::Bool=false,
+    rng::Union{Nothing,AbstractRNG}=nothing,
+    seed::Union{Nothing,Integer}=nothing,
+    threaded::Bool=true,
+) where {T<:AbstractFloat}
+    n_obs, T_obs = size(Ym)
+    n_state = length(a1m)
+    _symmetrize!(Hm)
+    _symmetrize!(Qm)
+    RQRm = Matrix{T}(Rm * Qm * Rm')
+    _symmetrize!(RQRm)
+    _symmetrize!(P1m)
+    c_vec = (c === nothing || all(iszero, c)) ? nothing : c
+    d_vec = (d === nothing || all(iszero, d)) ? nothing : d
+
+    is_diag_h = _is_diag_matrix(Hm)
+    has_nan = any(isnan, Ym)
+    miss_cols = [has_nan ? findall(i -> isnan(Ym[i, t]), 1:n_obs) : Int[] for t in 1:T_obs]
+    obs_cols = [has_nan ? findall(i -> !isnan(Ym[i, t]), 1:n_obs) : collect(1:n_obs) for t in 1:T_obs]
+
+    store_base = KalmanFilterStore{T}(n_state, T_obs)
+    _tvz_kalman_filter!(store_base, Ym, Z_tv, Tm, RQRm, Hm;
+                        d=d_vec, b=c_vec, a0=a1m, P0=P1m, predict_first=predict_first)
+    a_smooth, _, _ = _rts_smoother(store_base, Tm)
+
+    need_cond_gain = draw_obs && has_nan && !is_diag_h
+    W_cond = need_cond_gain ? Vector{Matrix{T}}(undef, T_obs) : Matrix{T}[]
+    y_hat = draw_obs ? copy(Ym) : Matrix{T}(undef, 0, 0)
+    if draw_obs && has_nan
+        for t in 1:T_obs
+            mt = miss_cols[t]
+            isempty(mt) && continue
+            ot = obs_cols[t]
+            Zt = @view Z_tv[:, :, t]
+            @inbounds for row in mt
+                val = d_vec === nothing ? zero(T) : d_vec[row]
+                for s in 1:n_state
+                    val += Zt[row, s] * a_smooth[s, t]
+                end
+                y_hat[row, t] = val
+            end
+            if need_cond_gain
+                W_t = isempty(ot) ? zeros(T, length(mt), 0) :
+                      _sim_cond_gain(Hm[mt, ot], Hm[ot, ot])
+                W_cond[t] = W_t
+                if !isempty(ot)
+                    u_t = _sim_residual_vector(t, T_obs, a_smooth, Ym, Matrix{T}(Zt), Tm,
+                                               c_vec, d_vec, ot, false)
+                    y_hat[mt, t] .+= W_t * u_t
+                end
+            end
+        end
+    end
+
+    L0 = _sim_psd_sqrt(P1m)
+    k_0 = size(L0, 2)
+    RLq = Matrix{T}(Rm * _sim_psd_sqrt(Qm))
+    k_q = size(RLq, 2)
+    Lh = _sim_psd_sqrt(Hm)
+    k_h = size(Lh, 2)
+
+    rng_eff = _resolve_repro_rng(rng === nothing ? Random.default_rng() : rng, seed)
+    n_pairs = antithetic ? div(n_draws, 2) : 0
+    has_extra = antithetic && isodd(n_draws)
+    n_indep = antithetic ? (n_pairs + (has_extra ? 1 : 0)) : n_draws
+    seeds = rand(rng_eff, UInt64, n_indep)
+
+    states = Array{T,3}(undef, n_state, T_obs, n_draws)
+    obs = draw_obs ? Array{T,3}(undef, n_obs, T_obs, n_draws) : Array{T,3}(undef, 0, 0, 0)
+    a0_zero = zeros(T, n_state)
+
+    _parallel_for(1:n_indep; threaded=threaded) do j
+        rng_j = Random.Xoshiro(seeds[j])
+        a_plus = Matrix{T}(undef, n_state, T_obs)
+        y_plus_0 = Matrix{T}(undef, n_obs, T_obs)
+        eps_plus = (draw_obs && has_nan) ? Matrix{T}(undef, n_obs, T_obs) : Matrix{T}(undef, 0, 0)
+
+        a_cur = k_0 > 0 ? L0 * randn(rng_j, T, k_0) : zeros(T, n_state)
+        if predict_first
+            a_cur = k_q > 0 ? (Tm * a_cur + RLq * randn(rng_j, T, k_q)) : (Tm * a_cur)
+        end
+        for t in 1:T_obs
+            @inbounds a_plus[:, t] = a_cur
+            eps_t = k_h > 0 ? Lh * randn(rng_j, T, k_h) : zeros(T, n_obs)
+            @inbounds y_plus_0[:, t] = (@view Z_tv[:, :, t]) * a_cur + eps_t
+            if draw_obs && has_nan
+                @inbounds eps_plus[:, t] = eps_t
+            end
+            if t < T_obs
+                a_cur = k_q > 0 ? (Tm * a_cur + RLq * randn(rng_j, T, k_q)) : (Tm * a_cur)
+            end
+        end
+
+        y_plus_masked = has_nan ? copy(y_plus_0) : y_plus_0
+        if has_nan
+            @inbounds for t in 1:T_obs, row in miss_cols[t]
+                y_plus_masked[row, t] = T(NaN)
+            end
+        end
+
+        store_j = KalmanFilterStore{T}(n_state, T_obs)
+        _tvz_kalman_filter!(store_j, y_plus_masked, Z_tv, Tm, RQRm, Hm;
+                            d=nothing, b=nothing, a0=a0_zero, P0=P1m, predict_first=predict_first)
+        a_plus_smooth, _, _ = _rts_smoother(store_j, Tm)
+        delta_a = a_plus .- a_plus_smooth
+
+        is_pair = antithetic && j <= n_pairs
+        slot1 = is_pair ? (2 * j - 1) : (antithetic ? n_draws : j)
+        @inbounds for t in 1:T_obs, s in 1:n_state
+            states[s, t, slot1] = a_smooth[s, t] + delta_a[s, t]
+        end
+        if is_pair
+            slot2 = 2 * j
+            @inbounds for t in 1:T_obs, s in 1:n_state
+                states[s, t, slot2] = a_smooth[s, t] - delta_a[s, t]
+            end
+        end
+
+        if draw_obs
+            @inbounds for t in 1:T_obs, i in 1:n_obs
+                obs[i, t, slot1] = Ym[i, t]
+            end
+            if is_pair
+                slot2 = 2 * j
+                @inbounds for t in 1:T_obs, i in 1:n_obs
+                    obs[i, t, slot2] = Ym[i, t]
+                end
+            end
+            if has_nan
+                for t in 1:T_obs
+                    mt = miss_cols[t]
+                    isempty(mt) && continue
+                    ot = obs_cols[t]
+                    Zt = @view Z_tv[:, :, t]
+                    dy = Zt[mt, :] * @view(delta_a[:, t]) .+ @view(eps_plus[mt, t])
+                    if need_cond_gain && size(W_cond[t], 2) > 0
+                        u_plus = _sim_residual_vector(t, T_obs, a_plus_smooth, y_plus_0,
+                                                      Matrix{T}(Zt), Tm, nothing, nothing, ot, false)
+                        dy .-= W_cond[t] * u_plus
+                    end
+                    @inbounds for (k_i, row) in enumerate(mt)
+                        obs[row, t, slot1] = y_hat[row, t] + dy[k_i]
+                    end
+                    if is_pair
+                        slot2 = 2 * j
+                        @inbounds for (k_i, row) in enumerate(mt)
+                            obs[row, t, slot2] = y_hat[row, t] - dy[k_i]
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return draw_obs ? (states=states, obs=obs) : states
+end
+
 """
     kalman_simulation_smoother(ssm::StateSpaceModel; n_draws=1, draw_obs=false,
                                antithetic=false, rng=nothing, seed=nothing,
@@ -527,12 +790,25 @@ function kalman_simulation_smoother(
 ) where {T<:AbstractFloat}
     isfitted(ssm) || throw(ArgumentError(
         "kalman_simulation_smoother requires a fitted StateSpaceModel (call estimate_statespace / estimate_local_level / … first)"))
-    res = kalman_simulation_smoother(
-        Matrix{T}(permutedims(ssm.y)), ssm.Z, ssm.Tt, ssm.R, ssm.H, ssm.Q, ssm.a1, ssm.P1;
-        c=ssm.c, d=ssm.d, G=ssm.G, predict_first=false,
-        n_draws=n_draws, draw_obs=draw_obs, antithetic=antithetic,
-        rng=rng, seed=seed, threaded=threaded,
-    )
+    res = if ssm.Z_tv !== nothing && size(ssm.Z_tv, 3) == ssm.T_obs && ssm.G === nothing
+        n_draws >= 1 || throw(ArgumentError(
+            "kalman_simulation_smoother: n_draws must be >= 1, got $n_draws"))
+        any(isinf, ssm.y) && throw(DataValidationError(
+            "kalman_simulation_smoother: Y contains Inf/-Inf values; use NaN for missing observations."))
+        _tvz_simulation_smoother(
+            Matrix{T}(permutedims(ssm.y)), ssm.Z_tv, ssm.Tt, ssm.R, ssm.H, ssm.Q, ssm.a1, ssm.P1;
+            c=ssm.c, d=ssm.d, predict_first=false,
+            n_draws=n_draws, draw_obs=draw_obs, antithetic=antithetic,
+            rng=rng, seed=seed, threaded=threaded,
+        )
+    else
+        kalman_simulation_smoother(
+            Matrix{T}(permutedims(ssm.y)), ssm.Z, ssm.Tt, ssm.R, ssm.H, ssm.Q, ssm.a1, ssm.P1;
+            c=ssm.c, d=ssm.d, G=ssm.G, predict_first=false,
+            n_draws=n_draws, draw_obs=draw_obs, antithetic=antithetic,
+            rng=rng, seed=seed, threaded=threaded,
+        )
+    end
     if draw_obs
         return (states=permutedims(res.states, (2, 1, 3)),
                 obs=permutedims(res.obs, (2, 1, 3)))

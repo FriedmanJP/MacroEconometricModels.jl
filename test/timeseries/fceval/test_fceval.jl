@@ -405,5 +405,39 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
                 @test_throws DataValidationError test_clark_west(bv, f1_ok, f2_ok)
             end
         end
+
+        @testset "v2.2.2 regressions: EMP-061 Bartlett fallback & EMP-069 Theil scale invariance" begin
+            # EMP-061: strongly negatively autocorrelated h=2 differentials yield V_rect < 0 and V_bart > 0
+            n_dm = 120
+            d_neg = [isodd(t) ? -0.4 : 0.4 for t in 1:n_dm] .+ 0.02
+            @test MacroEconometricModels._dm_lrvar(d_neg, 2; kernel=:rectangular) < 0.0
+            @test MacroEconometricModels._dm_lrvar(d_neg, 2; kernel=:bartlett) > 0.0
+            e1_neg = sqrt.(1.0 .+ d_neg)
+            e2_neg = ones(n_dm)
+            dm_fb = @test_logs (:warn,) match_mode = :any test_diebold_mariano(e1_neg, e2_neg; h=2)
+            dm_ba = test_diebold_mariano(e1_neg, e2_neg; h=2, kernel=:bartlett)
+            @test isfinite(dm_fb.statistic)
+            @test dm_fb.statistic ≈ dm_ba.statistic rtol=1e-12
+            @test dm_fb.lrvar ≈ dm_ba.lrvar rtol=1e-12
+            # Identical forecasts (zero variance) still throw ArgumentError
+            @test_throws ArgumentError test_diebold_mariano(e2_neg, e2_neg; h=2)
+            # Clark-West fallback: e_s = 1.0, e_b = 1.0 - 0.5*d_neg => f̂_t = 2*e_s*(e_s - e_b) = d_neg
+            cw_fb = @test_logs (:warn,) match_mode = :any test_clark_west(e2_neg, 1.0 .- 0.5 .* d_neg; h=2)
+            cw_ba = test_clark_west(e2_neg, 1.0 .- 0.5 .* d_neg; h=2, kernel=:bartlett)
+            @test isfinite(cw_fb.statistic)
+            @test cw_fb.statistic ≈ cw_ba.statistic rtol=1e-12
+            @test cw_fb.lrvar ≈ cw_ba.lrvar rtol=1e-12
+
+            # EMP-069: Theil MSE decomposition & U1/U2/MASE stay exact on 1e-5 decimal-scale errors
+            ev_0 = forecast_evaluate(actual, f1)
+            ev_sm = forecast_evaluate(1e-5 .* actual, 1e-5 .* f1)
+            @test isapprox(sum(ev_sm.decomp[1, :]), 1.0; atol=1e-10)
+            @test ev_sm.decomp ≈ ev_0.decomp atol=1e-10
+            for idx in (findfirst(==("MASE"), ev_0.metrics),
+                        findfirst(==("U1"), ev_0.metrics),
+                        findfirst(==("U2"), ev_0.metrics))
+                @test ev_sm.values[1, idx] ≈ ev_0.values[1, idx] rtol=1e-10
+            end
+        end
     end
 end

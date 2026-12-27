@@ -42,7 +42,7 @@ using Logging
         # Plagborg-Møller & Wolf (2021): LP recovers true VAR IRF even with nonzero intercept c
         m_long = estimate_lp(Y_long, 1, 8; lags=4)
         r_long = irf(m_long; conf_level=0.95)
-        truth = true_var_irf(A_asym, B0_asym, 8)[:, :, 1] / B0_asym[1, 1]
+        truth = true_var_irf(A_asym, B0_asym, 9)[:, :, 1] / B0_asym[1, 1]
         @test size(r_long.values) == (9, 2)
         @test maximum(abs, r_long.values - truth) < 0.12
         @test maximum(abs, cumsum(r_long.values; dims=1) - cumsum(truth; dims=1)) < 0.30

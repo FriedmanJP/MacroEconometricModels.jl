@@ -68,10 +68,8 @@ function _egarch_filter(omega::T, alpha::Vector{T}, gamma::Vector{T},
         for i in 1:q
             if t - i >= 1
                 zt = z[t-i]
-            else
-                zt = zero(E)
+                log_h[t] += E(alpha[i]) * (abs(zt) - Ez) + E(gamma[i]) * zt
             end
-            log_h[t] += E(alpha[i]) * (abs(zt) - Ez) + E(gamma[i]) * zt
         end
         for j in 1:p
             lh_lag = t - j >= 1 ? log_h[t-j] : E(backcast_logh)
@@ -325,13 +323,16 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
 
     # Cache the QMLE sandwich covariance (optimization space) once; stderror/vcov
     # read it instead of recomputing the numerical Hessian on every call.
-    # Clamp log-parameters safely away from -Inf when redundant lags vanish to 0.
-    params_cache = vcat(mu, log(max(omega, floatmin(T))),
-                        log.(max.(alpha, floatmin(T))), log.(max.(beta, floatmin(T))))
-    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
+    # Evaluate in >= Float64 to avoid Float32 finite-difference Hessian cancellation.
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    obj_cov = TC === T ? obj : (params -> _garch_negloglik(params, y_cov, p, q; dist=dist))
+    params_cache = vcat(TC(mu), log(max(TC(omega), floatmin(TC))),
+                        log.(max.(TC.(alpha), floatmin(TC))), log.(max.(TC.(beta), floatmin(TC))))
+    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(TC(shape), dist)))
     param_vcov = try
-        H = _numerical_hessian(obj, params_cache)
-        S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
+        H = _numerical_hessian(obj_cov, params_cache)
+        S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_cov, p, q; dist=dist),
                                  params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
@@ -345,9 +346,9 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         converged = false
     elseif !converged
         converged = try
-            score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
+            score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_cov, p, q; dist=dist),
                                          params_cache)
-            norm(vec(sum(score; dims=1))) < T(1e-3)
+            norm(vec(sum(score; dims=1))) < TC(1e-3)
         catch _err
             _is_numerical_fallback_error(_err) || rethrow(_err)
             false
@@ -382,17 +383,19 @@ function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
+    TC = _vol_cov_eltype(T)
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
-        m.param_vcov  # cached at estimation time
+        TC === T ? m.param_vcov : TC.(m.param_vcov)  # cached at estimation time
     else
-        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
-                          log.(max.(m.alpha, floatmin(T))), log.(max.(m.beta, floatmin(T))))
-        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
-        obj = params -> _garch_negloglik(params, m.y, p, q; dist=m.dist)
+        y_cov = TC === T ? m.y : TC.(m.y)
+        params_opt = vcat(TC(m.mu), log(max(TC(m.omega), floatmin(TC))),
+                          log.(max.(TC.(m.alpha), floatmin(TC))), log.(max.(TC.(m.beta), floatmin(TC))))
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(TC(m.shape), m.dist)))
+        obj = params -> _garch_negloglik(params, y_cov, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
+                S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_cov, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -404,14 +407,14 @@ function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     end
 
     C_sub = @view C_opt[1:n_params, 1:n_params]
-    jac = vcat(one(T), m.omega, m.alpha, m.beta)
+    jac = vcat(one(TC), TC(m.omega), TC.(m.alpha), TC.(m.beta))
     V = (jac .* C_sub) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (V .+ V')))
 end
 
 function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 # =============================================================================
@@ -500,12 +503,15 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
     # Cache evaluated at the reconstructed parameter vector (== stored fields;
-    # EGARCH params are untransformed) — matches the per-call recompute exactly
-    params_cache = vcat(mu, omega, alpha, gamma, beta)
-    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
+    # EGARCH params are untransformed) in >= Float64 to avoid Float32 Hessian cancellation.
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    obj_cov = TC === T ? obj : (params -> _egarch_negloglik(params, y_cov, p, q; dist=dist))
+    params_cache = vcat(TC(mu), TC(omega), TC.(alpha), TC.(gamma), TC.(beta))
+    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(TC(shape), dist)))
     param_vcov = try
-        H = _numerical_hessian(obj, params_cache)
-        S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
+        H = _numerical_hessian(obj_cov, params_cache)
+        S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, y_cov, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -539,16 +545,18 @@ function StatsAPI.vcov(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
+    TC = _vol_cov_eltype(T)
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
-        m.param_vcov  # cached at estimation time
+        TC === T ? m.param_vcov : TC.(m.param_vcov)  # cached at estimation time
     else
-        params_opt = vcat(m.mu, m.omega, m.alpha, m.gamma, m.beta)
-        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
-        obj = params -> _egarch_negloglik(params, m.y, p, q; dist=m.dist)
+        y_cov = TC === T ? m.y : TC.(m.y)
+        params_opt = vcat(TC(m.mu), TC(m.omega), TC.(m.alpha), TC.(m.gamma), TC.(m.beta))
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(TC(m.shape), m.dist)))
+        obj = params -> _egarch_negloglik(params, y_cov, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
+                S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, y_cov, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -560,12 +568,12 @@ function StatsAPI.vcov(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     end
 
     C_sub = @view C_opt[1:n_params, 1:n_params]
-    return Matrix{T}(Symmetric(T(0.5) .* (C_sub .+ C_sub')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (C_sub .+ C_sub')))
 end
 
 function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 # =============================================================================
@@ -653,14 +661,17 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     k = 2 + 2q + p + _vol_dist_nparams(dist)
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
-    # Cache evaluated at the reconstructed parameter vector
-    params_cache = vcat(mu, log(max(omega, floatmin(T))),
-                        log.(max.(alpha, floatmin(T))), gamma,
-                        log.(max.(beta, floatmin(T))))
-    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
+    # Cache evaluated at the reconstructed parameter vector in >= Float64
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    obj_cov = TC === T ? obj : (params -> _gjr_negloglik(params, y_cov, p, q; dist=dist))
+    params_cache = vcat(TC(mu), log(max(TC(omega), floatmin(TC))),
+                        log.(max.(TC.(alpha), floatmin(TC))), TC.(gamma),
+                        log.(max.(TC.(beta), floatmin(TC))))
+    dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(TC(shape), dist)))
     param_vcov = try
-        H = _numerical_hessian(obj, params_cache)
-        S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
+        H = _numerical_hessian(obj_cov, params_cache)
+        S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, y_cov, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -695,18 +706,20 @@ function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
+    TC = _vol_cov_eltype(T)
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
-        m.param_vcov  # cached at estimation time
+        TC === T ? m.param_vcov : TC.(m.param_vcov)  # cached at estimation time
     else
-        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
-                          log.(max.(m.alpha, floatmin(T))), m.gamma,
-                          log.(max.(m.beta, floatmin(T))))
-        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
-        obj = params -> _gjr_negloglik(params, m.y, p, q; dist=m.dist)
+        y_cov = TC === T ? m.y : TC.(m.y)
+        params_opt = vcat(TC(m.mu), log(max(TC(m.omega), floatmin(TC))),
+                          log.(max.(TC.(m.alpha), floatmin(TC))), TC.(m.gamma),
+                          log.(max.(TC.(m.beta), floatmin(TC))))
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(TC(m.shape), m.dist)))
+        obj = params -> _gjr_negloglik(params, y_cov, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
+                S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, y_cov, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -718,14 +731,14 @@ function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     end
 
     C_sub = @view C_opt[1:n_params, 1:n_params]
-    jac = vcat(one(T), m.omega, m.alpha, ones(T, q), m.beta)
+    jac = vcat(one(TC), TC(m.omega), TC.(m.alpha), ones(TC, q), TC.(m.beta))
     V = (jac .* C_sub) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (V .+ V')))
 end
 
 function StatsAPI.stderror(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 # =============================================================================
@@ -740,19 +753,29 @@ end
 # --- small transform helpers ---
 _igarch_logistic(x) = inv(one(x) + exp(-x))
 
-"""Multinomial-logit simplex: `theta` (length m-1) → weights `w` (length m, wᵢ>0, Σw=1)."""
+"""Multinomial-logit simplex: `theta` (length m-1) → weights `w` (length m, wᵢ≥0, Σw=1)."""
 function _simplex_from_logits(theta, m::Int)
     E = eltype(theta)
-    denom = one(E)
+    mx = zero(E)
     @inbounds for j in eachindex(theta)
-        denom += exp(theta[j])
+        if theta[j] > mx
+            mx = theta[j]
+        end
     end
     w = Vector{E}(undef, m)
+    e_ref = exp(-mx)
+    denom = e_ref
     @inbounds for i in 1:(m - 1)
-        w[i] = exp(theta[i]) / denom
+        ei = exp(theta[i] - mx)
+        w[i] = ei
+        denom += ei
     end
-    w[m] = one(E) / denom
-    w
+    inv_denom = one(E) / denom
+    @inbounds for i in 1:(m - 1)
+        w[i] *= inv_denom
+    end
+    w[m] = e_ref * inv_denom
+    return w
 end
 
 # =============================================================================
@@ -866,9 +889,13 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     k = 1 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    p_cov = TC === T ? params_opt : TC.(params_opt)
+    obj_cov = TC === T ? obj : (params -> _igarch_negloglik(params, y_cov, p, q))
     param_vcov = try
-        H = _numerical_hessian(obj, params_opt)
-        S = ForwardDiff.jacobian(θ -> _igarch_loglik_contribs(θ, y_vec, p, q), params_opt)
+        H = _numerical_hessian(obj_cov, p_cov)
+        S = ForwardDiff.jacobian(θ -> _igarch_loglik_contribs(θ, y_cov, p, q), p_cov)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -896,16 +923,18 @@ sandwich) or `:hessian` (inverse observed information).
 function StatsAPI.vcov(m::IGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     ncoef = 2 + q + p
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? m.y : TC.(m.y)
     _volatility_delta_vcov(m, ncoef, cov_type,
         free -> _igarch_coef_from_free(free, p, q),
         () -> _igarch_reconstruct_free(m),
-        obj_free -> _igarch_negloglik(obj_free, m.y, p, q),
-        free -> _igarch_loglik_contribs(free, m.y, p, q))
+        obj_free -> _igarch_negloglik(obj_free, y_cov, p, q),
+        free -> _igarch_loglik_contribs(free, y_cov, p, q))
 end
 
 function StatsAPI.stderror(m::IGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 # reconstruct the free-param vector from stored fields (inverse simplex)
@@ -928,16 +957,18 @@ stored coefficients are a nonlinear map `coef_map(free)` of the free optimizatio
 function _volatility_delta_vcov(m, ncoef::Int, cov_type::Symbol,
                                 coef_map, free_reconstruct, negll, contribs)
     T = eltype(m.y)
+    TC = _vol_cov_eltype(T)
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
     free = free_reconstruct()
+    free_cov = TC === T ? free : TC.(free)
     V = if cov_type === :robust && size(m.param_vcov, 1) == length(free) && all(isfinite, m.param_vcov)
-        m.param_vcov
+        TC === T ? m.param_vcov : TC.(m.param_vcov)
     else
         try
-            H = _numerical_hessian(negll, free)
+            H = _numerical_hessian(negll, free_cov)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(contribs, free)
+                S = ForwardDiff.jacobian(contribs, free_cov)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
@@ -948,20 +979,19 @@ function _volatility_delta_vcov(m, ncoef::Int, cov_type::Symbol,
         end
     end
     J = try
-        ForwardDiff.jacobian(coef_map, free)
+        ForwardDiff.jacobian(coef_map, free_cov)
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
         return fill(T(NaN), ncoef, ncoef)
     end
     C = J * V * J'
-    return Matrix{T}(Symmetric(T(0.5) .* (C .+ C')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (C .+ C')))
 end
 
 function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
                               coef_map, free_reconstruct, negll, contribs)
-    T = eltype(m.y)
     C = _volatility_delta_vcov(m, ncoef, cov_type, coef_map, free_reconstruct, negll, contribs)
-    return T[sqrt(max(C[i, i], zero(T))) for i in 1:ncoef]
+    return _vol_diag_se(C)
 end
 
 # =============================================================================
@@ -1101,9 +1131,13 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     k = 6
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    p_cov = TC === T ? params_opt : TC.(params_opt)
+    obj_cov = TC === T ? obj : (params -> _cgarch_negloglik(params, y_cov))
     param_vcov = try
-        H = _numerical_hessian(obj, params_opt)
-        S = ForwardDiff.jacobian(θ -> _cgarch_loglik_contribs(θ, y_vec), params_opt)
+        H = _numerical_hessian(obj_cov, p_cov)
+        S = ForwardDiff.jacobian(θ -> _cgarch_loglik_contribs(θ, y_cov), p_cov)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -1121,16 +1155,18 @@ end
 estimate_cgarch(y::AbstractVector; kwargs...) = estimate_cgarch(Float64.(y); kwargs...)
 
 function StatsAPI.vcov(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? m.y : TC.(m.y)
     _volatility_delta_vcov(m, 6, cov_type,
         _cgarch_coef_from_free,
         () -> _cgarch_reconstruct_free(m),
-        free -> _cgarch_negloglik(free, m.y),
-        free -> _cgarch_loglik_contribs(free, m.y))
+        free -> _cgarch_negloglik(free, y_cov),
+        free -> _cgarch_loglik_contribs(free, y_cov))
 end
 
 function StatsAPI.stderror(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 function _cgarch_reconstruct_free(m::CGARCHModel{T}) where {T}
@@ -1346,9 +1382,13 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     n_params = length(params_opt)
     aic_val, bic_val = _compute_aic_bic(loglik, n_params, n)
 
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? y_vec : TC.(y_vec)
+    p_cov = TC === T ? params_opt : TC.(params_opt)
+    obj_cov = TC === T ? obj : (params -> _aparch_negloglik(params, y_cov, lay))
     param_vcov = try
-        H = _numerical_hessian(obj, params_opt)
-        S = ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, y_vec, lay), params_opt)
+        H = _numerical_hessian(obj_cov, p_cov)
+        S = ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, y_cov, lay), p_cov)
         Matrix{T}(_qmle_sandwich_cov(H, S))
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -1366,6 +1406,8 @@ end
 estimate_aparch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_aparch(Float64.(y), p, q; kwargs...)
 
 function StatsAPI.vcov(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? m.y : TC.(m.y)
     lay = _APARCHLayout(m.q, m.p,
         m.fixed_delta ? Float64(m.delta) : nothing,
         m.fixed_gamma ? Float64(m.gamma[1]) : nothing)
@@ -1373,13 +1415,13 @@ function StatsAPI.vcov(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
     _volatility_delta_vcov(m, ncoef, cov_type,
         free -> _aparch_coef_from_free(free, lay),
         () -> _aparch_reconstruct_free(m, lay),
-        free -> _aparch_negloglik(free, m.y, lay),
-        free -> _aparch_loglik_contribs(free, m.y, lay))
+        free -> _aparch_negloglik(free, y_cov, lay),
+        free -> _aparch_loglik_contribs(free, y_cov, lay))
 end
 
 function StatsAPI.stderror(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end
 
 function _aparch_reconstruct_free(m::APARCHModel{T}, lay::_APARCHLayout) where {T}

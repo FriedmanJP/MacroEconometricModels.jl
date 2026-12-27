@@ -82,14 +82,29 @@ end
     @test coef(m_ti)[2] == 0.0 && stderror(m_ti)[2] == 0.0
     @test coef(m_ti)[[1, 3]] ≈ coef(m) atol=1e-6
 
-    # L-5: dropped all-1 group receives fitted = 1.0 (not 0.0), all-0 group receives 0.0
+    # EMP-137: dropped constant groups excluded from y/X/fitted so length(predict) == nobs
     y_deg = copy(y)
     y_deg[1:T_p] .= 1.0                    # group 1: all 1s
     y_deg[(T_p + 1):(2 * T_p)] .= 0.0      # group 2: all 0s
     m_deg = estimate_panel_logit(xtset(DataFrame(id=ids, t=ts, x1=x1, y=y_deg), :id, :t),
                                  :y, [:x1]; model=:fe)
-    @test all(predict(m_deg)[1:T_p] .== 1.0)
-    @test all(predict(m_deg)[(T_p + 1):(2 * T_p)] .== 0.0)
+    @test length(predict(m_deg)) == nobs(m_deg)
+    @test size(m_deg.X, 1) == nobs(m_deg)
+    @test length(m_deg.y) == nobs(m_deg)
+    @test all(0.0 .<= predict(m_deg) .<= 1.0)
+
+    # EMP-137: overflow-free conditional loglik_null at T_g = 1030 (binomial overflows Float64)
+    rng = Random.Xoshiro(1370)
+    T_big = 1030
+    ids_b = repeat(1:2, inner=T_big)
+    ts_b = repeat(1:T_big, 2)
+    xb = randn(rng, 2 * T_big)
+    yb = vcat(repeat([0.0, 1.0], div(T_big, 2)), repeat([1.0, 0.0], div(T_big, 2)))
+    m_big = estimate_panel_logit(xtset(DataFrame(id=ids_b, t=ts_b, x1=xb, y=yb), :id, :t),
+                                 :y, [:x1]; model=:fe)
+    @test isfinite(m_big.loglik_null)
+    @test m_big.loglik_null < 0.0
+    @test isfinite(m_big.pseudo_r2) && m_big.pseudo_r2 < 1.0
 end
 
 @testset "FE clogit log-space DP stability (T088)" begin

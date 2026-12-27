@@ -29,12 +29,13 @@ rng = Xoshiro(42)  # DGP-03: explicit rng
     # n=2, p=1
     # AR priors: n*p = 2 rows
     # Sum coeffs: n = 2 rows
+    # Fixed diffuse intercept dummy: 1 row (EMP-075)
     # Dummy initial: 1 row
     # Covariance: n = 2 rows
-    # Total = 2 + 2 + 1 + 2 = 7 rows
-    @test size(Y_d, 1) == 7
+    # Total = 2 + 2 + 1 + 1 + 2 = 8 rows
+    @test size(Y_d, 1) == 8
     @test size(Y_d, 2) == 2
-    @test size(X_d, 1) == 7
+    @test size(X_d, 1) == 8
     @test size(X_d, 2) == 3 # 1 + 2*1
 
     _tprint("Dummy Observations Generated.")

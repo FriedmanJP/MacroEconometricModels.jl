@@ -400,4 +400,60 @@ end
     @test b_ci.ci_lower < b_ci.estimate < b_ci.ci_upper
 end
 
+@testset "EMP-111: Twoway FE PanelRegModel matches explicit-dummy RegModel exactly" begin
+    rng = Random.Xoshiro(911)
+    N_g = 8
+    T_p = 6
+    n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x = randn(rng, n)
+    alpha = repeat(randn(rng, N_g), inner=T_p)
+    gamma = repeat(randn(rng, T_p), N_g)
+    y = alpha .+ gamma .+ 1.2 .* x .+ 0.7 .* randn(rng, n)
+    pd = xtset(DataFrame(id=ids, t=ts, y=y, x=x), :id, :t)
+
+    # Non-nested twoway FE (entity + time FEs, clustered by entity)
+    fe_tw = estimate_panel_reg(pd, :y, [:x]; model=:fe, twoway=true, cov_type=:cluster)
+    D_ent = Float64[ids[i] == g for i in 1:n, g in 1:N_g]
+    D_tim = Float64[ts[i] == t for i in 1:n, t in 2:T_p]
+    X_exp = hcat(x, D_ent, D_tim)
+    vnames_exp = vcat(["x"], ["g$g" for g in 1:N_g], ["t$t" for t in 2:T_p])
+    m_exp = estimate_reg(y, X_exp; cov_type=:cluster, clusters=ids, varnames=vnames_exp)
+
+    @test coef(fe_tw)[1] ≈ coef(m_exp)[1] atol=1e-10
+    # Nested entity clustering excludes entity FEs from panel dof (n - 1 - (T_p - 1)) vs explicit RegModel (n - size(X_exp, 2))
+    df_ratio = sqrt((n - 1 - (T_p - 1)) / (n - size(X_exp, 2)))
+    wb_fe = wild_cluster_bootstrap(fe_tw, "x", 1.2; clusters=ids, ci=false, rng=Random.Xoshiro(7))
+    wb_ex = wild_cluster_bootstrap(m_exp, "x", 1.2; clusters=ids, ci=false, rng=Random.Xoshiro(7))
+    @test wb_fe.t_stat ≈ df_ratio * wb_ex.t_stat atol=1e-9
+    @test maximum(abs.(wb_fe.t_boot .- df_ratio .* wb_ex.t_boot)) < 1e-8
+    @test wb_fe.p_value ≈ wb_ex.p_value atol=1e-12
+
+    # Non-nested external clustering (7 is coprime to N_g=8, T_p=6) matches explicit-dummy RegModel 1:1
+    ext_cl = mod1.(1:n, 7)
+    m_exp_ext = estimate_reg(y, X_exp; cov_type=:cluster, clusters=ext_cl, varnames=vnames_exp)
+    wb_fe_ext = wild_cluster_bootstrap(fe_tw, "x", 1.2; clusters=ext_cl, ci=false, rng=Random.Xoshiro(7))
+    wb_ex_ext = wild_cluster_bootstrap(m_exp_ext, "x", 1.2; clusters=ext_cl, ci=false, rng=Random.Xoshiro(7))
+    @test wb_fe_ext.t_stat ≈ wb_ex_ext.t_stat atol=1e-9
+    @test maximum(abs.(wb_fe_ext.t_boot .- wb_ex_ext.t_boot)) < 1e-8
+    @test wb_fe_ext.p_value ≈ wb_ex_ext.p_value atol=1e-12
+
+    # Unbalanced twoway FE (drop 3 cells) also matches explicit-dummy RegModel
+    keep = setdiff(1:n, [3, 14, 29])
+    ids_u = ids[keep]; ts_u = ts[keep]; x_u = x[keep]; y_u = y[keep]
+    pd_u = xtset(DataFrame(id=ids_u, t=ts_u, y=y_u, x=x_u), :id, :t)
+    fe_u = estimate_panel_reg(pd_u, :y, [:x]; model=:fe, twoway=true, cov_type=:cluster)
+    D_ent_u = Float64[ids_u[i] == g for i in 1:length(keep), g in 1:N_g]
+    D_tim_u = Float64[ts_u[i] == t for i in 1:length(keep), t in 2:T_p]
+    X_exp_u = hcat(x_u, D_ent_u, D_tim_u)
+    m_exp_u = estimate_reg(y_u, X_exp_u; cov_type=:cluster, clusters=ids_u,
+                           varnames=vnames_exp)
+    df_ratio_u = sqrt((length(keep) - 1 - (T_p - 1)) / (length(keep) - size(X_exp_u, 2)))
+    wb_fe_u = wild_cluster_bootstrap(fe_u, "x", 1.2; clusters=ids_u, ci=false, rng=Random.Xoshiro(7))
+    wb_ex_u = wild_cluster_bootstrap(m_exp_u, "x", 1.2; clusters=ids_u, ci=false, rng=Random.Xoshiro(7))
+    @test maximum(abs.(wb_fe_u.t_boot .- df_ratio_u .* wb_ex_u.t_boot)) < 1e-7
+    @test wb_fe_u.p_value ≈ wb_ex_u.p_value atol=1e-12
+end
+
 end  # @testset "Wild Cluster Bootstrap"

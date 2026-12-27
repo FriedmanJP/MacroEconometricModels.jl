@@ -54,16 +54,21 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
     max_pq, max_PQ = maxorder; max_d, max_D = maxdiff
     frequency <= 1 && (max_D = 0; max_PQ = 0)
 
+    # Allow (d=1, D=1) and (d=2, D=1) evaluation at the documented minimum n = 3 * frequency
+    # (e.g., n = 36, s = 12 leaves 23 >= 22 observations after differencing, EMP-035).
+    min_eff = max(10, 2 * frequency - max_d)
+
     # TRAMO step 1: when outliers=true, pre-screen outliers with the default Airline model
     # so large spikes do not distort differencing or ARMA order identification.
     X_sel = copy(X_base)
     if outliers
         d0 = min(1, max_d); D0 = frequency > 1 ? min(1, max_D) : 0
         q0 = min(1, max_pq); Q0 = frequency > 1 ? min(1, max_PQ) : 0
-        if n - (d0 + D0 * frequency) >= max(10, 2 * frequency)
+        if n - (d0 + D0 * frequency) >= min_eff
             pre_model = _X13ARIMAModel(_X13ARIMASpec(0, d0, q0, 0, D0, Q0, frequency))
+            X_pre = (d0 == 0 && D0 == 0) ? hcat(X_base, ones(Float64, n, 1)) : X_base
             pre_otls = try
-                _x13_detect_outliers!(pre_model, y, X_base;
+                _x13_detect_outliers!(pre_model, y, X_pre;
                                       types=outlier_types, critical_value=critical_value)
             catch _err
                 (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
@@ -82,7 +87,7 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
     diff_fits = Tuple{Int, Int, _X13ARIMAModel, Vector{Float64}, Int}[]
     for d in 0:max_d, D in 0:max_D
         lost = d + D * frequency
-        n - lost < max(10, 2 * frequency) && continue
+        n - lost < min_eff && continue
         q = min(1, max_pq); Q = (frequency > 1 && D >= 0) ? min(1, max_PQ) : 0
         spec = _X13ARIMASpec(0, d, q, 0, D, Q, frequency)
         model = _X13ARIMAModel(spec)
@@ -197,8 +202,11 @@ function _x13_fallback_model(y::Vector{Float64}, frequency::Int, n::Int, X::Matr
         [_X13ARIMASpec(0,1,0,0,0,0,1), _X13ARIMASpec(1,0,0,0,0,0,1), _X13ARIMASpec(0,0,0,0,0,0,1)]
     for spec in fallbacks
         model = _X13ARIMAModel(spec)
-        _x13_try_estimate!(model, y, X) && return model
+        X_fb = (spec.d == 0 && spec.D == 0) ? hcat(X, ones(Float64, n, 1)) : X
+        _x13_try_estimate!(model, y, X_fb) && return model
     end
     spec = _X13ARIMASpec(0, 0, 0, 0, 0, 0, frequency)
-    model = _X13ARIMAModel(spec); _x13_try_estimate!(model, y, X); return model
+    model = _X13ARIMAModel(spec)
+    _x13_try_estimate!(model, y, hcat(X, ones(Float64, n, 1)))
+    return model
 end

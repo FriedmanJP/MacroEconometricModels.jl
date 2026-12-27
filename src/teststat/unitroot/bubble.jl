@@ -61,27 +61,7 @@ const _BUBBLE_CV_CACHE_CAP = 64
             X[r, 2 + j] = dy[base - j]   # Δy_{t-j}
         end
     end
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || !all(isfinite, r_diag)) && return T(-Inf)
-    r_max = maximum(r_diag)
-    (r_max > zero(T) && minimum(r_diag) > T(1e-10) * r_max) || return T(-Inf)
-    B = F \ Y
-    resid = Y .- X * B
-    dof = n - k
-    dof < 1 && return T(-Inf)
-    sigma2 = dot(resid, resid) / T(dof)
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return T(-Inf)
-    end
-    xtx_inv_22 = sum(abs2, @view(R_inv[2, :]))
-    v = sigma2 * xtx_inv_22
-    v > zero(T) || return T(-Inf)
-    return B[2] / sqrt(v)        # t-stat on y_{t-1} (right-tailed)
+    return _equilibrated_qr_tstat(X, Y, 2; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(-Inf))
 end
 
 # -----------------------------------------------------------------------------
@@ -295,15 +275,20 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
     swindow0 = max(2 * lags + 5, floor(Int, r0f * Tn))
     swindow0 <= Tn || throw(ArgumentError("minimum window exceeds sample length"))
 
+    # Shift and prescale so both asymptotic and wildboot paths are strictly shift/scale invariant.
+    y_shift = y .- y[1]
+    y_scale = maximum(abs, y_shift)
+    y_work = (y_scale > zero(T) && isfinite(y_scale)) ? (y_shift ./ y_scale) : y_shift
+
     # Sample BSADF / ADF0 sequences and sup statistics.
-    bsadf_seq, adf0_seq = _bsadf_sequences(y, swindow0, lags)
+    bsadf_seq, adf0_seq = _bsadf_sequences(y_work, swindow0, lags)
     r2_index = collect(swindow0:Tn)
     stat = kind == :sadf ? maximum(adf0_seq) : maximum(bsadf_seq)
     seq_for_stamp = kind == :sadf ? adf0_seq : bsadf_seq
 
     # Null simulation → discrete order-statistic CVs aligned with (count+1)/(n_sim+1) so
     # stat > cv[α] ⟺ pval < α without boundary ties (for all α*(n_sim+1) > 1).
-    y64 = Vector{Float64}(collect(float.(y)))
+    y64 = Vector{Float64}(collect(float.(y_work)))
     sup_stats, bsadf_mat, adf0_mat = _bubble_null_arrays(kind, Tn, swindow0, lags,
                                                          n_sim, seed, cv, y64; cache=cache)
     sup_sorted = sort(sup_stats)

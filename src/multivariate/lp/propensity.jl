@@ -94,13 +94,41 @@ function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractM
     clamp.(p, T(1e-10), one(T) - T(1e-10))
 end
 
-estimate_propensity_score(treatment::AbstractVector{<:Integer}, X::AbstractMatrix{T};
+"""Strictly validate a binary treatment vector (`Bool`, `0`/`1`, rejecting `NaN`/`Inf`/non-binary values)."""
+function _validate_lp_binary_treatment(treatment::AbstractVector, fn::AbstractString)
+    out = Vector{Bool}(undef, length(treatment))
+    @inbounds for (i, v) in enumerate(treatment)
+        if v isa Bool
+            out[i] = v
+        elseif v isa Real
+            if v isa AbstractFloat && !isfinite(v)
+                throw(ArgumentError(
+                    "$fn: treatment must contain finite binary values (0/1 or Bool); got $v at index $i."))
+            end
+            if v == 0
+                out[i] = false
+            elseif v == 1
+                out[i] = true
+            else
+                throw(ArgumentError(
+                    "$fn: treatment must be binary (0/1 or Bool); got invalid value $v at index $i."))
+            end
+        else
+            throw(ArgumentError(
+                "$fn: treatment must be binary (0/1 or Bool); got value $v of type $(typeof(v)) at index $i."))
+        end
+    end
+    return out
+end
+
+estimate_propensity_score(treatment::AbstractVector, X::AbstractMatrix{T};
                           method::Symbol=:logit) where {T<:AbstractFloat} =
-    estimate_propensity_score(treatment .!= 0, X; method=method)
+    estimate_propensity_score(_validate_lp_binary_treatment(treatment, "estimate_propensity_score"), X;
+                              method=method)
 
 """
     inverse_propensity_weights(treatment::AbstractVector{Bool}, propensity::AbstractVector{T};
-                               trimming::Tuple{T,T}=(T(0.01), T(0.99)),
+                               trimming::Tuple{<:Real,<:Real}=(T(0.01), T(0.99)),
                                normalize::Bool=true) -> Vector{T}
 
 Compute inverse propensity score weights (IPW) for treated and control observations with
@@ -111,16 +139,20 @@ optional propensity trimming and within-group Hajek normalization.
 - `propensity::AbstractVector{T}`: Estimated treatment propensity scores.
 
 # Keyword Arguments
-- `trimming::Tuple{T,T}=(T(0.01), T(0.99))`: Lower and upper bounds used to clamp extreme propensity scores.
+- `trimming::Tuple{<:Real,<:Real}=(T(0.01), T(0.99))`: Lower and upper bounds used to clamp extreme propensity scores.
 - `normalize::Bool=true`: Rescale weights within treated and control groups so group weights sum to group counts.
 
 # Returns
 - `Vector{T}`: Inverse propensity weight vector of length `length(treatment)`.
 """
 function inverse_propensity_weights(treatment::AbstractVector{Bool}, propensity::AbstractVector{T};
-                                    trimming::Tuple{T,T}=(T(0.01), T(0.99)),
+                                    trimming::Tuple{<:Real,<:Real}=(T(0.01), T(0.99)),
                                     normalize::Bool=true) where {T<:AbstractFloat}
-    p_trimmed = clamp.(propensity, trimming[1], trimming[2])
+    trim_T = (T(trimming[1]), T(trimming[2]))
+    (isfinite(trim_T[1]) && isfinite(trim_T[2]) && zero(T) <= trim_T[1] < trim_T[2] <= one(T)) ||
+        throw(ArgumentError(
+            "inverse_propensity_weights: trimming=$trimming must satisfy 0 ≤ lower < upper ≤ 1."))
+    p_trimmed = clamp.(propensity, trim_T[1], trim_T[2])
     weights = [t ? one(T) / p : one(T) / (one(T) - p) for (t, p) in zip(treatment, p_trimmed)]
 
     if normalize
@@ -167,20 +199,23 @@ to recover average treatment effect (ATE) impulse responses across horizons `0:h
 function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
                                 covariates::AbstractMatrix{T}, horizon::Int;
                                 ps_method::Symbol=:logit,
-                                trimming::Tuple{T,T}=(T(0.01), T(0.99)),
-                                lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                                trimming::Tuple{<:Real,<:Real}=(T(0.01), T(0.99)),
+                                lags::Int=4, response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                                 cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                                varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                                varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                                 dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(covariates, "covariates")
+    resp_vec = collect(Int, response_vars)
+    vnames_vec = String.(collect(varnames))
+    trim_T = (T(trimming[1]), T(trimming[2]))
     T_obs, n = size(Y)
     length(treatment) == T_obs || throw(DimensionMismatch(
         "estimate_propensity_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
     size(covariates, 1) == T_obs || throw(DimensionMismatch(
         "estimate_propensity_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
-    all(1 .<= response_vars .<= n) || throw(ArgumentError(
-        "estimate_propensity_lp: response_vars=$response_vars contains indices outside 1:$n."))
+    all(1 .<= resp_vec .<= n) || throw(ArgumentError(
+        "estimate_propensity_lp: response_vars=$resp_vec contains indices outside 1:$n."))
     horizon >= 0 || throw(ArgumentError(
         "estimate_propensity_lp: horizon must be non-negative, got horizon=$horizon."))
     lags >= 0 || throw(ArgumentError(
@@ -193,10 +228,10 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         context="estimate_propensity_lp"))
 
     propensity = estimate_propensity_score(treatment, covariates; method=ps_method)
-    ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trimming)
-    config = PropensityScoreConfig{T}(ps_method, trimming, true)
+    ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trim_T)
+    config = PropensityScoreConfig{T}(ps_method, trim_T, true)
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
-    n_response = length(response_vars)
+    n_response = length(resp_vec)
 
     B = Vector{Matrix{T}}(undef, horizon + 1)
     residuals_store = Vector{Matrix{T}}(undef, horizon + 1)
@@ -210,7 +245,7 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         T_h = t_end - t_start + 1
         T_eff[h + 1] = T_h
 
-        Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
+        Y_h = build_response_matrix(Y, h, t_start, t_end, resp_vec)
         D_h = treatment[t_start:t_end]
         (any(D_h) && any(.!D_h)) || throw(ArgumentError(
             "estimate_propensity_lp: horizon h=$h trimming leaves zero $(any(D_h) ? "control" : "treated") observations in D_h; reduce horizon/lags or supply data with both treatment arms present."))
@@ -243,7 +278,7 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         B[h + 1] = B_h
         residuals_store[h + 1] = U_h
 
-        for (j, _) in enumerate(response_vars)
+        for (j, _) in enumerate(resp_vec)
             ate[h + 1, j] = B_h[2, j]
         end
 
@@ -265,20 +300,22 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         end
         vcov_vec[h + 1] = V_h
 
-        for (j, _) in enumerate(response_vars)
+        for (j, _) in enumerate(resp_vec)
             ate_se[h + 1, j] = sqrt(max(V_h[(j - 1) * k + 2, (j - 1) * k + 2], zero(T)))
         end
     end
 
     dts = _coerce_model_dates(dates; len=T_obs)
-    PropensityLPModel{T}(Matrix{T}(Y), treatment, response_vars, Matrix{T}(covariates),
+    PropensityLPModel{T}(Matrix{T}(Y), treatment, resp_vec, Matrix{T}(covariates),
                          horizon, propensity, ipw_weights, B, residuals_store, vcov_vec,
-                         ate, ate_se, config, T_eff, cov_estimator, varnames, :ipw, dts)
+                         ate, ate_se, config, T_eff, cov_estimator, vnames_vec, :ipw, dts)
 end
 
 estimate_propensity_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates::AbstractMatrix,
                        horizon::Int; kwargs...) =
-    estimate_propensity_lp(Float64.(Y), Bool.(treatment .!= 0), Float64.(covariates), horizon; kwargs...)
+    estimate_propensity_lp(Float64.(Y),
+                           _validate_lp_binary_treatment(treatment, "estimate_propensity_lp"),
+                           Float64.(covariates), horizon; kwargs...)
 
 """
     estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
@@ -312,25 +349,29 @@ weighting with separate treated and control outcome regressions (AIPW).
 """
 function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
                                    covariates::AbstractMatrix{T}, horizon::Int;
-                                   ps_method::Symbol=:logit, trimming::Tuple{T,T}=(T(0.01), T(0.99)),
-                                   lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                                   ps_method::Symbol=:logit,
+                                   trimming::Tuple{<:Real,<:Real}=(T(0.01), T(0.99)),
+                                   lags::Int=4, response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                                    cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                                   varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                                   varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                                    dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(covariates, "covariates")
+    resp_vec = collect(Int, response_vars)
+    vnames_vec = String.(collect(varnames))
+    trim_T = (T(trimming[1]), T(trimming[2]))
     T_obs, n = size(Y)
     length(treatment) == T_obs || throw(DimensionMismatch(
         "estimate_doubly_robust_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
     size(covariates, 1) == T_obs || throw(DimensionMismatch(
         "estimate_doubly_robust_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
-    all(1 .<= response_vars .<= n) || throw(ArgumentError(
-        "estimate_doubly_robust_lp: response_vars=$response_vars contains indices outside 1:$n."))
+    all(1 .<= resp_vec .<= n) || throw(ArgumentError(
+        "estimate_doubly_robust_lp: response_vars=$resp_vec contains indices outside 1:$n."))
     horizon >= 0 || throw(ArgumentError(
         "estimate_doubly_robust_lp: horizon must be non-negative, got horizon=$horizon."))
     lags >= 0 || throw(ArgumentError(
         "estimate_doubly_robust_lp: lags must be non-negative, got lags=$lags."))
-    n_response = length(response_vars)
+    n_response = length(resp_vec)
     n_cov = size(covariates, 2)
     k_req = 2 + n * lags + n_cov
     T_eff_H = T_obs - lags - horizon
@@ -339,9 +380,9 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         context="estimate_doubly_robust_lp"))
 
     propensity = estimate_propensity_score(treatment, covariates; method=ps_method)
-    p_trimmed = clamp.(propensity, trimming[1], trimming[2])
-    ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trimming)
-    config = PropensityScoreConfig{T}(ps_method, trimming, true)
+    p_trimmed = clamp.(propensity, trim_T[1], trim_T[2])
+    ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trim_T)
+    config = PropensityScoreConfig{T}(ps_method, trim_T, true)
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
 
     B = Vector{Matrix{T}}(undef, horizon + 1)
@@ -356,7 +397,7 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         T_h = t_end - t_start + 1
         T_eff[h + 1] = T_h
 
-        Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
+        Y_h = build_response_matrix(Y, h, t_start, t_end, resp_vec)
         D_h = treatment[t_start:t_end]
         p_h = p_trimmed[t_start:t_end]
 
@@ -384,7 +425,7 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         ate_dr = Vector{T}(undef, n_response)
         ate_se_h = Vector{T}(undef, n_response)
 
-        for (j, _) in enumerate(response_vars)
+        for (j, _) in enumerate(resp_vec)
             y_j = Y_h[:, j]
 
             # Outcome regressions
@@ -474,14 +515,16 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
     end
 
     dts = _coerce_model_dates(dates; len=T_obs)
-    PropensityLPModel{T}(Matrix{T}(Y), treatment, response_vars, Matrix{T}(covariates),
+    PropensityLPModel{T}(Matrix{T}(Y), treatment, resp_vec, Matrix{T}(covariates),
                          horizon, propensity, ipw_weights, B, residuals_store, vcov_vec,
-                         ate, ate_se, config, T_eff, cov_estimator, varnames, :doubly_robust, dts)
+                         ate, ate_se, config, T_eff, cov_estimator, vnames_vec, :doubly_robust, dts)
 end
 
 estimate_doubly_robust_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates::AbstractMatrix,
                           horizon::Int; kwargs...) =
-    estimate_doubly_robust_lp(Float64.(Y), Bool.(treatment .!= 0), Float64.(covariates), horizon; kwargs...)
+    estimate_doubly_robust_lp(Float64.(Y),
+                              _validate_lp_binary_treatment(treatment, "estimate_doubly_robust_lp"),
+                              Float64.(covariates), horizon; kwargs...)
 
 """
     irf(model::PropensityLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}

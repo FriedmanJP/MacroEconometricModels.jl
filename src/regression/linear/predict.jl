@@ -43,6 +43,24 @@ function StatsAPI.predict(m::RegModel{T}, X_new::AbstractMatrix) where {T<:Abstr
 end
 
 # =============================================================================
+# RobustRegModel — Linear Prediction
+# =============================================================================
+
+"""
+    StatsAPI.predict(m::RobustRegModel{T}, X_new::AbstractMatrix) -> Vector{T}
+
+Predict fitted values for new data from a robust regression model.
+
+Returns `X_new * beta`.
+"""
+function StatsAPI.predict(m::RobustRegModel{T}, X_new::AbstractMatrix) where {T<:AbstractFloat}
+    k = length(m.beta)
+    size(X_new, 2) == k ||
+        throw(ArgumentError("X_new must have $k columns (got $(size(X_new, 2)))"))
+    Vector{T}(Matrix{T}(X_new) * m.beta)
+end
+
+# =============================================================================
 # LogitModel — Probability Prediction
 # =============================================================================
 

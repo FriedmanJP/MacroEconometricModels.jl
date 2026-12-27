@@ -582,20 +582,21 @@ end
 
 """Compute numerical Hessian via central finite differences (optionally parallelized across upper-triangular pairs; #948)."""
 function _numerical_hessian(f::Function, x::Vector{T};
-                            eps_step::T=T(1e-5),
+                            eps_step::Real=max(T(1e-5), eps(T)^(one(T) / T(4))),
                             threaded::Bool=true) where {T<:AbstractFloat}
+    h = T(eps_step)
     n = length(x)
     H = zeros(T, n, n)
     pairs = Tuple{Int,Int}[(i, j) for i in 1:n for j in i:n]
     vals = Vector{T}(undef, length(pairs))
-    inv_denom = one(T) / (4 * eps_step^2)
+    inv_denom = one(T) / (4 * h * h)
 
     function _eval_pair(idx::Int)
         i, j = pairs[idx]
-        xpp = copy(x); xpp[i] += eps_step; xpp[j] += eps_step
-        xpm = copy(x); xpm[i] += eps_step; xpm[j] -= eps_step
-        xmp = copy(x); xmp[i] -= eps_step; xmp[j] += eps_step
-        xmm = copy(x); xmm[i] -= eps_step; xmm[j] -= eps_step
+        xpp = copy(x); xpp[i] += h; xpp[j] += h
+        xpm = copy(x); xpm[i] += h; xpm[j] -= h
+        xmp = copy(x); xmp[i] -= h; xmp[j] += h
+        xmm = copy(x); xmm[i] -= h; xmm[j] -= h
         vals[idx] = (f(xpp) - f(xpm) - f(xmp) + f(xmm)) * inv_denom
     end
 

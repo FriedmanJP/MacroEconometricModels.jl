@@ -451,4 +451,12 @@ end
         c_wls = conley_se(m_wls; coords=coords, cutoff=0.0, psd=false)
         @test c_wls.vcov ≈ m_wls.vcov_mat atol=1e-12
     end
+
+    @testset "EMP-118: 2-arg predict(::RobustRegModel, X_new)" begin
+        m_rob = estimate_robust(y, X)
+        X_new = X[1:5, :]
+        @test predict(m_rob, X_new) ≈ X_new * coef(m_rob) atol=1e-12
+        @test predict(m_rob, X) ≈ predict(m_rob) atol=1e-12
+        @test_throws ArgumentError predict(m_rob, ones(5, size(X, 2) + 1))
+    end
 end

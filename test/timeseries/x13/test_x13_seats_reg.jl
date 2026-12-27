@@ -484,5 +484,110 @@ const M_SEATS = MacroEconometricModels.X13
             @test b_stat1k.spec.d == 0 && b_stat1k.spec.D == 0
             @test b_stat100.sigma2 ≈ b_stat0.sigma2 rtol=1e-4
         end
+
+        @testset "v2.2.2 regressions: EMP-020, 021, 022, 027, 028, 029, 035" begin
+            # EMP-020: immutable base snapshot in _x13_expand_arma_polynomial
+            c_p3, l_p3 = M_SEATS._x13_expand_arma_polynomial(Float64[], [0.5, 0.3, 0.1], 4)
+            @test l_p3 == [4, 8, 12]
+            @test c_p3 ≈ [0.5, 0.3, 0.1] atol=1e-12
+            c_pp, l_pp = M_SEATS._x13_expand_arma_polynomial([0.1, 0.1, 0.1, 0.2], [0.5, 0.3], 4)
+            idx12 = findfirst(==(12), l_pp)
+            @test idx12 !== nothing
+            @test c_pp[idx12] ≈ -0.06 atol=1e-12
+
+            # EMP-021: _x13_armafl! returns info=1 when drop >= nelta; deterministic structural lags
+            c_z, l_z = M_SEATS._x13_expand_arma_polynomial([0.0], [0.3], 12)
+            @test l_z == [1, 12, 13]
+            @test c_z ≈ [0.0, 0.3, 0.0] atol=1e-12
+            rng = Xoshiro(222021)
+            y36 = 100.0 .+ cumsum(randn(rng, 36))
+            m_short = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(2, 1, 1, 1, 1, 1, 12))
+            m_short.ar .= [0.2, -0.1]; m_short.sar .= [0.3]; m_short.ma .= [0.4]; m_short.sma .= [0.4]
+            fy_sh, _, na_sh, _, info_sh = M_SEATS._x13_armafl!(copy(y36), m_short, Matrix{Float64}(undef, 36, 0))
+            @test info_sh == 1
+            @test na_sh == 0
+            @test isempty(fy_sh)
+
+            # EMP-022 & EMP-028: stationary d=0, D=0 intercept & SEATS mean centering
+            rng = Xoshiro(222022)
+            eps_stat = randn(rng, 120)
+            y_stat100 = fill(100.0, 120)
+            for t in 1:120
+                y_stat100[t] += eps_stat[t] + (t > 1 ? 0.3 * eps_stat[t - 1] : 0.0)
+            end
+            y_stat100_ao = copy(y_stat100)
+            y_stat100_ao[60] += 10.0
+            res_ao = M_SEATS._x13_run(y_stat100_ao; frequency=12, transform=:none,
+                                      model=M_SEATS._X13ARIMASpec(0, 0, 1, 0, 0, 1, 12),
+                                      outliers=true, seats=true, x11=true)
+            @test !any(o -> o.type == M_SEATS._X13_LS && o.position == 1, res_ao.outliers)
+            @test haskey(res_ao.regression_coefficients, "Constant")
+            @test isapprox(res_ao.regression_coefficients["Constant"], 100.0; atol=1.5)
+            @test any(o -> o.type == M_SEATS._X13_AO && o.position == 60, res_ao.outliers)
+            res_auto_ao = M_SEATS._x13_run(y_stat100_ao; frequency=12, transform=:none,
+                                           model=:auto, outliers=true, seats=true, x11=true)
+            @test !any(o -> o.type == M_SEATS._X13_LS && o.position == 1, res_auto_ao.outliers)
+
+            # EMP-028: pure MA(0,0,1)(0,0,1)_12 places mean level in trend, zero mean in irregular
+            m_ma = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 0, 1, 0, 0, 1, 12))
+            m_ma.ma .= 0.3; m_ma.sma .= 0.2; m_ma.sigma2 = 1.0
+            sr_ma = M_SEATS._x13_seats(m_ma, y_stat100, 12, M_SEATS._X13SEATSSpec())
+            @test isapprox(mean(sr_ma.trend), mean(y_stat100); atol=1e-10)
+            @test maximum(abs, sr_ma.seasonal) < 1e-10
+            @test abs(mean(sr_ma.irregular)) < 1e-10
+
+            # EMP-027: SEATS non-admissibility detection & X-11 fallback
+            mp_adm = M_SEATS._x13_poly_multiply([1.0, -0.4], vcat(1.0, zeros(11), -0.6))
+            mp_bad = M_SEATS._x13_poly_multiply([1.0, -0.4], vcat(1.0, zeros(11), 0.6))
+            freqs_chk = range(0.0, Float64(π), length=2401)
+            _, _, _, _, _, adm_ok = M_SEATS._x13_canonical_decomposition_checked(
+                mp_adm, [1.0, -2.0, 1.0], ones(12), 1.0, freqs_chk)
+            _, _, _, _, _, adm_bad = M_SEATS._x13_canonical_decomposition_checked(
+                mp_bad, [1.0, -2.0, 1.0], ones(12), 1.0, freqs_chk)
+            @test adm_ok == true
+            @test adm_bad == false
+            m_nonadm = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 12))
+            m_nonadm.ma .= 0.4; m_nonadm.sma .= -0.6; m_nonadm.sigma2 = 1.0
+            @test_throws MacroEconometricModels.SpecificationError M_SEATS._x13_seats(
+                m_nonadm, copy(y_monthly), 12, M_SEATS._X13SEATSSpec(); strict_admissible=true)
+            # Build a series driven by negative SMA = -0.75 so filter_x13 falls back to :x11
+            rng = Xoshiro(222027)
+            e_na = randn(rng, 180)
+            w_na = [e_na[t] + (t > 12 ? 0.75 * e_na[t - 12] : 0.0) for t in 1:180]
+            y_na = zeros(180)
+            for t in 1:180
+                y_na[t] = (t > 1 ? y_na[t - 1] : 0.0) + (t > 12 ? y_na[t - 12] : 0.0) -
+                          (t > 13 ? y_na[t - 13] : 0.0) + w_na[t]
+            end
+            r_fb = @test_logs (:warn,) match_mode = :any filter_x13(
+                y_na; frequency=12, method=:seats, model=(0, 1, 1, 0, 1, 1),
+                transform=:none, outliers=false)
+            @test r_fb.method == :x11
+            @test r_fb.trend .+ r_fb.seasonal .+ r_fb.irregular ≈ y_na atol=1e-8
+
+            # EMP-029: centered Easter regressor has zero annual mean (monthly & quarterly)
+            ea_m = M_SEATS._x13_easter_regressor((2010, 1), 120, 8, 12)
+            ea_q = M_SEATS._x13_easter_regressor((2010, 1), 80, 8, 4)
+            @test abs(mean(ea_m)) < 1e-12
+            @test abs(mean(ea_q)) < 1e-12
+            @test all(yr -> abs(sum(ea_m[((yr - 1) * 12 + 1):(yr * 12)])) < 1e-12, 1:10)
+
+            # EMP-035: _x13_enorm exact zero test & _x13_auto_model (d=1,D=1) at min n=36, s=12
+            @test isapprox(M_SEATS._x13_enorm(2, [1e-11, 1e-21]), 1e-11; rtol=1e-12)
+            @test M_SEATS._x13_enorm(2, [0.0, 0.0]) == 0.0
+            @test isapprox(M_SEATS._x13_enorm(2, [1e-250, 1e-250]), sqrt(2.0) * 1e-250; rtol=1e-12)
+            # Strong trend + strong seasonal random walk at documented min n = 36, s = 12
+            rng = Xoshiro(222035)
+            e36 = randn(rng, 36)
+            y36_air = zeros(36)
+            for t in 1:36
+                y36_air[t] = (t > 1 ? y36_air[t - 1] : 0.0) +
+                             (t > 12 ? y36_air[t - 12] : 0.0) -
+                             (t > 13 ? y36_air[t - 13] : 0.0) + 10.0 * sin(2π * t / 12) + 0.5 * e36[t]
+            end
+            m36_auto, _ = M_SEATS._x13_auto_model(y36_air, 12; outliers=false, maxdiff=(1, 1))
+            @test m36_auto.spec.d == 1
+            @test m36_auto.spec.D == 1
+        end
     end
 end

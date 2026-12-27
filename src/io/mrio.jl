@@ -460,8 +460,11 @@ function io_aggregate(io::IOData{T};
 
     # ── aggregate Y ───────────────────────────────────────────────────────
     n_fd = size(io.Y, 2)
+    dest_cols, unassigned, has_dest = _fd_dest_cols(io)
     n_fd_r, blocked = _fd_layout(io)
-    if blocked && G2 != G
+    region_changed = any(r -> old_to_new_r[r] != io.regions[r], 1:G)
+    fd_col_map = Int[]
+    if blocked && region_changed
         # Re-block FD by new destination regions: sum columns within each
         # old-dest-region that map to the same new region, preserving fd cats.
         n_fd2 = G2 * n_fd_r
@@ -475,23 +478,95 @@ function io_aggregate(io::IOData{T};
                 Y2[new_ind(i), j2] += io.Y[i, j]
             end
         end
-        # FD category labels: strip leading "Region1_" prefix if present and
-        # re-prefix with each new region name (no duplicated "USA_FD").
+        # FD category labels: strip leading "Region1_" or trailing "_Region1" if
+        # present and re-tag with each new region name (no duplicated "USA_FD").
         fd_cats2 = if length(io.fd_cats) == n_fd
             r1_pref = io.regions[1] * "_"
+            r1_suff = "_" * io.regions[1]
             has_pref = all(c -> startswith(io.fd_cats[c], r1_pref) &&
                                 length(io.fd_cats[c]) > length(r1_pref), 1:n_fd_r)
-            base = String[has_pref ? io.fd_cats[c][(length(r1_pref) + 1):end] : io.fd_cats[c]
+            has_suff = !has_pref && all(c -> endswith(io.fd_cats[c], r1_suff) &&
+                                             length(io.fd_cats[c]) > length(r1_suff), 1:n_fd_r)
+            base = String[has_pref ? io.fd_cats[c][(length(r1_pref) + 1):end] :
+                          (has_suff ? io.fd_cats[c][1:(length(io.fd_cats[c]) - length(r1_suff))] : io.fd_cats[c])
                           for c in 1:n_fd_r]
             if G2 == 1
                 base
             elseif has_pref
                 String[string(new_regions[r], "_", b) for r in 1:G2 for b in base]
+            elseif has_suff
+                String[string(b, "_", new_regions[r]) for r in 1:G2 for b in base]
             else
                 vcat([base for _ in 1:G2]...)
             end
         else
             ["fd$(j)" for j in 1:n_fd2]
+        end
+    elseif has_dest && region_changed
+        # Label-aware collapse handling unassigned FD columns (e.g. ALL_DISC) and
+        # unequal per-region FD column counts without leaving stale region prefixes.
+        fd_col_map = Vector{Int}(undef, n_fd)
+        col_keys = Vector{Tuple{Int,Symbol,String}}(undef, n_fd)
+        cat_order = Tuple{Symbol,String}[]
+        for r in 1:G
+            reg = io.regions[r]
+            r2 = r_of[r]
+            for j in dest_cols[r]
+                lab = io.fd_cats[j]
+                style, cat = if lab == reg
+                    (:exact, "")
+                elseif startswith(lab, reg * "_")
+                    (:prefix, String(lab[(length(reg) + 2):end]))
+                elseif endswith(lab, "_" * reg)
+                    (:suffix, String(lab[1:(length(lab) - length(reg) - 1)]))
+                else
+                    (:prefix, String(lab))
+                end
+                col_keys[j] = (r2, style, cat)
+                sk = (style, cat)
+                sk in cat_order || push!(cat_order, sk)
+            end
+        end
+        unassigned_labs = String[]
+        for j in unassigned
+            lab = length(io.fd_cats) == n_fd ? io.fd_cats[j] : "fd$(j)"
+            col_keys[j] = (0, :unassigned, lab)
+            lab in unassigned_labs || push!(unassigned_labs, lab)
+        end
+        key_to_new = Dict{Tuple{Int,Symbol,String},Int}()
+        fd_cats2 = String[]
+        for r2 in 1:G2
+            rname = new_regions[r2]
+            for (style, cat) in cat_order
+                key = (r2, style, cat)
+                if any(j -> col_keys[j] == key, 1:n_fd)
+                    new_lab = if G2 == 1
+                        isempty(cat) ? rname : cat
+                    elseif style === :exact
+                        rname
+                    elseif style === :suffix
+                        isempty(cat) ? rname : string(cat, "_", rname)
+                    else
+                        isempty(cat) ? rname : string(rname, "_", cat)
+                    end
+                    push!(fd_cats2, new_lab)
+                    key_to_new[key] = length(fd_cats2)
+                end
+            end
+        end
+        for lab in unassigned_labs
+            key = (0, :unassigned, lab)
+            push!(fd_cats2, lab)
+            key_to_new[key] = length(fd_cats2)
+        end
+        n_fd2 = length(fd_cats2)
+        Y2 = zeros(T, n2, n_fd2)
+        @inbounds for j in 1:n_fd
+            j2 = key_to_new[col_keys[j]]
+            fd_col_map[j] = j2
+            for i in 1:n
+                Y2[new_ind(i), j2] += io.Y[i, j]
+            end
         end
     else
         Y2 = zeros(T, n2, n_fd)
@@ -542,13 +617,21 @@ function io_aggregate(io::IOData{T};
         end
         # F_Y
         n_fd_y = size(ext.F_Y, 2)
-        if n_fd_y == n_fd && blocked && G2 != G
+        if n_fd_y == n_fd && blocked && region_changed
             FY2 = zeros(T, n_s, G2 * n_fd_r)
             @inbounds for j in 1:n_fd
                 r_old = (j - 1) ÷ n_fd_r + 1
                 cat = (j - 1) % n_fd_r + 1
                 r2 = r_of[r_old]
                 j2 = (r2 - 1) * n_fd_r + cat
+                for k in 1:n_s
+                    FY2[k, j2] += ext.F_Y[k, j]
+                end
+            end
+        elseif n_fd_y == n_fd && !isempty(fd_col_map)
+            FY2 = zeros(T, n_s, size(out.Y, 2))
+            @inbounds for j in 1:n_fd
+                j2 = fd_col_map[j]
                 for k in 1:n_s
                     FY2[k, j2] += ext.F_Y[k, j]
                 end

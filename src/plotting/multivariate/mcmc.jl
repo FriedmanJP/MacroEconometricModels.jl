@@ -206,7 +206,7 @@ selects parameters; `nothing` shows all, capped at 12 with the cap noted in the 
 """
 function plot_result(result::BayesianDSGE{T}; view::Symbol=:trace, params=nothing,
                      thin::Int=1, title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     labels = String[string(p) for p in result.param_names]
     drawfun = i -> Float64[Float64(v) for v in @view result.theta_draws[:, i]]
     dpan = sel -> _bayesdsge_density_panels(result, sel, labels)
@@ -275,7 +275,7 @@ labels (Symbol/String/Int selection). Unknown `view` throws `ArgumentError`.
 """
 function plot_result(post::BVARPosterior{T}; view::Symbol=:trace, params=nothing,
                      thin::Int=1, title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     labels = _bvar_param_labels(post)
     k = size(post.B_draws, 2)
     drawfun = function (gi)
@@ -339,7 +339,7 @@ thresholds). Parameters past a threshold are counted in the panel title; the
 threshold reference line is drawn in the alert color.
 """
 function plot_result(d::MCMCDiagnostics{T}; title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     labels = String[string(p) for p in d.param_names]
     panels = _PanelSpec[
         _threshold_coef_panel("mcmc_rhat", "R-hat", labels, d.rhat, d.rhat, d.rhat,

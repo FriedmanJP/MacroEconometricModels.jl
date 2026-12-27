@@ -108,7 +108,7 @@ end
 # =============================================================================
 
 """
-    plot_result(sol::DCEGMSolution; view=:policy, period=1, income=1, max_pts=200,
+    plot_result(sol::DCEGMSolution; view=:policy, period=1, income=1, max_points=200,
                 title="", save_path=nothing)
 
 Plot a discrete-continuous EGM solution (Iskhakov, Jørgensen, Rust & Schjerning
@@ -119,7 +119,7 @@ Plot a discrete-continuous EGM solution (Iskhakov, Jørgensen, Rust & Schjerning
   option, for stored period `period` (default 1, which is also the stationary
   period of an infinite-horizon solution) and income state `income`. Each option
   is drawn on the union of the endogenous grids `sol.M[t, d, j]`; envelope kinks
-  (consumption jumps) are kept even when the grid is subsampled to `max_pts`.
+  (consumption jumps) are kept even when the grid is subsampled to `max_points`.
 - `:threshold` — upper-envelope kink counts `sol.n_kinks` (summed over income).
   Several stored periods → grouped bar vs period, one series per option.
   A single stored period (infinite horizon, or `n_periods = 1`) → horizontal
@@ -256,7 +256,7 @@ Plot simulated DCEGM population dynamics ([`DCEGMDistribution`](@ref)):
 """
 function plot_result(d::DCEGMDistribution{T}; view::Symbol=:aggregates,
                      period::Union{Int,Nothing}=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:aggregates, :shares, :wealth) ||
         throw(ArgumentError("view must be :aggregates, :shares, or :wealth, got :$view"))
 
@@ -371,7 +371,7 @@ Plot aggregate MIT-shock transition paths around a [`DCEGMEquilibrium`](@ref)
 ([`DCEGMTransition`](@ref)).
 """
 function plot_result(tr::DCEGMTransition{T}; vars=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     eq = tr.equilibrium
     a_ss = isempty(eq.distribution.assets) ? NaN : Float64(eq.distribution.assets[end])
     entries = Tuple{Symbol,String,Vector{T},Float64}[

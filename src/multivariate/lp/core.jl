@@ -386,27 +386,30 @@ The LP regression for horizon ``h`` is
 - `LPModel{T}`: Estimated local projection model across horizons `0:horizon`.
 """
 function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
-                     lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
-                     control_vars::Vector{Int}=collect(1:size(Y, 2)),
+                     lags::Int=4, response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
+                     control_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                      cov_type::Symbol=:newey_west, bandwidth::Int=0,
                      conf_level::Real=DEFAULT_CI_MACRO,
-                     varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                     varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                      dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     _validate_data(Y, "Y")
+    resp_vec = collect(Int, response_vars)
+    ctrl_vec = collect(Int, control_vars)
+    vnames_vec = String.(collect(varnames))
     T_obs, n = size(Y)
 
     validate_positive(horizon, "horizon")
     1 <= shock_var <= n || throw(ArgumentError(
         "estimate_lp: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
-    all(1 .<= response_vars .<= n) || throw(ArgumentError(
-        "estimate_lp: response_vars=$response_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
-    all(1 .<= control_vars .<= n) || throw(ArgumentError(
-        "estimate_lp: control_vars=$control_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
+    all(1 .<= resp_vec .<= n) || throw(ArgumentError(
+        "estimate_lp: response_vars=$resp_vec contains indices outside 1:$n — pass variable indices within 1:$n."))
+    all(1 .<= ctrl_vec .<= n) || throw(ArgumentError(
+        "estimate_lp: control_vars=$ctrl_vec contains indices outside 1:$n — pass variable indices within 1:$n."))
     lags >= 0 || throw(ArgumentError(
         "estimate_lp: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
     T_eff_H = T_obs - lags - horizon
-    n_params_H = 2 + length(control_vars) * lags
+    n_params_H = 2 + length(ctrl_vec) * lags
     if T_eff_H <= n_params_H
         throw(SpecificationError(
             "estimate_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, n_params=$n_params_H) — need T_obs - lags - horizon > n_params ($n_params_H); reduce horizon/lags or supply more observations.";
@@ -434,8 +437,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
 
     for h in 0:horizon
         Y_h, X_h, valid_idx = construct_lp_matrices(Y, shock_var, h, lags;
-                                                     response_vars=response_vars,
-                                                     control_vars=control_vars)
+                                                     response_vars=resp_vec,
+                                                     control_vars=ctrl_vec)
         T_eff[h + 1] = length(valid_idx)
 
         if h == 0
@@ -458,8 +461,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     end
 
     dts = _coerce_model_dates(dates; len=T_obs)
-    LPModel(Matrix{T}(Y), shock_var, response_vars, horizon, lags,
-            B, residuals, vcov, T_eff, cov_estimator, varnames, dts)
+    LPModel(Matrix{T}(Y), shock_var, resp_vec, horizon, lags,
+            B, residuals, vcov, T_eff, cov_estimator, vnames_vec, dts)
 end
 
 # Float fallback
@@ -487,9 +490,9 @@ Estimate separate Local Projection models for each shock variable index in `shoc
 # Returns
 - `Vector{LPModel{T}}`: Vector of estimated [`LPModel`](@ref) objects aligned with `shock_vars`.
 """
-function estimate_lp_multi(Y::AbstractMatrix{T}, shock_vars::Vector{Int}, horizon::Int;
+function estimate_lp_multi(Y::AbstractMatrix{T}, shock_vars::AbstractVector{<:Integer}, horizon::Int;
                            kwargs...) where {T<:AbstractFloat}
-    [estimate_lp(Y, shock, horizon; kwargs...) for shock in shock_vars]
+    [estimate_lp(Y, Int(shock), horizon; kwargs...) for shock in shock_vars]
 end
 
 # =============================================================================
@@ -615,15 +618,18 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                 check_func=nothing, narrative_check=nothing,
                                 max_draws::Int=1000,
                                 transition_var::Union{Nothing,AbstractVector}=nothing,
-                                regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
-                                varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
-                                shock_names::Union{Nothing,Vector{String}}=nothing,
+                                regime_indicator::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+                                varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
+                                shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                                 dates::Union{Nothing,AbstractVector}=nothing,
                                 seed::Union{Integer,Nothing}=nothing,
                                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     _validate_data(Y, "Y")
+    vnames_vec = String.(collect(varnames))
+    snames_in = isnothing(shock_names) ? nothing : String.(collect(shock_names))
+    reg_ind_vec = isnothing(regime_indicator) ? nothing : collect(Int, regime_indicator)
     ci_method in (:analytical, :bootstrap, :none) || throw(ArgumentError(
         "ci_method must be :analytical, :bootstrap, or :none, got :$ci_method"))
     T_obs, n = size(Y)
@@ -646,12 +652,12 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     # Step 1: Estimate VAR for identification
     dts_full = _coerce_model_dates(dates; len=T_obs)
     dts_eff = dts_full === nothing ? nothing : dts_full[(p+1):end]
-    var_model = estimate_var(Y, p; varnames=varnames, dates=dts_full)
+    var_model = estimate_var(Y, p; varnames=vnames_vec, dates=dts_full)
 
     # Step 2: Compute identification matrix Q
     Q = compute_Q(var_model, method; horizon=horizon, check_func=check_func,
                   narrative_check=narrative_check, max_draws=max_draws,
-                  transition_var=transition_var, regime_indicator=regime_indicator, rng=rng)
+                  transition_var=transition_var, regime_indicator=reg_ind_vec, rng=rng)
 
     # Step 3: Compute structural shocks
     eps = structural_shocks(var_model, Q)
@@ -670,7 +676,7 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     lp_models_raw = Vector{Any}(undef, n)
     for shock in 1:n
         Y_aug = hcat(eps[:, shock], Y_eff)
-        shock_label = isnothing(shock_names) ? "ε$shock" : shock_names[shock]
+        shock_label = isnothing(snames_in) ? "ε$shock" : snames_in[shock]
         aug_varnames = vcat([shock_label], orig_varnames)
         lp_models_raw[shock] = estimate_lp(Y_aug, 1, horizon; lags=lags,
                                             response_vars=response_vars_aug,
@@ -702,12 +708,12 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
             lags, cov_type, n_boot, ET(conf_level),
             check_func, narrative_check, max_draws;
             transition_var=transition_var,
-            regime_indicator=regime_indicator, rng=rng)
+            regime_indicator=reg_ind_vec, rng=rng)
         n_req = n_boot
         ci_sym = :bootstrap
     end
 
-    snames = isnothing(shock_names) ? var_model.varnames : shock_names
+    snames = isnothing(snames_in) ? var_model.varnames : snames_in
     irf_result = ImpulseResponse{ET}(irfs, ci_lower, ci_upper, horizon + 1,
                                       var_model.varnames, snames, ci_sym)
 

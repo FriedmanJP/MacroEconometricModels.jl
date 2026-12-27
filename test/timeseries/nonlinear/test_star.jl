@@ -36,6 +36,7 @@ using Random
 using Statistics
 using LinearAlgebra
 using DelimitedFiles
+import ForwardDiff
 
 # -----------------------------------------------------------------------------
 # Fixed-seed DGPs
@@ -426,5 +427,34 @@ end
         @test V_gn ≈ V_gn' atol=1e-10
         @test sqrt.(diag(V_gn)) ≈ stderror(m_dp) rtol=1e-8
         @test maximum(abs, V_gn - Diagonal(diag(V_gn))) > 0.0
+    end
+
+    @testset "v2.2.2 regression: EMP-063 overflow-safe ForwardDiff _star_transition" begin
+        s_grid = [-2.0, -0.5, 0.0, 0.5, 2.0]
+        # :lstr1 at gamma = 1000.0 (previously [NaN, NaN] gradient)
+        g_l1 = ForwardDiff.gradient(
+            th -> sum(MacroEconometricModels._star_transition(s_grid, th[1], [th[2]], 1.0, :lstr1)),
+            [1000.0, 0.0])
+        @test all(isfinite, g_l1)
+        @test g_l1[1] ≈ 0.0 atol=1e-12
+        @test g_l1[2] ≈ -250.0 rtol=1e-10
+        # Deep tails (no s == c) have exact zero gradient and [0, 1] primal limits
+        s_tail = [-5.0, 5.0]
+        v_tail = MacroEconometricModels._star_transition(s_tail, 1000.0, [0.0], 1.0, :lstr1)
+        @test v_tail ≈ [0.0, 1.0] atol=1e-12
+        g_tail = ForwardDiff.gradient(
+            th -> sum(MacroEconometricModels._star_transition(s_tail, th[1], [th[2]], 1.0, :lstr1)),
+            [1000.0, 0.0])
+        @test all(isfinite, g_tail)
+        @test g_tail ≈ [0.0, 0.0] atol=1e-12
+        # :lstr2 and :estr at gamma = 1000.0
+        g_l2 = ForwardDiff.gradient(
+            th -> sum(MacroEconometricModels._star_transition(s_tail, th[1], [th[2], th[3]], 1.0, :lstr2)),
+            [1000.0, -1.0, 1.0])
+        @test all(isfinite, g_l2)
+        g_es = ForwardDiff.gradient(
+            th -> sum(MacroEconometricModels._star_transition(s_tail, th[1], [th[2]], 1.0, :estr)),
+            [1000.0, 0.0])
+        @test all(isfinite, g_es)
     end
 end

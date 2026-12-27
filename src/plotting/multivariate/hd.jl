@@ -21,11 +21,11 @@ Plot historical decomposition: stacked bar of shock contributions + actual line.
 - `var`: Variable index or name. `nothing` = all variables.
 """
 function plot_result(hd::HistoricalDecomposition{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     T_eff = hd.T_eff
     n_vars = length(hd.variables)
     n_shocks = length(hd.shock_names)
@@ -125,13 +125,13 @@ central line:
   so the fan remains the default. Unknown `view` throws `ArgumentError`.
 """
 function plot_result(hd::BayesianHistoricalDecomposition{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      stat::Symbol=:mean, view::Symbol=:fan, ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     stat in (:mean, :median) ||
         throw(ArgumentError("stat must be :mean or :median, got :$stat"))
     view in (:fan, :stacked) ||

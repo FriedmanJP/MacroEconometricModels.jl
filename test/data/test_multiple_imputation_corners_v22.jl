@@ -676,7 +676,10 @@ StatsAPI.islinear(m::_MIOraCornerModel) = m.lin
         z_m3 = _MIOraCornerModel([3.0, 2.0], zeros(2, 2), 10.0, 20, ["a", "b"], true)
         p_zw = pool_mi([z_m1, z_m2, z_m3]; conf_level=0.90)
         @test isinf(p_zw.riv[1]) && p_zw.fmi[1] == 1.0 && p_zw.dof_mi[1] == 2.0
-        @test p_zw.riv[2] == 0.0 && isapprox(p_zw.fmi[2], 2.0 / 13.0; atol=1e-14) && isnan(p_zw.t_stats[2]) && isnan(p_zw.pvalues[2])
+        @test p_zw.riv[2] == 0.0
+        @test p_zw.fmi[2] == 0.0
+        @test isnan(p_zw.t_stats[2])
+        @test isnan(p_zw.pvalues[2])
         p_zw_inf = pool_mi([z_m1, z_m2, z_m3]; conf_level=0.95, dof_complete=Inf)
         @test p_zw_inf.dof_mi[1] == 2.0 && isinf(p_zw_inf.dof_mi[2]) && p_zw_inf.fmi[2] == 0.0
         ci_inf = StatsAPI.confint(p_zw_inf; level=0.95)

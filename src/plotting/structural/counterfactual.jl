@@ -203,7 +203,7 @@ the time-consistent δ with the news/preference/aging revision parts.
 `AbstractVector`, or `nothing` for all shocks).
 """
 function plot_result(r::OPPSequence{T}; view::Symbol=:fan,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -458,13 +458,13 @@ posterior/bootstrap quantile intervals (`conf_level`) and `share_y=:row` scaling
 - `share_y::Symbol=:row`: shared y-axis scaling policy across panels.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(ce::PolicyCausalEffects{T}; kind::Symbol=:outcomes,
                      outcome=nothing, shock=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, share_y::Symbol=:row,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     kind in (:outcomes, :instruments) ||
         throw(ArgumentError("kind must be :outcomes or :instruments, got :$kind"))
     0.0 < conf_level < 1.0 ||
@@ -613,12 +613,12 @@ are present) for outcomes and policy instruments ([`BaselinePath`](@ref)).
 - `conf_level::Real=DEFAULT_CI_MACRO`: credible/confidence interval level in `(0, 1)`.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     kind in (:all, :outcomes, :instruments) ||
         throw(ArgumentError("kind must be :all, :outcomes, or :instruments, got :$kind"))
     items = Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}[]
@@ -659,7 +659,7 @@ uncertainty bands when draws are stored.
 function plot_result(pf::PolicyForecast{T}; var=nothing, vars=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     items = Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}[
         (string(pf.outcomes[i]), pf.values[i], pf.draws === nothing ? nothing : pf.draws[i])
         for i in eachindex(pf.outcomes)
@@ -776,6 +776,75 @@ function plot_result(lw::LucasWedgeDecomposition{T};
     end
     ftitle = isempty(title) ? "Lucas expectations-wedge decomposition: $(lw.rule_name)" : title
     p = _make_plot(panels; title=ftitle, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(w::WoldRepresentation; var=nothing, shock=nothing, ncols=0,
+                title="", save_path=nothing)
+
+Plot the Wold moving-average impulse-response matrices ``\\Theta_h``
+([`WoldRepresentation`](@ref)) over horizons ``h = 0 \\dots H-1``, with optional
+16%–84% quantile bands when posterior `draws` are stored.
+"""
+function plot_result(w::WoldRepresentation{T};
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    H, n, _ = size(w.Theta)
+    vidxs = if var === nothing
+        collect(1:n)
+    elseif var isa AbstractVector
+        Int[_resolve_var(v, w.varnames) for v in var]
+    else
+        Int[_resolve_var(var, w.varnames)]
+    end
+    sidxs = if shock === nothing
+        collect(1:n)
+    elseif shock isa AbstractVector
+        Int[_resolve_var(s, w.varnames) for s in shock]
+    else
+        Int[_resolve_var(shock, w.varnames)]
+    end
+    xs = collect(0:(H - 1))
+    has_draws = w.draws !== nothing
+    panels = _PanelSpec[]
+    for vi in vidxs, si in sidxs
+        id = _next_plot_id("wold")
+        pt = Float64.(w.Theta[:, vi, si])
+        if has_draws
+            lo = Vector{Float64}(undef, H)
+            hi = Vector{Float64}(undef, H)
+            for h in 1:H
+                fin = Float64[Float64(v) for v in @view(w.draws[h, vi, si, :]) if isfinite(v)]
+                if isempty(fin)
+                    lo[h] = NaN; hi[h] = NaN
+                else
+                    lo[h] = quantile(fin, 0.16)
+                    hi[h] = quantile(fin, 0.84)
+                end
+            end
+            rows = [Pair{String,String}["x" => _json(xs[h]), "pt" => _json(pt[h]),
+                                        "lo" => _json(lo[h]), "hi" => _json(hi[h])]
+                    for h in 1:H]
+            bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":$(_PLOT_CI_ALPHA)}]"
+        else
+            rows = [Pair{String,String}["x" => _json(xs[h]), "pt" => _json(pt[h])]
+                    for h in 1:H]
+            bands = "[]"
+        end
+        s_json = _series_json(["Θ_h"], [_PLOT_SERIES[1]]; keys=["pt"])
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=bands, ref_lines_json=_CF_ZERO_REF,
+                             integer_x=true, xlabel="Horizon", ylabel="Response")
+        push!(panels, _PanelSpec(id, "$(w.varnames[vi]) ← u($(w.varnames[si]))", js))
+    end
+    nc = ncols <= 0 ? (length(sidxs) == 1 ? min(length(vidxs), 3) : length(sidxs)) : ncols
+    ftitle = isempty(title) ?
+        (has_draws ? "Wold Representation (16%–84% bands)" : "Wold Representation") : title
+    p = _make_plot(panels; title=ftitle, ncols=nc)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

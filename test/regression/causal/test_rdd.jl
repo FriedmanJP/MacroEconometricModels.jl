@@ -259,5 +259,15 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test_throws DataValidationError estimate_rdd(y_nan, x; cutoff=0.0)
         @test_throws DataValidationError estimate_rdd(y, x_nan; cutoff=0.0)
         @test_throws DataValidationError estimate_rdd(y, x; cutoff=0.0, fuzzy=d_nan)
+
+        # EMP-138: zero-weight boundary points |x - c| == h excluded for triangular/epanechnikov
+        x_b = collect(range(-1.0, 1.0; length=101))
+        x_b[26] = -0.5  # exact boundary x == -h
+        y_b = (@. 0.5 * x_b + 0.8 * (x_b >= 0.0)) .+ 0.05 .* sin.(10 .* x_b)
+        for kern in (:triangular, :epanechnikov)
+            r_b = estimate_rdd(y_b, x_b; cutoff=0.0, kernel=kern, p=1, h=0.5, b=0.5)
+            @test r_b.n_left == count(xi -> -0.5 < xi < 0.0, x_b)
+            @test r_b.n_right == count(xi -> 0.0 <= xi < 0.5, x_b)
+        end
     end
 end

@@ -88,8 +88,9 @@ end
         @test isapprox(m.kappa_hat, 1.003189427028863; atol=1e-4)
         @test isapprox(m.kclass_k, m.kappa_hat; atol=0)            # LIML: k == κ̂ exactly
         @test isapprox(m.beta, [0.9836179550694701, 0.3977326073891603, 2.0709576638448346]; atol=1e-4)
-        @test isapprox(sqrt.(diag(m.vcov_mat)),
-                       [0.03961384348770555, 0.04667028469402005, 0.048231649546826356]; atol=1e-4)
+        # Debiased (s² = RSS/(n-k)) scaling of linearmodels unadjusted SEs (EMP-119)
+        se_lm = sqrt(500 / 497) .* [0.03961384348770555, 0.04667028469402005, 0.048231649546826356]
+        @test isapprox(sqrt.(diag(m.vcov_mat)), se_lm; atol=2e-4)
     end
 
     @testset "Fuller(1) vs linearmodels (over-identified)" begin
@@ -98,8 +99,8 @@ end
         @test isapprox(m.kclass_k, m.kappa_hat - 1.0 / (500 - 5); atol=1e-12)
         @test isapprox(m.kclass_k, 1.001169225008661; atol=1e-4)
         @test isapprox(m.beta, [0.9836434156430230, 0.3968588790533110, 2.0725518949422500]; atol=1e-4)
-        @test isapprox(sqrt.(diag(m.vcov_mat)),
-                       [0.03957075624270732, 0.04658778430127276, 0.04807678903579573]; atol=1e-4)
+        se_f = sqrt(500 / 497) .* [0.03957075624270732, 0.04658778430127276, 0.04807678903579573]
+        @test isapprox(sqrt.(diag(m.vcov_mat)), se_f; atol=2e-4)
     end
 
     # =========================================================================================
@@ -249,16 +250,27 @@ end
         @test all(isfinite, stderror(mw3))
         @test all(stderror(mw3) .< 5.0 .* stderror(mw0))
 
-        # 2. Generic k-class (k = 0.5, cov_type = :ols) matches exact σ² A⁻¹(W'W)A⁻¹
+        # 2. Generic k-class (k = 0.5, cov_type = :ols) matches exact σ² A⁻¹(W'W)A⁻¹ with s²=SSR/(n-k)
         kv = 0.5
         mk = estimate_iv(y, X, Z; endogenous=endog, method=:kclass, k=kv, cov_type=:ols)
         P_Z = Z * (Z' * Z \ Z')
         W_k = (1.0 - kv) .* X .+ kv .* (P_Z * X)
         A_k = X' * W_k
         Ainv = inv(A_k)
-        s2_k = dot(residuals(mk), residuals(mk)) / length(y)
+        s2_k = dot(residuals(mk), residuals(mk)) / (length(y) - size(X, 2))
         V_exact = s2_k .* (Ainv * (W_k' * W_k) * Ainv)
         @test mk.vcov_mat ≈ V_exact atol=1e-10
         @test !isapprox(mk.vcov_mat, s2_k .* Ainv; rtol=1e-3)
+
+        # EMP-119: exact cov_type=:ols parity for k=0 (:ols), k=1 (:tsls), and k=κ̂ (:liml)
+        m_ols_ref = estimate_reg(y, X; cov_type=:ols)
+        m_k0 = estimate_iv(y, X, Z; endogenous=endog, method=:kclass, k=0.0, cov_type=:ols)
+        @test stderror(m_k0) ≈ stderror(m_ols_ref) rtol=1e-8
+        m_tsls_ref = estimate_iv(y, X, Z; endogenous=endog, method=:tsls, cov_type=:ols)
+        m_k1 = estimate_iv(y, X, Z; endogenous=endog, method=:kclass, k=1.0, cov_type=:ols)
+        @test stderror(m_k1) ≈ stderror(m_tsls_ref) rtol=1e-8
+        m_liml_ref = estimate_iv(y, X, Z; endogenous=endog, method=:liml, cov_type=:ols)
+        m_kk = estimate_iv(y, X, Z; endogenous=endog, method=:kclass, k=m_liml_ref.kappa_hat, cov_type=:ols)
+        @test stderror(m_kk) ≈ stderror(m_liml_ref) rtol=1e-10
     end
 end

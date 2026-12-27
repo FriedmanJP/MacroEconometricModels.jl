@@ -243,6 +243,9 @@ function _result_method(r::ICASVARResult)
 end
 _result_method(r::NonGaussianMLResult) = r.distribution
 _result_method(::NonGaussianGMMResult) = :gmm_moments
+_result_method(::LMSSVARResult) = :lms
+_result_method(::LewisTVVResult) = :lewis_tvv
+_result_method(::SVSVARResult) = :sv_em
 _result_method(::GARCHSVARResult) = :garch
 _result_method(::MarkovSwitchingSVARResult) = :markov_switching
 _result_method(::SmoothTransitionSVARResult) = :smooth_transition
@@ -273,7 +276,11 @@ const _HETEROSKEDASTIC_METHODS = (:markov_switching, :garch, :smooth_transition,
 function _identify_for_method(model::VARModel, method::Symbol;
                               rng::AbstractRNG=Random.default_rng(),
                               transition_var=nothing,
-                              regime_indicator=nothing)
+                              regime_indicator=nothing,
+                              max_iter::Union{Nothing,Int}=nothing,
+                              gibbs_burn::Union{Nothing,Int}=nothing,
+                              gibbs_draws::Union{Nothing,Int}=nothing,
+                              theta_grid::Union{Nothing,Int}=nothing)
     method === :fastica && return identify_fastica(model; rng=rng)
     method === :jade && return identify_jade(model)
     method === :sobi && return identify_sobi(model)
@@ -287,6 +294,26 @@ function _identify_for_method(model::VARModel, method::Symbol;
     method === :skew_normal && return identify_skew_normal(model; rng=rng)
     method === :nongaussian_ml && return identify_nongaussian_ml(model; rng=rng)
     method === :gmm_moments && return identify_gmm_moments(model)
+    if method === :lms
+        return max_iter === nothing ? estimate_lms_svar(model; rng=rng) :
+               estimate_lms_svar(model; rng=rng, max_iter=max_iter)
+    end
+    if method === :lewis_tvv
+        return max_iter === nothing ? identify_lewis_tvv(model; rng=rng) :
+               identify_lewis_tvv(model; rng=rng, max_iter=max_iter)
+    end
+    if method === :sv_em
+        sv_kw = Pair{Symbol,Any}[]
+        max_iter !== nothing && push!(sv_kw, :max_iter => max_iter)
+        gibbs_burn !== nothing && push!(sv_kw, :gibbs_burn => gibbs_burn)
+        gibbs_draws !== nothing && push!(sv_kw, :gibbs_draws => gibbs_draws)
+        theta_grid !== nothing && push!(sv_kw, :theta_grid => theta_grid)
+        return identify_sv_svar(model; rng=rng, sv_kw...)
+    end
+    if method === :lanne_luoto_gmm
+        return max_iter === nothing ? estimate_lanne_luoto_gmm(model; rng=rng) :
+               estimate_lanne_luoto_gmm(model; rng=rng, max_iter=max_iter)
+    end
     method === :markov_switching && return identify_markov_switching(model; rng=rng)
     method === :garch && return identify_garch(model)
     if method === :smooth_transition
@@ -2095,22 +2122,34 @@ function test_lambda_distinct(result; pairs=:all)
         (1 <= i <= n && 1 <= j <= n && i != j) || throw(ArgumentError(
             "pair ($i, $j) is not a valid shock pair in 1:$n"))
         best_W = Tλ(NaN)
+        n_valid_k = 0
         for (λ, Vλ) in blocks
             d = λ[i] - λ[j]
             v = Vλ[i, i] + Vλ[j, j] - 2 * Vλ[i, j]
             (isfinite(v) && v > zero(Tλ)) || continue
             W = d^2 / v
             isfinite(W) || continue
+            n_valid_k += 1
             if !isfinite(best_W) || W > best_W
                 best_W = W
             end
         end
         stats[idx] = best_W
-        if !isfinite(best_W)
+        if !isfinite(best_W) || n_valid_k == 0
             pvals[idx] = Tλ(NaN)
             pbonf[idx] = Tλ(NaN)
         else
-            pvals[idx] = Tλ(1) - Tλ(cdf(Chisq(1), best_W))
+            # Šidák familywise calibration for max_{k=2..K} W_k (exact under independent
+            # χ²_1 regimes and conservative upper bound under shared-baseline positive correlation).
+            p_raw = ccdf(Chisq(1), Float64(best_W))
+            p_adj = if n_valid_k == 1
+                p_raw
+            elseif p_raw <= 0.5
+                -expm1(n_valid_k * log1p(-p_raw))
+            else
+                1.0 - cdf(Chisq(1), Float64(best_W))^n_valid_k
+            end
+            pvals[idx] = clamp(Tλ(p_adj), zero(Tλ), one(Tλ))
             pbonf[idx] = min(one(Tλ), Tλ(n_pairs) * pvals[idx])
         end
     end
@@ -2148,9 +2187,11 @@ function test_restrictions(result::Union{MarkovSwitchingSVARResult{T},
     else
         vec(sum(result.regime_probs; dims=1))
     end
+    Sigma_hats = (result isa MarkovSwitchingSVARResult && !isempty(result.Sigma_emp)) ?
+                 result.Sigma_emp : result.Sigma_regimes
     B_al, Λ_al = _aligned_B_Lambda(result.B0, result.Lambda, mask)
-    ℓ_u = _k_regime_conc_ll(result.B0, result.Lambda, Tks, result.Sigma_regimes)
-    ℓ_r, _ = _k_regime_restricted_ml(B_al, Λ_al, mask, result.Sigma_regimes, Tks)
+    ℓ_u = _k_regime_conc_ll(result.B0, result.Lambda, Tks, Sigma_hats)
+    ℓ_r, _ = _k_regime_restricted_ml(B_al, Λ_al, mask, Sigma_hats, Tks)
     _restriction_lr(ℓ_u, ℓ_r, count(mask))
 end
 

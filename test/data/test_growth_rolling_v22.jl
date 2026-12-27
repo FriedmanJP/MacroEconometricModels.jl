@@ -489,7 +489,7 @@ using Test
             y = [10.0, 20.0, 40.0, 100.0, 200.0, 400.0],
         )
         pd_qgap = xtset(df_pgap, :id, :qdate; frequency=Quarterly)
-        @test sort(unique(pd_qgap.time_id)) == [1, 2, 3]
+        @test sort(unique(pd_qgap.time_id)) == [1, 2, 4]
         lp_qgap = lag_data(pd_qgap, 1; vars=:y)
         @test isnan(lp_qgap[1, 1]) && lp_qgap[2, 1] == 10.0 && isnan(lp_qgap[3, 1])
         @test isnan(lp_qgap[4, 1]) && lp_qgap[5, 1] == 100.0 && isnan(lp_qgap[6, 1])

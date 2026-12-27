@@ -402,8 +402,9 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
 
     yy, XX, qq = _setar_design(yv, p, best_d, m0)
     xn = vcat("const", ["y[t-$i]" for i in 1:p])
-    hist_len = max(p, best_d)
-    y_hist = yv[(end - hist_len + 1):end]
+    # Retain full m0 = max(p, maximum(delays)) trailing observations so both forecasting
+    # and Base.show's Sample (adjusted) span reflect the true dropped sample (EMP-067).
+    y_hist = yv[(end - m0 + 1):end]
     return estimate_threshold(yy, XX, qq; trim=trim, linearity=linearity, n_boot=n_boot,
                               conf_level=lv, het=het, rng=rng, seed=seed,
                               xnames=xn, qname="y[t-$best_d]",

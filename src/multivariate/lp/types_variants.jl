@@ -208,23 +208,26 @@ struct StateTransition{T<:AbstractFloat}
     method::Symbol
     F_values::Vector{T}
 
-    function StateTransition(state_var::Vector{T}, gamma::T, threshold::T,
+    function StateTransition(state_var::AbstractVector{T}, gamma::Real, threshold::Real,
                              method::Symbol=:logistic) where {T<:AbstractFloat}
-        gamma > 0 || throw(ArgumentError(
+        g_T = T(gamma)
+        c_T = T(threshold)
+        g_T > 0 || throw(ArgumentError(
             "StateTransition: smoothness parameter gamma must be positive, got gamma=$gamma — pass gamma > 0."))
         method ∉ (:logistic, :exponential, :indicator) && throw(ArgumentError(
             "StateTransition: unknown transition method :$method — choose :logistic, :exponential, or :indicator."))
 
+        sv = Vector{T}(state_var)
         # Compute F values
         F_values = if method == :logistic
-            @. one(T) / (one(T) + exp(-gamma * (state_var - threshold)))
+            @. one(T) / (one(T) + exp(-g_T * (sv - c_T)))
         elseif method == :exponential
-            @. 1 - exp(-gamma * (state_var - threshold)^2)
+            @. 1 - exp(-g_T * (sv - c_T)^2)
         else  # :indicator
-            T.(state_var .>= threshold)
+            T.(sv .>= c_T)
         end
 
-        new{T}(state_var, gamma, threshold, method, F_values)
+        new{T}(sv, g_T, c_T, method, F_values)
     end
 end
 

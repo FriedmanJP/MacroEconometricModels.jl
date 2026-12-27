@@ -49,10 +49,12 @@ function test_pp(y::AbstractVector{T};
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "pp_test")
+    sy = maximum(abs, y)
+    yw = (sy > zero(T) && isfinite(sy)) ? (y ./ sy) : y
 
     # Build regression: y_t = α + β*t + ρ*y_{t-1} + u_t
-    y_lag = y[1:end-1]
-    y_curr = y[2:end]
+    y_lag = yw[1:end-1]
+    y_curr = yw[2:end]
     nobs = n - 1
 
     if regression == :none
@@ -103,7 +105,7 @@ function test_pp(y::AbstractVector{T};
     # Σ ỹ²_{t−1} — scale-invariant AND O(1) in T (#576: an earlier revision
     # omitted the factor T, making the correction vanish asymptotically; the
     # pre-#576 form divided by se_ρ·√T and carried the units of y).
-    Sll_eff = one(T) / max(XtX_inv[rho_idx, rho_idx], eps(T))
+    Sll_eff = one(T) / max(XtX_inv[rho_idx, rho_idx], floatmin(T))
     stat = sqrt(gamma0 / lambda2) * t_rho -
            (lambda2 - gamma0) * nobs / (2 * sqrt(lambda2) * sqrt(Sll_eff))
 

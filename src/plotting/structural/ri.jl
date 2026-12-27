@@ -59,8 +59,8 @@ end
 function _plot_ri_irf_by_capacity(sol::SimsKalmanSolution{T};
                                   capacities::AbstractVector{<:Real},
                                   horizon::Int,
-                                  var::Union{Int,String,Nothing},
-                                  shock::Union{Int,String,Nothing},
+                                  var::Union{Integer,AbstractString,Symbol,Nothing},
+                                  shock::Union{Integer,AbstractString,Symbol,Nothing},
                                   ncols::Int,
                                   title::String) where {T}
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1, got $horizon"))
@@ -242,7 +242,7 @@ target action loading matrix `H`.
 """
 function plot_result(prob::RationalInattentionProblem{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     snames = prob.state_names
     anames = prob.action_names
 
@@ -286,21 +286,21 @@ Visualize a steady-state LQG Rational Inattention Kalman solution (`SimsKalmanSo
 - `capacities::AbstractVector{<:Real}=[0.25, 1.0, Inf]`: sequence of information capacities
   (in `prob.units`) overlaid in `view=:irf_by_capacity`.
 - `horizon::Int=20`: impulse-response or FEVD horizon (`>= 1`).
-- `var::Union{Int,String,Nothing}=nothing`: optional single action/variable selector.
-- `shock::Union{Int,String,Nothing}=nothing`: optional single structural shock selector.
+- `var::Union{Integer,AbstractString,Symbol,Nothing}=nothing`: optional single action/variable selector.
+- `shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing`: optional single structural shock selector.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(sol::SimsKalmanSolution{T};
                      view::Symbol=:irf_by_capacity,
                      capacities::AbstractVector{<:Real}=[0.25, 1.0, Inf],
                      horizon::Int=20,
-                     var::Union{Int,String,Nothing}=nothing,
-                     shock::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     p = if view === :irf_by_capacity
         _plot_ri_irf_by_capacity(sol; capacities=capacities, horizon=horizon,
                                  var=var, shock=shock, ncols=ncols, title=title)
@@ -338,7 +338,7 @@ Visualize an Afrouzi–Yang (2021) dynamic Rational Inattention transition path 
 function plot_result(sol::DynamicRISolution{T};
                      view::Symbol=:attention_path,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     xs = collect(1:sol.T_path)
     refs_zero = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
 
@@ -402,7 +402,7 @@ Visualize a Maćkowiak–Wiederholt (2009, 2015) multi-block RI equilibrium:
 function plot_result(r::MultiBlockRISolution{T};
                      view::Symbol=:irf,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :capacity_split
         K = length(r.block_names)
         u_lbl = string(r.units)
@@ -475,7 +475,7 @@ for `method === :bayes` and delta-method normal intervals `± z * stderr` for `:
 function plot_result(r::RIEstimationResult{T};
                      conf_level::Real=DEFAULT_CI_MACRO,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     pct = _ci_pct(lv)
     id = _next_plot_id("ri_est")
@@ -511,7 +511,7 @@ confidence intervals at `conf_level`.
 function plot_result(r::CGTestResult{T};
                      conf_level::Real=DEFAULT_CI_MACRO,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     pct = _ci_pct(lv)
     dof_r = max(1, r.n_obs - 2)

@@ -66,6 +66,7 @@ Kalman filter / RTS smoother output and prediction-error-decomposition MLE resul
 **Dimensions**
 - `n_obs::Int`, `n_state::Int`, `T_obs::Int`
 - `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+- `Z_tv::Union{Nothing,Array{T,3}}`: optional time-varying observation matrix (`n_obs × n_state × T_obs`) for models such as dynamic regression / TVP (`nothing` when `Z` is time-invariant).
 """
 struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     Z::Matrix{T}
@@ -96,6 +97,7 @@ struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     n_state::Int
     T_obs::Int
     dates::Union{Nothing,Vector{String}}
+    Z_tv::Union{Nothing,Array{T,3}}
 end
 
 StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
@@ -105,7 +107,34 @@ StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state
     StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
                        filtered_cov, smoothed_state, smoothed_cov, innovations,
                        std_residuals, loglik, theta, param_names, builder, converged,
-                       method, n_obs, n_state, T_obs, nothing)
+                       method, n_obs, n_state, T_obs, nothing, nothing)
+
+StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                   filtered_cov, smoothed_state, smoothed_cov, innovations,
+                   std_residuals, loglik, theta, param_names, builder, converged,
+                   method, n_obs, n_state, T_obs, dates) where {T<:AbstractFloat} =
+    StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                       filtered_cov, smoothed_state, smoothed_cov, innovations,
+                       std_residuals, loglik, theta, param_names, builder, converged,
+                       method, n_obs, n_state, T_obs, dates, nothing)
+
+StateSpaceModel(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                filtered_cov, smoothed_state, smoothed_cov, innovations,
+                std_residuals, loglik, theta, param_names, builder, converged,
+                method, n_obs, n_state, T_obs) =
+    StateSpaceModel{eltype(Z)}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                               filtered_cov, smoothed_state, smoothed_cov, innovations,
+                               std_residuals, loglik, theta, param_names, builder, converged,
+                               method, n_obs, n_state, T_obs)
+
+StateSpaceModel(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                filtered_cov, smoothed_state, smoothed_cov, innovations,
+                std_residuals, loglik, theta, param_names, builder, converged,
+                method, n_obs, n_state, T_obs, dates) =
+    StateSpaceModel{eltype(Z)}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                               filtered_cov, smoothed_state, smoothed_cov, innovations,
+                               std_residuals, loglik, theta, param_names, builder, converged,
+                               method, n_obs, n_state, T_obs, dates)
 
 # -----------------------------------------------------------------------------
 # Fixed-matrix constructor — fully specifies the system (unfitted spec).

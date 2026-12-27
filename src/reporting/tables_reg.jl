@@ -36,18 +36,21 @@ end
 
 function _coef_nt(ic::QFMICResult)
     rmax = ic.r_max
+    nr = rmax + 1
+    rs = collect(0:rmax)
+    sig = Float64[k == 0 ? NaN : (k <= length(ic.sigma_sq) ? Float64(ic.sigma_sq[k]) : NaN) for k in rs]
     return (
-        r=collect(1:rmax),
-        tau=fill(Float64(ic.tau), rmax),
-        sigma_sq=Float64.(collect(ic.sigma_sq[1:rmax])),
-        loss=Float64.(collect(ic.loss[1:rmax])),
-        IC1=Float64.(collect(ic.IC1[1:rmax])),
-        IC2=Float64.(collect(ic.IC2[1:rmax])),
-        IC3=Float64.(collect(ic.IC3[1:rmax])),
-        r_IC1=fill(ic.r_IC1, rmax),
-        r_IC2=fill(ic.r_IC2, rmax),
-        r_IC3=fill(ic.r_IC3, rmax),
-        r_rank=fill(ic.r_rank, rmax),
+        r=rs,
+        tau=fill(Float64(ic.tau), nr),
+        sigma_sq=sig,
+        loss=Float64.(collect(ic.loss[1:nr])),
+        IC1=Float64.(collect(ic.IC1[1:nr])),
+        IC2=Float64.(collect(ic.IC2[1:nr])),
+        IC3=Float64.(collect(ic.IC3[1:nr])),
+        r_IC1=fill(ic.r_IC1, nr),
+        r_IC2=fill(ic.r_IC2, nr),
+        r_IC3=fill(ic.r_IC3, nr),
+        r_rank=fill(ic.r_rank, nr),
     )
 end
 
@@ -165,14 +168,17 @@ function _coef_nt(r::OnatskiQTestResult)
 end
 
 function _coef_nt(r::AhnHorensteinResult)
-    kmax = min(r.k_max, length(r.eigenvalues), length(r.er), length(r.gr))
+    kmax = min(r.k_max, length(r.er) - 1, length(r.gr) - 1, length(r.eigenvalues))
+    nr = kmax + 1
+    ks = collect(0:kmax)
+    evals = Float64[k == 0 ? Float64(r.mock_eigenvalue) : Float64(r.eigenvalues[k]) for k in ks]
     return (
-        k=collect(1:kmax),
-        eigenvalue=Float64.(collect(r.eigenvalues[1:kmax])),
-        er=Float64.(collect(r.er[1:kmax])),
-        gr=Float64.(collect(r.gr[1:kmax])),
-        r_er=fill(r.r_er, kmax),
-        r_gr=fill(r.r_gr, kmax),
+        k=ks,
+        eigenvalue=evals,
+        er=Float64.(collect(r.er[1:nr])),
+        gr=Float64.(collect(r.gr[1:nr])),
+        r_er=fill(r.r_er, nr),
+        r_gr=fill(r.r_gr, nr),
     )
 end
 
@@ -257,7 +263,175 @@ end
 
 # -- NGID & SSVARMA series --
 
-function _coef_nt(m::LMSSVARResult)
+function _ngsvar_b0_nt(r; level::Real=default_ci_level(r), extra::NamedTuple=NamedTuple())
+    B0 = r.B0
+    n = size(B0, 1)
+    k_cols = size(B0, 2)
+    vn = hasproperty(r, :varnames) ? _safe_labels(r.varnames, n, "y") : String["y$i" for i in 1:n]
+    sn = hasproperty(r, :shock_names) ? _safe_labels(r.shock_names, k_cols, "shock") : String["shock_$j" for j in 1:k_cols]
+    n_el = n * k_cols
+    param = String[]
+    estimate = Float64[]
+    std_error = Float64[]
+    se_mat = hasproperty(r, :se) && r.se isa AbstractMatrix && size(r.se) == (n, k_cols) ? r.se : nothing
+    v_se = se_mat === nothing && hasproperty(r, :vcov) && r.vcov isa AbstractMatrix && size(r.vcov, 1) >= n_el ?
+        _diag_se(r.vcov, n_el) : nothing
+    idx = 0
+    for j in 1:k_cols, i in 1:n
+        idx += 1
+        push!(param, "B0[$(vn[i]),$(sn[j])]")
+        push!(estimate, Float64(B0[i, j]))
+        if se_mat !== nothing
+            push!(std_error, Float64(se_mat[i, j]))
+        elseif v_se !== nothing
+            push!(std_error, v_se[idx])
+        else
+            push!(std_error, NaN)
+        end
+    end
+    base = _coef_nt_simple(param, estimate, std_error, :z, 0; level=level)
+    nt = (
+        parameter=base.term, estimate=base.estimate, std_error=base.std_error,
+        stat=base.stat, p_value=base.p_value, ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+    )
+    isempty(extra) && return nt
+    np = length(param)
+    ex_cols = NamedTuple{keys(extra)}(map(v -> fill(v, np), values(extra)))
+    return merge(nt, ex_cols)
+end
+
+function _setid_irf_nt(draws::AbstractArray, varnames, shock_names, weights, level::Real)
+    lv = _validate_conf_level(level)
+    if isempty(draws) || ndims(draws) != 4
+        return (horizon=Int[], variable=String[], shock=String[],
+                median=Float64[], ci_lower=Float64[], ci_upper=Float64[])
+    end
+    nd, H, nv, ns = size(draws)
+    vn = _safe_labels(varnames, nv, "y")
+    sn = _safe_labels(shock_names, ns, "shock")
+    q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
+    use_w = weights !== nothing && length(weights) == nd && all(isfinite, weights) && sum(weights) > 0
+    horizon = Int[]; variable = String[]; shock = String[]
+    med = Float64[]; lo = Float64[]; hi = Float64[]
+    for h in 1:H, v in 1:nv, s in 1:ns
+        col = Float64.(vec(@view draws[:, h, v, s]))
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
+        if use_w
+            w = Float64.(weights)
+            push!(med, Float64(_weighted_quantile(col, w, q_med)))
+            push!(lo, Float64(_weighted_quantile(col, w, q_lo)))
+            push!(hi, Float64(_weighted_quantile(col, w, q_hi)))
+        else
+            push!(med, Float64(quantile(col, q_med)))
+            push!(lo, Float64(quantile(col, q_lo)))
+            push!(hi, Float64(quantile(col, q_hi)))
+        end
+    end
+    return (horizon=horizon, variable=variable, shock=shock,
+            median=med, ci_lower=lo, ci_upper=hi)
+end
+
+_coef_nt(r::ICASVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(method=string(r.method), converged=r.converged))
+_coef_nt(r::NonGaussianMLResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(distribution=string(r.distribution), loglik=Float64(r.loglik)))
+_coef_nt(r::NonGaussianGMMResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(J=Float64(r.J), J_pvalue=Float64(r.J_pvalue)))
+_coef_nt(r::LewisTVVResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(J=Float64(r.J), J_pvalue=Float64(r.J_pvalue),
+                                         weak_id=r.weak_id, id_strength=Float64(r.id_strength)))
+_coef_nt(r::MarkovSwitchingSVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(n_regimes=r.n_regimes, loglik=Float64(r.loglik)))
+_coef_nt(r::GARCHSVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(loglik=Float64(r.loglik), converged=r.converged))
+_coef_nt(r::SmoothTransitionSVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(gamma=Float64(r.gamma), threshold=Float64(r.threshold),
+                                         loglik=Float64(r.loglik)))
+_coef_nt(r::ExternalVolatilitySVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(loglik=Float64(r.loglik),))
+_coef_nt(r::SVSVARResult; level::Real=default_ci_level(r)) =
+    _ngsvar_b0_nt(r; level=level, extra=(converged=r.converged,))
+
+function _coef_nt(r::MaxShareResult)
+    nr, nc = size(r.Q)
+    vn = _safe_labels(r.varnames, nr, "y")
+    sn = _safe_labels(r.shock_names, nc, "shock")
+    variable = String[]; shock = String[]; loading = Float64[]
+    for j in 1:nc, i in 1:nr
+        push!(variable, vn[i]); push!(shock, sn[j]); push!(loading, Float64(r.Q[i, j]))
+    end
+    m = length(loading)
+    return (variable=variable, shock=shock, loading=loading,
+            share=fill(Float64(r.share), m), is_partial=fill(r.is_partial, m))
+end
+
+_coef_nt(r::AriasSVARResult; level::Real=default_ci_level(r)) =
+    _setid_irf_nt(r.irf_draws, r.varnames, r.shock_names, r.weights, level)
+
+function _coef_nt(r::UhligSVARResult)
+    H, nv, ns = size(r.irf)
+    vn = _safe_labels(r.varnames, nv, "y")
+    sn = _safe_labels(r.shock_names, ns, "shock")
+    horizon = Int[]; variable = String[]; shock = String[]; value = Float64[]
+    for h in 1:H, v in 1:nv, s in 1:ns
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
+        push!(value, Float64(r.irf[h, v, s]))
+    end
+    return (horizon=horizon, variable=variable, shock=shock, value=value,
+            penalty=fill(Float64(r.penalty), length(value)))
+end
+
+function _coef_nt(r::BayesianSetIdentifiedSVAR; level::Real=default_ci_level(r))
+    if !isempty(r.irf_draws)
+        ns = size(r.irf_draws, 4)
+        return _setid_irf_nt(r.irf_draws, r.varnames, ["shock_$s" for s in 1:ns], r.weights, level)
+    end
+    isempty(r.irf_mean) && return (horizon=Int[], variable=String[], shock=String[],
+                                   mean=Float64[], ci_lower=Float64[], ci_upper=Float64[])
+    H, nv, ns = size(r.irf_mean)
+    vn = _safe_labels(r.varnames, nv, "y")
+    sn = ["shock_$s" for s in 1:ns]
+    nq = size(r.irf_quantiles, 4)
+    horizon = Int[]; variable = String[]; shock = String[]
+    mn = Float64[]; lo = Float64[]; hi = Float64[]
+    for h in 1:H, v in 1:nv, s in 1:ns
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
+        push!(mn, Float64(r.irf_mean[h, v, s]))
+        push!(lo, nq > 0 ? Float64(r.irf_quantiles[h, v, s, 1]) : NaN)
+        push!(hi, nq > 0 ? Float64(r.irf_quantiles[h, v, s, nq]) : NaN)
+    end
+    return (horizon=horizon, variable=variable, shock=shock,
+            mean=mn, ci_lower=lo, ci_upper=hi)
+end
+
+_coef_nt(r::SignIdentifiedSet; level::Real=default_ci_level(r)) =
+    _setid_irf_nt(r.irf_draws, r.variables, r.shocks, r.weights, level)
+
+function _coef_nt(r::RobustBayesResult)
+    H, nv, ns = size(r.lower)
+    vn = _safe_labels(r.varnames, nv, "y")
+    sn = _safe_labels(r.shock_names, ns, "shock")
+    horizon = Int[]; variable = String[]; shock = String[]
+    lo = Float64[]; hi = Float64[]; rlo = Float64[]; rhi = Float64[]
+    slo = Float64[]; shi = Float64[]
+    for h in 1:H, v in 1:nv, s in 1:ns
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
+        push!(lo, Float64(r.lower[h, v, s])); push!(hi, Float64(r.upper[h, v, s]))
+        push!(rlo, Float64(r.robust_lower[h, v, s])); push!(rhi, Float64(r.robust_upper[h, v, s]))
+        push!(slo, Float64(r.single_prior_lower[h, v, s])); push!(shi, Float64(r.single_prior_upper[h, v, s]))
+    end
+    return (horizon=horizon, variable=variable, shock=shock,
+            lower=lo, upper=hi, robust_lower=rlo, robust_upper=rhi,
+            single_prior_lower=slo, single_prior_upper=shi,
+            level=fill(Float64(r.level), length(lo)))
+end
+
+function _coef_nt(r::IdentifiabilityTestResult)
+    c = _test_push!(_new_test_cols(), string(r.test_name), r.statistic, r.pvalue, nothing, :p)
+    return merge(c, (identified=[r.identified],))
+end
+
+function _coef_nt(m::LMSSVARResult; level::Real=default_ci_level(m))
     n = size(m.B0, 1)
     sn = _safe_labels(m.shock_names, n, "shock")
     param = String[]; estimate = Float64[]; std_error = Float64[]
@@ -271,7 +445,11 @@ function _coef_nt(m::LMSSVARResult)
         push!(estimate, Float64(m.sigma[j]))
         push!(std_error, j <= length(m.se_sigma) ? Float64(m.se_sigma[j]) : NaN)
     end
-    return (parameter=param, estimate=estimate, std_error=std_error)
+    base = _coef_nt_simple(param, estimate, std_error, :z, 0; level=level)
+    return (
+        parameter=base.term, estimate=base.estimate, std_error=base.std_error,
+        stat=base.stat, p_value=base.p_value, ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+    )
 end
 
 function _coef_nt(t::SVARHypothesisTest)
@@ -301,7 +479,7 @@ function _coef_nt(d::NonGaussianDiagnostics)
     )
 end
 
-function _coef_nt(m::LanneLuotoGMMResult)
+function _coef_nt(m::LanneLuotoGMMResult; level::Real=default_ci_level(m))
     n = size(m.B0, 1)
     sn = _safe_labels(m.shock_names, n, "shock")
     param = String[]; estimate = Float64[]; std_error = Float64[]
@@ -310,9 +488,13 @@ function _coef_nt(m::LanneLuotoGMMResult)
         push!(estimate, Float64(m.B0[i, j]))
         push!(std_error, Float64(m.se_B0[i, j]))
     end
-    return (parameter=param, estimate=estimate, std_error=std_error,
-            J_stat=fill(Float64(m.J_stat), length(param)),
-            J_pvalue=fill(Float64(m.J_pvalue), length(param)))
+    base = _coef_nt_simple(param, estimate, std_error, :z, 0; level=level)
+    np = length(param)
+    return (
+        parameter=base.term, estimate=base.estimate, std_error=base.std_error,
+        stat=base.stat, p_value=base.p_value, ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+        J_stat=fill(Float64(m.J_stat), np), J_pvalue=fill(Float64(m.J_pvalue), np),
+    )
 end
 
 function _coef_nt(r::GMMMomentSelectionResult)
@@ -335,7 +517,7 @@ function _coef_nt(r::GMMMomentSelectionResult)
     )
 end
 
-function _coef_nt(m::SVARMAModel)
+function _coef_nt(m::SVARMAModel; level::Real=default_ci_level(m))
     n = length(m.mu)
     vn = _safe_labels(m.varnames, n, "y")
     sn = _safe_labels(m.shock_names, n, "shock")
@@ -356,9 +538,20 @@ function _coef_nt(m::SVARMAModel)
         push!(param, "C[$(vn[i]),$(sn[j])]")
         push!(estimate, Float64(m.C[i, j]))
     end
-    return (parameter=param, estimate=estimate,
-            regime=fill(string(m.regime), length(param)),
-            loglik=fill(Float64(m.loglik), length(param)))
+    np = length(param)
+    se = if length(m.se) == np
+        Float64.(m.se)
+    elseif size(m.vcov, 1) >= np && size(m.vcov, 2) >= np
+        _diag_se(m.vcov, np)
+    else
+        fill(NaN, np)
+    end
+    base = _coef_nt_simple(param, estimate, se, :z, 0; level=level)
+    return (
+        parameter=base.term, estimate=base.estimate, std_error=base.std_error,
+        stat=base.stat, p_value=base.p_value, ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+        regime=fill(string(m.regime), np), loglik=fill(Float64(m.loglik), np),
+    )
 end
 
 function _coef_nt(r::FundamentalnessTestResult)
@@ -736,6 +929,11 @@ const _V110_TABLE_TYPES = (
     FHLZModel, OnatskiQTestResult, AhnHorensteinResult, OnatskiEDResult,
     CointegratedGDFM, BandPassGDFMResult, EurocoinResult, SpectralFEVDResult,
     TimeVaryingGDFM, GDFMNowcastResult,
+    ICASVARResult, NonGaussianMLResult, NonGaussianGMMResult, LewisTVVResult,
+    MarkovSwitchingSVARResult, GARCHSVARResult, SmoothTransitionSVARResult,
+    ExternalVolatilitySVARResult, SVSVARResult, MaxShareResult,
+    AriasSVARResult, UhligSVARResult, BayesianSetIdentifiedSVAR,
+    SignIdentifiedSet, RobustBayesResult, IdentifiabilityTestResult,
     LMSSVARResult, SVARHypothesisTest, NonGaussianDiagnostics,
     LanneLuotoGMMResult, GMMMomentSelectionResult, SVARMAModel,
     FundamentalnessTestResult, SufficientInformationTestResult,
@@ -891,8 +1089,13 @@ function long_table(f::AbstractForecastResult)
     _as_mat(x) = x isa AbstractVector ? reshape(x, :, 1) : x
     pf = _as_mat(point_forecast(f))
     H, nv = size(pf)
-    names = (hasproperty(f, :varnames) && length(f.varnames) == nv) ?
-        f.varnames : ["y$i" for i in 1:nv]
+    names = if f isa LPForecast
+        String[(1 <= rv <= length(f.varnames)) ? f.varnames[rv] : "y$rv" for rv in f.response_vars]
+    elseif hasproperty(f, :varnames) && length(f.varnames) == nv
+        f.varnames
+    else
+        ["y$i" for i in 1:nv]
+    end
     has_ci = !((hasproperty(f, :ci_method) && getproperty(f, :ci_method) === :none) ||
                (hasproperty(f, :ci_type) && getproperty(f, :ci_type) === :none))
     lo = has_ci ? _as_mat(lower_bound(f)) : nothing
@@ -1047,7 +1250,8 @@ end
 # LPFEVD — same (horizon, variable, shock) keys as FEVD; value is the
 # bias-corrected headline estimate with bootstrap se/CI. (#865)
 function long_table(f::LPFEVD)
-    nv, ns, H = size(f.bias_corrected)        # (variable, shock, horizon)
+    vals = f.bias_correction ? f.bias_corrected : f.proportions
+    nv, ns, H = size(vals)                    # (variable, shock, horizon)
     horizon = Int[]
     variable = String[]
     shock = String[]
@@ -1059,7 +1263,7 @@ function long_table(f::LPFEVD)
         push!(horizon, h)
         push!(variable, f.variables[v])
         push!(shock, f.shocks[s])
-        push!(value, f.bias_corrected[v, s, h])
+        push!(value, vals[v, s, h])
         push!(se, f.se[v, s, h])
         push!(lower, f.ci_lower[v, s, h])
         push!(upper, f.ci_upper[v, s, h])

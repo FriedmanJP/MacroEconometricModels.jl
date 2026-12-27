@@ -619,9 +619,41 @@ function _cf_scenario_distribution_ll(R::Matrix{T}, r::Vector{T}, om::Vector{T},
 
     R_S = R[:, act_cols]
     R_Sc = R[:, inact_cols]
-    # Include unconditional variance R_Sc * R_Sc' in marginal log-likelihood,
-    # while solving hard/soft active shock mean on R_S * mu_S = r.
-    mu_S, sqrtV_S, ll_S = _cf_shock_distribution_ll(R_S, r, om)
+
+    # Exact hard-condition feasibility check (ADPRR 2021 §2.2):
+    # With non-driving shocks remaining unconditional N(0, I), a hard row
+    # R_S,H * ε_S + R_Sc,H * ε_Sc = r_H has zero residual variance iff BOTH r_H
+    # and col(R_Sc,H) lie in col(R_S,H).
+    hard_idx = findall(iszero, om)
+    if !isempty(hard_idx)
+        R_SH = R_S[hard_idx, :]
+        R_ScH = R_Sc[hard_idx, :]
+        r_H = r[hard_idx]
+        mH = length(hard_idx)
+        F_H = svd(R_SH; full=true)
+        s_max = isempty(F_H.S) ? zero(T) : F_H.S[1]
+        tol_rank = max(T(mH), T(K_S)) * eps(T) * max(s_max, one(T))
+        q = count(>(tol_rank), F_H.S)
+        if q < mH
+            U_perp = @view F_H.U[:, (q + 1):mH]
+            tol_cons = max(T(1e-8), sqrt(eps(T)) * T(mH))
+            res_r = norm(U_perp' * r_H)
+            res_r <= tol_cons * max(one(T), norm(r_H)) || throw(ArgumentError(
+                "Infeasible hard forecast condition under driving_shocks=$drv_shocks: " *
+                "target lies outside the column space of the selected driving shocks (residual = $res_r)."))
+            if K_Sc > 0
+                res_sc = norm(U_perp' * R_ScH)
+                res_sc <= tol_cons * max(one(T), norm(R_ScH)) || throw(ArgumentError(
+                    "Infeasible hard forecast condition under driving_shocks=$drv_shocks: " *
+                    "selected driving shocks cannot offset unconditional non-driving shocks (residual = $res_sc)."))
+            end
+        end
+    end
+
+    # Marginal likelihood of r under unconditional ε = (ε_S, ε_Sc) ~ N(0, I)
+    # includes the non-driving covariance R_Sc * R_Sc' (i.e. R R' + Ω).
+    _, _, ll_full = _cf_shock_distribution_ll(R, r, om)
+    mu_S, sqrtV_S, _ = _cf_shock_distribution_ll(R_S, r, om)
     G_S = _cf_gain_matrix(R_S, om)
 
     mu = zeros(T, K)
@@ -633,7 +665,7 @@ function _cf_scenario_distribution_ll(R::Matrix{T}, r::Vector{T}, om::Vector{T},
     @inbounds for (idx, col) in enumerate(inact_cols)
         L_tot[col, K_S + idx] = one(T)
     end
-    return mu, L_tot, ll_S
+    return mu, L_tot, ll_full
 end
 
 # Analytical KL divergence D_KL(N(mu, Sigma) || N(0, I_K)) (restricted to active

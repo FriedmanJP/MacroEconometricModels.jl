@@ -278,4 +278,28 @@ end
             @test_throws ArgumentError select_variables(y_sq, X_sq; method=meth)
         end
     end
+
+    @testset "EMP-115 & EMP-121: criterion=:bic recording, multi-size best_subset path & all-zero col" begin
+        y, X, _ = _sel_dgp_orth()
+        bs = select_variables(y, X; method=:best_subset)
+        @test bs.criterion === :bic
+        @test length(bs.path) >= 2
+        @test all(s -> s[1] === :best_subset, bs.path)
+        @test occursin("BIC", sprint(show, bs))
+        @test !occursin("p-value", sprint(show, bs))
+
+        bs_aic = select_variables(y, X; method=:best_subset, criterion=:aic)
+        @test bs_aic.criterion === :aic
+
+        gt = select_variables(y, X; method=:gets)
+        @test gt.criterion === :bic
+        @test !occursin("p-value", sprint(show, gt))
+
+        # EMP-121: all-zero column must NOT be classified as intercept or forced into keepset
+        X_zero = hcat(X, zeros(size(X, 1)))
+        @test !(size(X_zero, 2) in MacroEconometricModels._intercept_cols(X_zero))
+        @test 1 in MacroEconometricModels._intercept_cols(X_zero)
+        r_zero = select_variables(y, X_zero; method=:forward, criterion=:bic)
+        @test !(size(X_zero, 2) in r_zero.keep)
+    end
 end

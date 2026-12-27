@@ -345,4 +345,30 @@ end
         @test count(!iszero, w_step) == n_s - 3
         @test sum(abs2, w_step) ≈ m_step.ssr rtol=1e-9
     end
+
+    @testset "EMP-120: collinear RegModel omitted cols & exact zero-residual fit" begin
+        rng = Xoshiro(920)
+        n_c = 200
+        x1 = randn(rng, n_c)
+        x2 = randn(rng, n_c)
+        X_col = hcat(ones(n_c), x1, x2, x1 .+ x2)
+        y_col = 1.0 .+ 2.0 .* x1 .- 0.5 .* x2 .+ randn(rng, n_c)
+        m_col = estimate_reg(y_col, X_col)
+        @test count(m_col.omitted) == 1
+        inf_col = @test_logs min_level=Test.Logging.Warn influence_stats(m_col)
+        @test inf_col.k == 3
+        @test size(inf_col.dfbetas, 2) == 3
+        ch_col = @test_logs min_level=Test.Logging.Warn test_chow(m_col, 100)
+        @test ch_col.df == (3, n_c - 6)
+
+        # Exact zero-residual fit (y = zeros(n)): zero influence stats, no NaN
+        X_z = hcat(ones(40), randn(rng, 40, 2))
+        m_z = estimate_reg(zeros(40), X_z)
+        inf_z = influence_stats(m_z)
+        @test all(iszero, inf_z.student_internal)
+        @test all(iszero, inf_z.cooksd)
+        @test all(iszero, inf_z.student_external)
+        @test all(iszero, inf_z.dffits)
+        @test all(iszero, inf_z.dfbetas)
+    end
 end

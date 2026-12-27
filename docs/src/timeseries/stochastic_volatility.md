@@ -56,7 +56,7 @@ where:
 - ``\phi \in (-1, 1)`` is the volatility persistence parameter governing the decay of log-variance shocks
 - ``\sigma_\eta > 0`` is the volatility-of-volatility scale governing how rapidly latent variance fluctuates
 - ``\rho \in (-1, 1)`` is the return–volatility leverage correlation estimated when `leverage=true` (fixed at ``\rho = 0`` when `leverage=false`), with standardized return ``z_{t-1} = y_{t-1} \exp(-h_{t-1}/2)``
-- ``\varepsilon_t`` is either standard normal (`dist=:normal`) or Student-``t`` (`dist=:student_t`) represented via Gamma scale mixtures ``\varepsilon_t = \tilde{\varepsilon}_t / \sqrt{\lambda_t}`` with ``\lambda_t \sim \operatorname{Gamma}(\nu/2, \nu/2)`` and ``\tilde{\varepsilon}_t \sim \mathcal{N}(0, 1)``
+- ``\varepsilon_t`` is either standard normal (`dist=:normal`) or unit-variance Student-``t`` (`dist=:student_t`, ``\nu > 2``) represented via Gamma scale mixtures ``\varepsilon_t = \tilde{\varepsilon}_t / \sqrt{\lambda_t}`` with shape–rate ``\lambda_t \sim \operatorname{Gamma}\bigl(\nu/2,\, (\nu - 2)/2\bigr)`` and ``\tilde{\varepsilon}_t \sim \mathcal{N}(0, 1)``
 
 ## Empirical Usage
 
@@ -65,7 +65,7 @@ where:
 Macroeconomic and financial innovation series frequently exhibit both heavy tails (for instance, the 1973–1981 oil shocks and disinflation) and correlation between lagged shocks and subsequent volatility. Enabling `dist=:student_t` augments each Gibbs sweep with scale-mixture variables ``\lambda_{1:T}`` and a Metropolis–Hastings update for degrees of freedom ``\nu > 2``, while `leverage=true` activates the correlated-innovation state equation:
 
 ```@example svgrp
-sv_t = estimate_sv(dpi; n_draws=24000, burnin=3000, dist=:student_t,
+sv_t = estimate_sv(dpi; n_draws=60000, burnin=6000, dist=:student_t,
                    leverage=true, dates=dpi_dts, rng=Xoshiro(103))
 report(sv_t)
 ```

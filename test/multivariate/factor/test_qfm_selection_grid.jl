@@ -160,6 +160,15 @@ end
             @test_throws ArgumentError select_qfm_factors(X, 4, 0.5; method=:invalid_method)
             @test_throws ArgumentError estimate_qfm(X, :bogus, 0.5)
             @test_throws ArgumentError estimate_qfm(X, :auto, 0.5; criterion=:invalid_crit)
+
+            # EMP-108: :cov_type forwards cleanly through estimate_qfm(:auto) via _qfm_ic_split_kwargs
+            qfm_ct = estimate_qfm(X, :auto, 0.5; r_max=4, cov_type=:asymptotic, n_starts=2, seed=42)
+            qfm_fix_ct = estimate_qfm(X, qfm_ct.r, 0.5; cov_type=:asymptotic, n_starts=2, seed=42)
+            @test qfm_ct.se_loadings !== nothing && size(qfm_ct.se_loadings) == (N, qfm_ct.r)
+            @test isapprox(qfm_ct.se_loadings, qfm_fix_ct.se_loadings; atol=1e-10)
+            @test isapprox(qfm_ct.se_factors, qfm_fix_ct.se_factors; atol=1e-10)
+            @test_throws MethodError estimate_qfm(X, 2, 0.5; se=:asymptotic)
+            @test_throws MethodError estimate_qfm(X, :auto, 0.5; r_max=4, se=:asymptotic)
         end
     end
 

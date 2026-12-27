@@ -77,6 +77,9 @@ function test_adf_2break(y::AbstractVector{T};
     start_idx = max(2, ceil(Int, trim * n))
     end_idx = min(n - 1, floor(Int, (1 - trim) * n))
     min_gap = model == :level ? 2 : 3
+    (start_idx + min_gap <= end_idx) || throw(ArgumentError(
+        "trim=$trim leaves no valid break pairs (tb1, tb2) for n=$n " *
+        "(require start_idx + min_gap = $(start_idx + min_gap) <= end_idx = $end_idx)"))
 
     dy = diff(y)
 
@@ -158,14 +161,8 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
             X_ic = _adf_2break_build_X(y, dy, tb1, tb2, n, p, max_p_eff, model)
             k_params = size(X_ic, 2)
             nobs_ic <= k_params && continue
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B = F \ Y_ic
-            resid_vec = Y_ic .- X_ic * B
-            ssr = dot(resid_vec, resid_vec)
-            ssr > zero(T) || continue
-            log_ssr = log(ssr / T(nobs_ic))
+            log_ssr = _equilibrated_qr_log_sigma2(X_ic, Y_ic)
+            log_ssr === nothing && continue
             ic = if lags_spec === :aic
                 log_ssr + T(2) * T(k_params) / T(nobs_ic)
             elseif lags_spec === :bic
@@ -187,21 +184,7 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
     Y = dy[(best_p+1):end]
     X = _adf_2break_build_X(y, dy, tb1, tb2, n, best_p, best_p, model)
     nobs <= size(X, 2) && return (T(Inf), best_p)
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
-    B = F \ Y
-    resid_vec = Y .- X * B
-    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return (T(Inf), best_p)
-    end
-    se_gamma = sqrt(max(sigma2 * sum(abs2, @view(R_inv[gamma_idx, :])), zero(T)))
-    stat = se_gamma > zero(T) ? B[gamma_idx] / se_gamma : T(Inf)
+    stat = _equilibrated_qr_tstat(X, Y, gamma_idx; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(Inf))
     return (stat, best_p)
 end
 

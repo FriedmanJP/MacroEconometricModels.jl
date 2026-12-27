@@ -201,15 +201,17 @@ using StatsAPI: pvalue
     end
 
     @testset "TC-C09: Exact invariances, MC null calibration (zero & non-zero mean) & guards" begin
-        # (1) Pillar 2: Strict shift, positive-scale, and column-permutation invariance
+        # (1) Pillar 2: Strict shift, positive-scale (including 1e-10/1e10), and column-permutation invariance
         rng = Random.Xoshiro(90901)
         A = [1.0 0.5 -0.3; 0.5 2.0 0.4; -0.3 0.4 1.5]
         U0 = randn(rng, 180, 3) * cholesky(Symmetric(A)).U
         U_shift = U0 .+ [12.0 -7.5 4.2]
         U_scale = U0 .* [0.01 10.0 100.0]
+        U_tiny = U0 .* 1e-10
+        U_huge = U0 .* 1e10
         U_perm = U0[:, [3, 1, 2]]
 
-        for (lbl, U_alt) in (("shift", U_shift), ("scale", U_scale), ("perm", U_perm))
+        for (lbl, U_alt) in (("shift", U_shift), ("scale", U_scale), ("tiny", U_tiny), ("huge", U_huge), ("perm", U_perm))
             for fn in (
                 M -> test_jarque_bera(M; method=:multivariate),
                 M -> test_jarque_bera(M; method=:component),

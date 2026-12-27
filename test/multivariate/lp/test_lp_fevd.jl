@@ -63,7 +63,7 @@ using Statistics
     end
 
     @testset "2. Horizon-aligned VAR bootstrap truth (Bug F3) & 3-var VAR parity" begin
-        true_asym = true_var_fevd(A_asym, B0_asym, 4)  # (5, 2, 2); index h+1 is (h+1)-step
+        true_asym = true_var_fevd(A_asym, B0_asym, 5)  # (5, 2, 2); index h+1 is (h+1)-step
         f_a_r2 = fevd(slp_asym, 4; method=:r2, bias_correct=true, n_boot=30, seed=21)
         f_a_lpa = fevd(slp_asym, 4; method=:lp_a, bias_correct=true, n_boot=30, seed=21)
         # At h = 1 (2-step), true cross-FEVD of y2 wrt shock 1 is ~0.3386 (NOT 0.0 at h=0!)
@@ -77,7 +77,7 @@ using Statistics
         Y3 = let rng = Xoshiro(205); dgp_var(rng; A=A3, B0=B0_3, T=1500).Y; end
         slp3 = estimate_structural_lp(Y3, 8; method=:cholesky, lags=2)
         f3 = fevd(slp3, 8; method=:r2, n_boot=0)
-        truth3 = true_var_fevd(A3, B0_3, 8)
+        truth3 = true_var_fevd(A3, B0_3, 9)
         @test maximum(abs, f3.proportions - permutedims(truth3[2:9, :, :], (2, 3, 1))) < 0.15
     end
 
@@ -159,5 +159,25 @@ using Statistics
         @test_throws ArgumentError fevd(slp2, 0; n_boot=0)
         @test_throws ArgumentError fevd(slp2, 4; n_boot=-5)
         @test_throws ArgumentError fevd(slp2, 4; conf_level=1.5)
+    end
+
+    @testset "5. EMP-104: bias_correct=false centers bootstrap CIs on raw proportions" begin
+        rng = Xoshiro(104)
+        Y_bc = dgp_var(rng; A=[0.6 0.1 0.0; 0.2 0.5 0.1; 0.0 0.15 0.4],
+                       B0=[1.0 0.0 0.0; 0.3 0.8 0.0; 0.1 0.2 0.7], T=120).Y
+        slp_bc = estimate_structural_lp(Y_bc, 5; method=:cholesky, lags=2)
+        f_bc = fevd(slp_bc, 5; method=:r2, bias_correct=true, n_boot=40, conf_level=0.68, seed=104)
+        f_raw = fevd(slp_bc, 5; method=:r2, bias_correct=false, n_boot=40, conf_level=0.68, seed=104)
+
+        @test f_raw.bias_correction == false
+        @test f_raw.bias_corrected == f_raw.proportions
+        @test f_raw.se == f_bc.se
+        # When bias correction shifts point estimates, CIs must shift correspondingly (not be identical)
+        @test maximum(abs, f_bc.bias_corrected .- f_raw.proportions) > 1e-4
+        @test !(f_raw.ci_lower == f_bc.ci_lower && f_raw.ci_upper == f_bc.ci_upper)
+        # Raw proportions should lie inside their own 68% CIs (allowing rare extreme-skew draws)
+        inside_raw = count(i -> f_raw.ci_lower[i] <= f_raw.proportions[i] <= f_raw.ci_upper[i],
+                           eachindex(f_raw.proportions))
+        @test inside_raw >= Int(floor(0.95 * length(f_raw.proportions)))
     end
 end

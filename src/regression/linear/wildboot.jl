@@ -220,6 +220,38 @@ function _wcb_cluster_se(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
     return sqrt(max(v, zero(T)))
 end
 
+"""In-place alternating projection onto the orthogonal complement of absorbed FE dummies."""
+function _wcb_project_fe!(v::Vector{T}, r_prev::Vector{T},
+                          buckets_list::Vector{Vector{Vector{Int}}},
+                          tol::T, max_iter::Int) where {T<:AbstractFloat}
+    n = length(v)
+    isempty(buckets_list) && return v
+    for _ in 1:max_iter
+        copyto!(r_prev, v)
+        for buckets in buckets_list
+            for idx in buckets
+                m = length(idx)
+                m == 0 && continue
+                s = zero(T)
+                @inbounds for i in idx
+                    s += v[i]
+                end
+                mu = s / T(m)
+                @inbounds for i in idx
+                    v[i] -= mu
+                end
+            end
+        end
+        delta = zero(T)
+        @inbounds for i in 1:n
+            d = abs(v[i] - r_prev[i])
+            d > delta && (delta = d)
+        end
+        delta <= tol && break
+    end
+    return v
+end
+
 """
     _wcb_run(y, X, cluster_idx, j, r0, V; imposenull) -> (t_obs, t_boot)
 
@@ -235,7 +267,10 @@ of `O(nk)` products; no factorization is repeated.
 """
 function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
                   j::Int, r0::T, V::Matrix{T};
-                  imposenull::Bool=true, n_absorbed::Int=0) where {T<:AbstractFloat}
+                  imposenull::Bool=true, n_absorbed::Int=0,
+                  fe_buckets::Union{Nothing,Vector{Vector{Vector{Int}}}}=nothing,
+                  fe_tol::T=T(1e-12),
+                  fe_max_iter::Int=500) where {T<:AbstractFloat}
     n, k = size(X)
     XtX = X' * X
     # robust_inv(Symmetric(...)) returns a Symmetric wrapper; the kernels take Matrix{T}
@@ -264,6 +299,7 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
     ystar_pool = [Vector{T}(undef, n) for _ in 1:nw]
     rstar_pool = [Vector{T}(undef, n) for _ in 1:nw]
     bstar_pool = [Vector{T}(undef, k) for _ in 1:nw]
+    fe_pool = fe_buckets !== nothing ? [Vector{T}(undef, n) for _ in 1:nw] : nothing
     _parallel_for_worksteal(B) do b, w_slot
         ystar = ystar_pool[w_slot]
         rstar = rstar_pool[w_slot]
@@ -273,6 +309,11 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
             for i in idx
                 ystar[i] = fit_dgp[i] + w * resid_dgp[i]
             end
+        end
+        if fe_buckets !== nothing
+            # Re-project y* onto the orthogonal complement of absorbed FEs (FWL exactness
+            # for non-nested twoway / HDFE / non-nested cluster designs).
+            _wcb_project_fe!(ystar, fe_pool[w_slot], fe_buckets, fe_tol, fe_max_iter)
         end
         mul!(bstar, A, ystar)
         mul!(rstar, X, bstar)
@@ -339,11 +380,16 @@ function _wcb_invert(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}
                      imposenull::Bool, gridpoints::Int,
                      se_hat::T, beta_hat::T,
                      enumerated::Bool=false,
-                     n_absorbed::Int=0) where {T<:AbstractFloat}
+                     n_absorbed::Int=0,
+                     fe_buckets::Union{Nothing,Vector{Vector{Vector{Int}}}}=nothing,
+                     fe_tol::T=T(1e-12),
+                     fe_max_iter::Int=500) where {T<:AbstractFloat}
     alpha = one(T) - level
     pfun = r0 -> begin
         t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, r0, V;
-                                 imposenull=imposenull, n_absorbed=n_absorbed)
+                                 imposenull=imposenull, n_absorbed=n_absorbed,
+                                 fe_buckets=fe_buckets, fe_tol=fe_tol,
+                                 fe_max_iter=fe_max_iter)
         _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)[1]
     end
 
@@ -517,28 +563,39 @@ function wild_cluster_bootstrap(model::PanelRegModel{T}, coefficient, null_value
         "clusters must have length $(length(model.y)), got $(length(cl))"))
     unique_groups = sort(unique(groups))
     n_absorbed = 0
+    fe_buckets = nothing
+    fe_tol = T(1e-12)
+    fe_max_iter = 500
     if model.hdfe !== nothing
         # HDFE (T272, #371): re-absorb with the same dimensions and tolerance the
         # fit used, so the bootstrap design matches the estimated one exactly.
         h = model.hdfe
         fe_ids = AbstractVector[_hdfe_dimension(model.data, d) for d in h.absorb]
+        fe_tol = h.converged ? min(T(h.tol), T(1e-12)) : T(h.tol)
+        fe_max_iter = h.converged ? max(h.iterations, 500) : max(h.iterations, 1)
         # Reusing the fit's own iteration count matters when it did NOT converge:
         # the bootstrap must then reproduce the same truncated design, not a
         # better-converged one.
         ab = _suppress_warnings() do
             absorb_fe(Vector{T}(model.y), X_raw, fe_ids;
-                      tol=h.tol, max_iter=max(h.iterations, 1), accel=h.accel,
+                      tol=fe_tol, max_iter=fe_max_iter, accel=h.accel,
                       drop_singletons=false)
         end
         y_dm, X_dm = ab.y, ab.X
+        fe_buckets = Vector{Vector{Int}}[_cluster_buckets(fid) for fid in fe_ids]
         n_absorbed = _hdfe_cluster_absorbed(fe_ids, ab.marginal, cl)
     elseif model.twoway
         times = model.data.time_id
-        unique_times = sort(unique(times))
-        y_dm = similar(Vector{T}(model.y))
-        X_dm = similar(X_raw)
-        _twoway_demean!(y_dm, X_dm, Vector{T}(model.y), X_raw,
-                        groups, times, unique_groups, unique_times)
+        fe_buckets = Vector{Vector{Int}}[_cluster_buckets(groups), _cluster_buckets(times)]
+        y_dm = copy(Vector{T}(model.y))
+        X_dm = copy(X_raw)
+        r_prev = Vector{T}(undef, length(y_dm))
+        _wcb_project_fe!(y_dm, r_prev, fe_buckets, fe_tol, fe_max_iter)
+        for col_j in axes(X_dm, 2)
+            col_v = X_dm[:, col_j]
+            _wcb_project_fe!(col_v, r_prev, fe_buckets, fe_tol, fe_max_iter)
+            X_dm[:, col_j] .= col_v
+        end
         fe_ids = AbstractVector[groups, times]
         c1, g1 = _hdfe_codes(groups)
         c2, g2 = _hdfe_codes(times)
@@ -553,10 +610,14 @@ function wild_cluster_bootstrap(model::PanelRegModel{T}, coefficient, null_value
     else
         y_dm, _ = _within_demean(Vector{T}(model.y), groups, unique_groups)
         X_dm, _ = _within_demean_matrix(X_raw, groups, unique_groups)
+        fe_buckets = Vector{Vector{Int}}[_cluster_buckets(groups)]
+        fe_max_iter = 1
         n_absorbed = _hdfe_cluster_absorbed(AbstractVector[groups], [length(unique_groups)], cl)
     end
     return _wild_cluster_bootstrap(y_dm, X_dm, vnames_use, cl, j_eff,
-                                   T(null_value); n_absorbed=n_absorbed, kwargs...)
+                                   T(null_value); n_absorbed=n_absorbed,
+                                   fe_buckets=fe_buckets, fe_tol=fe_tol,
+                                   fe_max_iter=fe_max_iter, kwargs...)
 end
 
 """Resolve a coefficient selector (index / name) against the design's variable names."""
@@ -583,6 +644,9 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
                                  ci_gridpoints::Int=25,
                                  enumerate::Union{Nothing,Bool}=nothing,
                                  n_absorbed::Int=0,
+                                 fe_buckets::Union{Nothing,Vector{Vector{Vector{Int}}}}=nothing,
+                                 fe_tol::T=T(1e-12),
+                                 fe_max_iter::Int=500,
                                  seed::Union{Integer,Nothing}=nothing,
                                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -606,7 +670,9 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
     V, enumerated = _wcb_weight_matrix(G, n_boot, weights, rng, T; enumerate=enumerate)
 
     t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, null_value, V;
-                             imposenull=imposenull, n_absorbed=n_absorbed)
+                             imposenull=imposenull, n_absorbed=n_absorbed,
+                             fe_buckets=fe_buckets, fe_tol=fe_tol,
+                             fe_max_iter=fe_max_iter)
     p_sym, p_et = _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)
 
     # Reference asymptotic p-value from the same cluster-robust t
@@ -621,7 +687,8 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
         _wcb_invert(y, X, cluster_idx, j, V, T(conf_level);
                     imposenull=imposenull, gridpoints=ci_gridpoints,
                     se_hat=se_hat, beta_hat=beta[j], enumerated=enumerated,
-                    n_absorbed=n_absorbed)
+                    n_absorbed=n_absorbed, fe_buckets=fe_buckets,
+                    fe_tol=fe_tol, fe_max_iter=fe_max_iter)
     else
         (T(NaN), T(NaN))
     end

@@ -567,6 +567,7 @@ function check_identification(model::VARModel{T}, pattern::SVARPattern;
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing,
                               long_run_matrix=nothing,
+                              _allow_general_lr::Bool=false,
                               kwargs...) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
@@ -574,7 +575,7 @@ function check_identification(model::VARModel{T}, pattern::SVARPattern;
     pattern = _ab_promote(pattern, T)
     size(pattern.A, 1) == n || throw(ArgumentError(
         "Pattern dimension ($(size(pattern.A, 1))) must match model ($n)"))
-    long_run_matrix === nothing && _ab_require_bq_long_run(pattern)
+    (!_allow_general_lr) && _ab_require_bq_long_run(pattern)
     n_free = _ab_n_free(pattern)
     n_lr = _ab_n_lr(pattern)
     n_cov = n * (n + 1) ÷ 2
@@ -667,6 +668,102 @@ function _ab_lr_constraints(θ::AbstractVector{S}, pattern::SVARPattern,
         isfinite(tij) && push!(g, LR[i, j] - S(tij))
     end
     g
+end
+
+function _ab_vech_to_sym(v::AbstractVector{S}, n::Int) where {S}
+    M = Matrix{S}(undef, n, n)
+    idx = 0
+    @inbounds for j in 1:n, i in j:n
+        idx += 1
+        M[i, j] = v[idx]
+        M[j, i] = v[idx]
+    end
+    M
+end
+
+function _ab_duplication_matrix(::Type{T}, n::Int) where {T<:AbstractFloat}
+    m = n * (n + 1) ÷ 2
+    D = zeros(T, n * n, m)
+    idx = 0
+    @inbounds for j in 1:n, i in j:n
+        idx += 1
+        D[i + (j - 1) * n, idx] = one(T)
+        i != j && (D[j + (i - 1) * n, idx] = one(T))
+    end
+    D
+end
+
+"""
+Exact delta-method asymptotic covariance of Blanchard–Quah impact matrix `B0 = C(1)⁻¹ chol(C(1) Σ C(1)')`
+over the joint reduced-form parameter vector `(vec(B̂), vech(Σ̂))` (Lütkepohl 2005, §9.3),
+accounting for `Ĉ(1) = (I - ∑ Â_l)⁻¹` estimation uncertainty when `C1_override === nothing`.
+"""
+function _bq_se(model::VARModel{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
+                Tobs::T, C1_override) where {T<:AbstractFloat}
+    n = nvars(model)
+    p = model.p
+    _, X = construct_var_matrices(model.Y, p)
+    k = size(X, 2)
+    B_rf = Matrix{T}(model.B)
+    s_vech = _vech(Sigma)
+
+    # Joint map (vec(B), vech(Σ)) -> vec(B0) with B0 = C1⁻¹ chol(C1 Σ C1')
+    bq_map_B = bvec -> begin
+        Sb = eltype(bvec)
+        Bmat = reshape(bvec, k, n)
+        A_sum = zeros(Sb, n, n)
+        for l in 1:p
+            A_sum .+= transpose(@view Bmat[(2 + (l - 1) * n):(1 + l * n), :])
+        end
+        M_lr = Matrix{Sb}(I, n, n) - A_sum
+        C1 = inv(M_lr)
+        F_lr = C1 * Matrix{Sb}(Sigma) * transpose(C1)
+        D = cholesky(Symmetric(Matrix{Sb}((F_lr + transpose(F_lr)) / 2))).L
+        vec(M_lr * D)
+    end
+    bq_map_S = svec -> begin
+        Ss = eltype(svec)
+        Smat = _ab_vech_to_sym(svec, n)
+        M_lr = if C1_override !== nothing
+            inv(Matrix{Ss}(C1_override))
+        else
+            A_sum = zeros(Ss, n, n)
+            for l in 1:p
+                A_sum .+= transpose(@view B_rf[(2 + (l - 1) * n):(1 + l * n), :])
+            end
+            Matrix{Ss}(I, n, n) - A_sum
+        end
+        C1 = C1_override !== nothing ? Matrix{Ss}(C1_override) : inv(M_lr)
+        F_lr = C1 * Smat * transpose(C1)
+        D = cholesky(Symmetric(Matrix{Ss}((F_lr + transpose(F_lr)) / 2))).L
+        vec(M_lr * D)
+    end
+
+    V_tot = try
+        XtX_inv = Matrix{T}(robust_inv(Symmetric(Matrix{T}(transpose(X) * X)); silent=true))
+        V_B = kron(Sigma, XtX_inv)
+        D_n = _ab_duplication_matrix(T, n)
+        D_pinv = pinv(D_n)
+        V_S = (T(2) / max(Tobs, one(T))) .* (D_pinv * kron(Sigma, Sigma) * transpose(D_pinv))
+        J_S = Matrix{T}(ForwardDiff.jacobian(bq_map_S, s_vech))
+        V = J_S * V_S * transpose(J_S)
+        if C1_override === nothing
+            J_B = Matrix{T}(ForwardDiff.jacobian(bq_map_B, vec(B_rf)))
+            V = V + J_B * V_B * transpose(J_B)
+        end
+        Matrix{T}(Symmetric((V + transpose(V)) / T(2)))
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
+        return nothing, nothing
+    end
+    (any(!isfinite, V_tot) || any(<(-T(1e-10)), diag(V_tot))) && return nothing, nothing
+    seAB = fill(T(NaN), n, 2n)
+    idx = 0
+    @inbounds for j in 1:n, i in 1:n
+        idx += 1
+        seAB[i, n + j] = sqrt(max(V_tot[idx, idx], zero(T)))
+    end
+    (V_tot, seAB)
 end
 
 function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
@@ -783,6 +880,7 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                        long_run_matrix=nothing,
                        shock_names::Union{Nothing,Vector{String}}=nothing,
                        dates::Union{Nothing,AbstractVector}=nothing,
+                       _allow_general_lr::Bool=false,
                        kwargs...) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
@@ -790,9 +888,10 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
     pattern = _ab_promote(pattern, T)
     size(pattern.A, 1) == n || throw(ArgumentError(
         "Pattern dimension ($(size(pattern.A, 1))) must match model ($n)"))
-    long_run_matrix === nothing && _ab_require_bq_long_run(pattern)
+    (!_allow_general_lr) && _ab_require_bq_long_run(pattern)
     st = check_identification(model, pattern; rng=copy(rng),
-                              long_run_matrix=long_run_matrix)
+                              long_run_matrix=long_run_matrix,
+                              _allow_general_lr=_allow_general_lr)
     if st.status === :under
         throw(IdentificationError(
             "SVAR is underidentified by the AB rank/order condition " *
@@ -890,7 +989,11 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
     lr_pvalue = lr_df == 0 ? one(T) : T(ccdf(Chisq(lr_df), Float64(lr_stat)))
 
     θ = n_free > 0 ? _ab_pack(A, B, pattern) : T[]
-    vcov, se = _ab_se(θ, pattern, Sigma, Tobs, C1, penalty)
+    vcov, se = if _is_bq_pattern(pattern) && size(model.Y, 1) > model.p
+        _bq_se(model, pattern, Sigma, Tobs, long_run_matrix !== nothing ? C1 : nothing)
+    else
+        _ab_se(θ, pattern, Sigma, Tobs, C1, penalty)
+    end
 
     snames = if shock_names !== nothing
         length(shock_names) == n || throw(ArgumentError(

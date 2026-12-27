@@ -836,6 +836,43 @@ refs(io::IO, ::SovereignMoments; kw...) = refs(io, _TYPE_REFS[:SovereignMoments]
 refs(io::IO, ::DebtLafferCurve; kw...) = refs(io, _TYPE_REFS[:DebtLafferCurve]; kw...)
 refs(io::IO, ::SovereignEventStudy; kw...) = refs(io, _TYPE_REFS[:SovereignEventStudy]; kw...)
 
+# --- Empirical Inference, Diagnostics, Unit-Root, Break & Spectral Coverage ---
+refs(io::IO, ::WildClusterBootstrap; kw...) = refs(io, _TYPE_REFS[:WildClusterBootstrap]; kw...)
+refs(io::IO, ::AndersonRubinTest; kw...) = refs(io, _TYPE_REFS[:AndersonRubinTest]; kw...)
+refs(io::IO, ::AndersonRubinCI; kw...) = refs(io, _TYPE_REFS[:AndersonRubinCI]; kw...)
+refs(io::IO, ::ArellanoBondARTestResult; kw...) = refs(io, _TYPE_REFS[:ArellanoBondARTestResult]; kw...)
+refs(io::IO, ::BrantTestResult; kw...) = refs(io, _TYPE_REFS[:BrantTestResult]; kw...)
+refs(io::IO, ::HausmanIIAResult; kw...) = refs(io, _TYPE_REFS[:HausmanIIAResult]; kw...)
+refs(io::IO, ::HansenJTestResult; kw...) = refs(io, _TYPE_REFS[:HansenJTestResult]; kw...)
+refs(io::IO, ::MontielOleaPfluegerF; kw...) = refs(io, _TYPE_REFS[:MontielOleaPfluegerF]; kw...)
+refs(io::IO, ::LPIVARBand; kw...) = refs(io, _TYPE_REFS[:LPIVARBand]; kw...)
+refs(io::IO, ::RDDResult; kw...) = refs(io, _TYPE_REFS[:RDDResult]; kw...)
+refs(io::IO, ::MultinomialMarginalEffects; kw...) = refs(io, _TYPE_REFS[:MultinomialMarginalEffects]; kw...)
+refs(io::IO, ::OddsRatio; kw...) = refs(io, _TYPE_REFS[:OddsRatio]; kw...)
+refs(io::IO, ::DFGLSResult; kw...) = refs(io, _TYPE_REFS[:DFGLSResult]; kw...)
+refs(io::IO, ::LMUnitRootResult; kw...) = refs(io, _TYPE_REFS[:LMUnitRootResult]; kw...)
+refs(io::IO, ::ADF2BreakResult; kw...) = refs(io, _TYPE_REFS[:ADF2BreakResult]; kw...)
+refs(io::IO, ::FourierADFResult; kw...) = refs(io, _TYPE_REFS[:FourierADFResult]; kw...)
+refs(io::IO, ::FourierKPSSResult; kw...) = refs(io, _TYPE_REFS[:FourierKPSSResult]; kw...)
+refs(io::IO, ::GregoryHansenResult; kw...) = refs(io, _TYPE_REFS[:GregoryHansenResult]; kw...)
+refs(io::IO, ::STARLinearityTest; kw...) = refs(io, _TYPE_REFS[:STARLinearityTest]; kw...)
+refs(io::IO, ::NyblomTestResult; kw...) = refs(io, _TYPE_REFS[:NyblomTestResult]; kw...)
+refs(io::IO, ::SignBiasTestResult; kw...) = refs(io, _TYPE_REFS[:SignBiasTestResult]; kw...)
+refs(io::IO, ::BartlettWhiteNoiseResult; kw...) = refs(io, _TYPE_REFS[:BartlettWhiteNoiseResult]; kw...)
+refs(io::IO, ::FisherTestResult; kw...) = refs(io, _TYPE_REFS[:FisherTestResult]; kw...)
+refs(io::IO, ::LjungBoxResult; kw...) = refs(io, _TYPE_REFS[:LjungBoxResult]; kw...)
+refs(io::IO, ::BoxPierceResult; kw...) = refs(io, _TYPE_REFS[:BoxPierceResult]; kw...)
+refs(io::IO, ::DurbinWatsonResult; kw...) = refs(io, _TYPE_REFS[:DurbinWatsonResult]; kw...)
+# Data / Missingness / MI types already defined in data/references.toml [type_refs]
+refs(io::IO, ::MultipleImputationData; kw...) = refs(io, _TYPE_REFS[:MultipleImputationData]; kw...)
+refs(io::IO, ::ImputationResult; kw...) = refs(io, _TYPE_REFS[:ImputationResult]; kw...)
+refs(io::IO, ::MissingDiagnostic; kw...) = refs(io, _TYPE_REFS[:MissingDiagnostic]; kw...)
+refs(io::IO, ::OutlierDiagnostic; kw...) = refs(io, _TYPE_REFS[:OutlierDiagnostic]; kw...)
+refs(io::IO, ::RaggedEdgeSummary; kw...) = refs(io, _TYPE_REFS[:RaggedEdgeSummary]; kw...)
+refs(io::IO, ::MCARTestResult; kw...) = refs(io, _TYPE_REFS[:MCARTestResult]; kw...)
+refs(io::IO, ::MIPooledModel; kw...) = refs(io, _TYPE_REFS[:MIPooledModel]; kw...)
+refs(io::IO, ::MIWaldTestResult; kw...) = refs(io, _TYPE_REFS[:MIWaldTestResult]; kw...)
+
 # --- Convenience: stdout fallback ---
 # One-arg form prints to stdout (matching report()), so bare `refs(m)` in the
 # REPL or Documenter @example renders the bibliography rather than an escaped

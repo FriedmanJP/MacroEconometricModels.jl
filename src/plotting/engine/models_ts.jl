@@ -76,7 +76,7 @@ end
 # (a constant μ for GARCH-MIDAS, which has no `fitted` field). Routed through the shared
 # `_residual_diagnostics_panels` converter (A6).
 function _vol_diag_plot(m, model_name::String; title::String="",
-                        save_path::Union{String,Nothing}=nothing)
+                        save_path::Union{AbstractString,Nothing}=nothing)
     sr = Float64[Float64(v) for v in m.standardized_residuals]
     ft = hasproperty(m, :fitted) ? Float64[Float64(v) for v in m.fitted] :
                                    fill(Float64(m.mu), length(sr))
@@ -93,7 +93,7 @@ end
 # (GJR/EGARCH/APARCH) show a steeper negative-shock branch (C6 — the docstring's
 # "asymmetric parabola" becomes visible). `news_impact_curve` returns `(shocks, variance)`.
 function _news_impact_plot(m, model_name::String; title::String="",
-                           save_path::Union{String,Nothing}=nothing)
+                           save_path::Union{AbstractString,Nothing}=nothing)
     nic = news_impact_curve(m)
     id = _next_plot_id("nic")
     rows = Vector{Pair{String,String}}[]
@@ -625,9 +625,9 @@ Plot OccBin IRF comparison: linear (dashed) vs piecewise-linear (solid) with
 shaded binding-period rectangles for each variable.
 """
 function plot_result(oirf::OccBinIRF{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     H, n_vars = size(oirf.piecewise)
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -683,9 +683,9 @@ Plot OccBin solution comparison: linear (dashed) vs piecewise-linear (solid) wit
 shaded binding-period rectangles for each variable.
 """
 function plot_result(sol::OccBinSolution{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     nperiods, n_vars = size(sol.piecewise_path)
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -857,7 +857,7 @@ Plot a fitted structural DFM.
 """
 function plot_result(m::StructuralDFM{T};
                      view::Symbol=:irf,
-                     var::Union{Nothing,Int,String}=nothing,
+                     var::Union{Nothing,Integer,AbstractString,Symbol}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      max_vars::Int=12,
@@ -992,7 +992,7 @@ Plot a fitted generalized dynamic factor model.
 """
 function plot_result(m::GeneralizedDynamicFactorModel{T};
                      view::Symbol=:eigenvalues,
-                     var::Union{Nothing,Int,String}=nothing,
+                     var::Union{Nothing,Integer,AbstractString,Symbol}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      max_eigs::Int=6,
                      max_vars::Int=20,

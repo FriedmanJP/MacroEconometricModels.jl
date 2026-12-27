@@ -18,7 +18,7 @@ using Random
     _tprint("Generating Data for IRF Verification...")
     d = dgp_var(rng; A=[0.5 0.1; 0.0 0.4], B0=[1.0 0.0; 0.3 1.0], T=2000)
     Y, p = d.Y, 1
-    truth_irf = true_var_irf(d.A, d.B0, 5)
+    truth_irf = true_var_irf(d.A, d.B0, 6)
 
     model = estimate_var(Y, p)
     _tprint("Frequentist Estimation Done.")

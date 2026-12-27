@@ -48,6 +48,7 @@ Result from Markov-switching heteroskedasticity SVAR identification.
 - `classification_quality::T` — mean of max smoothed regime probability
 - `shocks::Matrix{T}` — structural shocks ``ε_t = B_0^{-1} u_t``
 - `shock_names::Vector{String}` — labels for the n structural shocks
+- `Sigma_emp::Vector{Matrix{T}}` — empirical smoothed regime covariances `Σ̂_k` used by `test_restrictions` (defaults to `Sigma_regimes` in legacy constructors)
 """
 struct MarkovSwitchingSVARResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR
     B0::Matrix{T}
@@ -65,6 +66,18 @@ struct MarkovSwitchingSVARResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR
     classification_quality::T
     shocks::Matrix{T}
     shock_names::Vector{String}
+    Sigma_emp::Vector{Matrix{T}}
+end
+
+function MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                       transition_matrix, loglik, converged,
+                                       iterations, n_regimes, se, vcov,
+                                       classification_quality, shocks,
+                                       shock_names::Vector{String}) where {T<:AbstractFloat}
+    MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                  transition_matrix, loglik, converged, iterations,
+                                  n_regimes, se, vcov, classification_quality, shocks,
+                                  shock_names, [copy(S) for S in Sigma_regimes])
 end
 
 function MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
@@ -96,6 +109,38 @@ function MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs
     MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
                                   transition_matrix, loglik, converged, iterations,
                                   n_regimes, fill(T(NaN), n, n), zeros(T, 0, 0), T(NaN))
+end
+
+function MarkovSwitchingSVARResult(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                    transition_matrix, loglik, converged,
+                                    iterations, n_regimes, se, vcov,
+                                    classification_quality, shocks,
+                                    shock_names::Vector{String})
+    T = eltype(B0)
+    MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                  transition_matrix, loglik, converged, iterations,
+                                  n_regimes, se, vcov, classification_quality, shocks,
+                                  shock_names)
+end
+
+function MarkovSwitchingSVARResult(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                    transition_matrix, loglik, converged,
+                                    iterations, n_regimes, se, vcov,
+                                    classification_quality, shocks)
+    T = eltype(B0)
+    MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                  transition_matrix, loglik, converged, iterations,
+                                  n_regimes, se, vcov, classification_quality, shocks)
+end
+
+function MarkovSwitchingSVARResult(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                    transition_matrix, loglik, converged,
+                                    iterations, n_regimes, se, vcov,
+                                    classification_quality)
+    T = eltype(B0)
+    MarkovSwitchingSVARResult{T}(B0, Q, Sigma_regimes, Lambda, regime_probs,
+                                  transition_matrix, loglik, converged, iterations,
+                                  n_regimes, se, vcov, classification_quality)
 end
 
 function MarkovSwitchingSVARResult(B0, Q, Sigma_regimes, Lambda, regime_probs,
@@ -711,9 +756,10 @@ function _k_regime_restricted_ml(B0::Matrix{T}, Lambdas, mask::BitMatrix,
                 λ = ones(Tθ, n)
             else
                 i0 = n_free + (k - 2) * n
-                λ = [max(exp(p[i0 + j]), Tθ(1e-12)) for j in 1:n]
+                λ = [exp(clamp(p[i0 + j], Tθ(-25), Tθ(25))) for j in 1:n]
             end
             Σ = B * Diagonal(λ) * B' + Tθ(1e-10) * I
+            all(isfinite, Σ) || return Tθ(1e20)
             nll += Tθ(Tks_T[k]) * _logdet_tr(Σ, Sigma_hats[k], Tθ)
         end
         isfinite(nll) ? nll : Tθ(1e20)
@@ -728,7 +774,7 @@ function _k_regime_restricted_ml(B0::Matrix{T}, Lambdas, mask::BitMatrix,
     Lambdas_r[1] = ones(T, n)
     for k in 2:K
         i0 = n_free + (k - 2) * n
-        Lambdas_r[k] = exp.(p[i0+1:i0+n])
+        Lambdas_r[k] = exp.(clamp.(p[i0+1:i0+n], T(-25), T(25)))
     end
     _k_regime_conc_ll(B, Lambdas_r, Tks_T, Sigma_hats), B
 end
@@ -1284,10 +1330,25 @@ function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
         V = zeros(T, 0, 0)
     end
 
+    # Empirical smoothed regime covariances for data-based restriction LR tests
+    # (keeping Sigma_regimes == B0 * Λ_k * B0' for structural consistency).
+    Sigma_emp = Vector{Matrix{T}}(undef, K)
+    T_u = size(model.U, 1)
+    for k in 1:K
+        wk = max.(smoothed[:, k], eps(T))
+        wsum = sum(wk)
+        Sk = zeros(T, n, n)
+        @inbounds for t in 1:T_u
+            u = @view model.U[t, :]
+            Sk .+= wk[t] .* (u * u')
+        end
+        Sigma_emp[k] = Matrix{T}(Symmetric(Sk ./ wsum)) + eps(T) * I
+    end
+
     shocks = Matrix{T}((robust_inv(B0) * model.U')')
     MarkovSwitchingSVARResult{T}(B0, Q, Sigma_struct, Lambdas, smoothed, P,
                                   loglik, converged, total_iter, K, se, V, T(cq),
-                                  shocks)
+                                  shocks, _default_shock_names(n), Sigma_emp)
 end
 
 # =============================================================================

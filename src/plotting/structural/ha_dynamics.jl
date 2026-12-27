@@ -81,13 +81,13 @@ aggregate shock. Calls the existing analysis functions (`distribution_irf`,
 
 # Keyword Arguments
 - `horizon::Int=40` — number of periods to track after the shock.
-- `shock::Union{Int,Symbol,String,Nothing}=nothing` / `shock_size::Real=1.0` — which aggregate shock (`nothing` defaults to shock `1`) and its size.
+- `shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing` / `shock_size::Real=1.0` — which aggregate shock (`nothing` defaults to shock `1`) and its size.
 - `n_bins::Int=40` — asset-axis bin cap for the distribution heatmap (C7-surfaced).
 """
 function plot_result(sol::HADSGESolution{T};
                      view::Symbol=:distribution_dynamics,
                      horizon::Int=40,
-                     shock::Union{Int,Symbol,String,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      shock_size::Real=1.0,
                      n_bins::Int=40, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -108,7 +108,7 @@ end
 
 """Asset × horizon heatmap of distribution deviations (marginalized over income)."""
 function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int,
-                                shock::Union{Int,Symbol,String},
+                                shock::Union{Integer,AbstractString,Symbol},
                                 shock_size::Real, n_bins::Int, title::String) where {T}
     # `distribution_irf` itself re-raises for :ssj; guard here too so the view route
     # errors before building anything (plotrule C5, same message).
@@ -147,7 +147,7 @@ end
 
 """Gini (top panel) + p10…p90 wealth-percentile (bottom panel) response paths."""
 function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int,
-                             shock::Union{Int,Symbol,String},
+                             shock::Union{Integer,AbstractString,Symbol},
                              shock_size::Real, title::String) where {T}
     sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
         "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
@@ -204,7 +204,7 @@ R² per *named* aggregate reads as horizontal named-entity bars). At most
 """
 function plot_result(ks::KrusellSmithSolution{T};
                      max_aggregates::Int=20, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     aggs = sort(collect(keys(ks.r_squared)))
     n_total = length(aggs)
     shown = min(n_total, max(1, max_aggregates))
@@ -255,7 +255,7 @@ mean errors are rounded into the panel title (plotrule C9). Paths longer than
 """
 function plot_result(dh::DenHaanAccuracy{T};
                      max_points::Int=2000, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = min(length(dh.ref_path), length(dh.plm_path))
     start = (dh.T_burn > 0 && dh.T_burn < n) ? dh.T_burn + 1 : 1
     idx = collect(start:n)
@@ -324,7 +324,7 @@ function _plot_transition_paths(prefix::String, entries::Vector{Tuple{Symbol,Str
                                 xs::AbstractVector; vars=nothing, integer_x::Bool=true,
                                 xlabel::String="Horizon", ncols::Int=0,
                                 default_title::String, subtitle::String="",
-                                title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                                title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     all_keys = Symbol[e[1] for e in entries]
     sel_keys = _select_key_list(vars, all_keys)
     by_key = Dict(e[1] => e for e in entries)
@@ -372,11 +372,11 @@ overlay when `r.order >= 2`.
   and second-order correction paths alongside the total response.
 - `ncols::Int=0`: panel grid column count (`0` for automatic layout).
 - `title::String=""`: optional figure title override.
-- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(r::SSJImpulseResponse{T}; var=nothing, vars=nothing,
                      show_decomposition::Bool=false, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     rem = sort(collect(setdiff(keys(r.paths), r.unknowns)); by=string)
     all_keys = vcat(Symbol[k for k in r.unknowns if haskey(r.paths, k)], rem)
     isempty(all_keys) && throw(ArgumentError("SSJImpulseResponse has no response paths to plot"))
@@ -429,7 +429,7 @@ Plot heterogeneous-agent grid boundary mass, truncation flux, and market-clearin
 residuals ([`HAGridDiagnostics`](@ref)) as a horizontal diagnostic bar chart.
 """
 function plot_result(d::HAGridDiagnostics{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     cats = String["Ceiling mass", "Floor mass", "Trunc. flux up",
                   "Trunc. flux down", "|Clearing resid.|", "Rel. residual"]
     vals = Float64[d.ceiling_mass, d.floor_mass, d.truncation_flux_up,
@@ -456,7 +456,7 @@ Plot aggregate perfect-foresight transition paths from a Khan–Thomas lumpy inv
 economy ([`KhanThomasTransition`](@ref)) with dashed stationary-equilibrium levels.
 """
 function plot_result(tr::KhanThomasTransition{T}; vars=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     ss = tr.ss
     entries = Tuple{Symbol,String,Vector{T},Float64}[
         (:Z, "TFP (Z)", tr.Z, 1.0),
@@ -481,7 +481,7 @@ Plot perfect-foresight transition paths for the financial-intermediary HA model
 ([`IntermediaryTransition`](@ref)).
 """
 function plot_result(tr::IntermediaryTransition{T}; vars=nothing, ncols::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     ss = tr.ss
     entries = Tuple{Symbol,String,Vector{T},Float64}[
         (:Z, "TFP (Z)", tr.Z, Float64(get(ss.aggregates, :Z, 1.0))),

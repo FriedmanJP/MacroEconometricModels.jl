@@ -16,6 +16,27 @@ reused by GARCH, EGARCH, GJR-GARCH, and SV modules.
 # Shared Helpers
 # =============================================================================
 
+"""Reject constant or zero-variance series for volatility estimation."""
+function _validate_nonconstant_volatility_series(y::AbstractVector, name::AbstractString="y")
+    isempty(y) && return nothing
+    y1 = y[1]
+    all(==(y1), y) && throw(ArgumentError(
+        "$name is constant (zero variance); volatility models require strictly positive return variance."))
+    T = float(real(eltype(y)))
+    v = var(y; corrected=false)
+    (!isfinite(v) || v <= floatmin(T)) && throw(ArgumentError(
+        "$name has zero or non-finite variance (var=$v); volatility models require strictly positive return variance."))
+    return nothing
+end
+
+"""Promote sub-Float64 volatility precision to Float64 for numerical Hessians and score Jacobians."""
+@inline _vol_cov_eltype(::Type{T}) where {T<:AbstractFloat} = sizeof(T) < sizeof(Float64) ? Float64 : T
+
+"""Convert covariance diagonal to standard errors, preserving PSD boundary zeros and returning NaN for negative or non-finite variances."""
+@inline function _vol_diag_se(V::AbstractMatrix{T}) where {T<:AbstractFloat}
+    return T[(isfinite(V[i, i]) && V[i, i] >= zero(T)) ? sqrt(V[i, i]) : T(NaN) for i in 1:size(V, 1)]
+end
+
 """Validate inputs for volatility model estimation."""
 function _validate_volatility_inputs(y::AbstractVector, p::Int, q::Int; dof::Int=2 + p + q)
     n = length(y)
@@ -25,6 +46,7 @@ function _validate_volatility_inputs(y::AbstractVector, p::Int, q::Int; dof::Int
     min_n = max(p, q) + dof
     n > min_n || throw(ArgumentError(
         "Need more than max(p,q) + dof = $min_n observations for orders (p=$p, q=$q), got n=$n"))
+    _validate_nonconstant_volatility_series(y, "y")
 end
 
 """Sanitize initial parameters for NelderMead: clamp to finite range, replace NaN."""
@@ -283,12 +305,15 @@ function StatsAPI.vcov(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))), log.(max.(m.alpha, floatmin(T))))
-    obj = p -> _arch_negloglik(p, m.y, q)
+    TC = _vol_cov_eltype(T)
+    y_cov = TC === T ? m.y : TC.(m.y)
+    params_opt = vcat(TC(m.mu), log(max(TC(m.omega), floatmin(TC))),
+                      log.(max.(TC.(m.alpha), floatmin(TC))))
+    obj = p -> _arch_negloglik(p, y_cov, q)
     C_opt = try
         H = _numerical_hessian(obj, params_opt)
         if cov_type === :robust
-            S = ForwardDiff.jacobian(θ -> _arch_loglik_contribs(θ, m.y, q), params_opt)
+            S = ForwardDiff.jacobian(θ -> _arch_loglik_contribs(θ, y_cov, q), params_opt)
             _qmle_sandwich_cov(H, S)
         else
             _hessian_cov_inv(H)
@@ -298,9 +323,9 @@ function StatsAPI.vcov(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
         return fill(T(NaN), k, k)
     end
 
-    jac = vcat(one(T), m.omega, m.alpha)
+    jac = vcat(one(TC), TC(m.omega), TC.(m.alpha))
     V = (jac .* C_opt) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    return Matrix{T}(Symmetric(TC(0.5) .* (V .+ V')))
 end
 
 """
@@ -311,5 +336,5 @@ Standard errors for ARCH model matching `coef(m)` = [μ, ω, α₁, ..., αq].
 """
 function StatsAPI.stderror(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
     V = StatsAPI.vcov(m; cov_type=cov_type)
-    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
+    return _vol_diag_se(V)
 end

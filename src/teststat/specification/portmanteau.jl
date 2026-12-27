@@ -114,15 +114,21 @@ function test_ljung_box(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {
     maxlag = max(1, maxlag)
     fitdf >= maxlag && throw(ArgumentError("fitdf ($fitdf) must be strictly less than lags ($maxlag)"))
 
-    # ACF
+    # Scale-invariant variance check and autocorrelation computation
     ymean = mean(y)
-    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
+    yc = y .- ymean
+    scale_y = maximum(abs, y)
+    scale_yc = maximum(abs, yc)
     df = maxlag - fitdf
-    gamma0 < T(1e-15) && return LjungBoxResult{T}(zero(T), one(T), df, maxlag, n)
+    if scale_y <= floatmin(T) || scale_yc <= T(100) * eps(T) * scale_y || scale_yc <= floatmin(T)
+        return LjungBoxResult{T}(zero(T), one(T), df, maxlag, n)
+    end
+    ys = yc ./ scale_yc
+    gamma0 = sum(abs2, ys) / n
 
     Q = zero(T)
     for k in 1:maxlag
-        rho_k = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / (n * gamma0)
+        rho_k = sum(ys[t] * ys[t-k] for t in (k+1):n) / (n * gamma0)
         Q += rho_k^2 / (n - k)
     end
     Q *= n * (n + 2)
@@ -167,13 +173,19 @@ function test_box_pierce(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where 
     fitdf >= maxlag && throw(ArgumentError("fitdf ($fitdf) must be strictly less than lags ($maxlag)"))
 
     ymean = mean(y)
-    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
+    yc = y .- ymean
+    scale_y = maximum(abs, y)
+    scale_yc = maximum(abs, yc)
     df = maxlag - fitdf
-    gamma0 < T(1e-15) && return BoxPierceResult{T}(zero(T), one(T), df, maxlag, n)
+    if scale_y <= floatmin(T) || scale_yc <= T(100) * eps(T) * scale_y || scale_yc <= floatmin(T)
+        return BoxPierceResult{T}(zero(T), one(T), df, maxlag, n)
+    end
+    ys = yc ./ scale_yc
+    gamma0 = sum(abs2, ys) / n
 
     Q0 = zero(T)
     for k in 1:maxlag
-        rho_k = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / (n * gamma0)
+        rho_k = sum(ys[t] * ys[t-k] for t in (k+1):n) / (n * gamma0)
         Q0 += rho_k^2
     end
     Q0 *= n
@@ -209,9 +221,15 @@ function test_durbin_watson(resid::AbstractVector{T}) where {T<:AbstractFloat}
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
     _validate_data(resid, "resid")
 
-    num = sum((resid[t] - resid[t-1])^2 for t in 2:n)
-    den = sum(resid[t]^2 for t in 1:n)
-    dw = den > T(1e-15) ? num / den : T(2.0)
+    sr = maximum(abs, resid)
+    dw = if sr <= floatmin(T)
+        T(2.0)
+    else
+        rs = resid ./ sr
+        num = sum((rs[t] - rs[t-1])^2 for t in 2:n)
+        den = sum(abs2, rs)
+        den > zero(T) ? num / den : T(2.0)
+    end
 
     # Approximate p-value using normal approximation
     # E[DW] ≈ 2, Var[DW] ≈ 4/n for large n

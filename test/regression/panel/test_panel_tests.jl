@@ -319,7 +319,7 @@ using Logging: with_logger
 
         @test mw isa PanelTestResult{Float64}
         @test mw.statistic > 0
-        @test mw.df == N_g
+        @test mw.df == N_g - 1
         @test mw.pvalue < 0.05  # should reject: groupwise heteroskedasticity
 
         # Error: wrong model type
@@ -339,8 +339,62 @@ using Logging: with_logger
         fe_t = estimate_panel_reg(xtset(DataFrame(id=ids_t, t=ts_t, x=xt, y=yt), :id, :t),
                                   :y, [:x]; model=:fe)
         mw_t = test_modified_wald(fe_t)
-        @test mw_t.df == Ng_t
+        @test mw_t.df == Ng_t - 1
         @test mw_t.pvalue > 0.01
+
+        # EMP-130: N == 1 throws ArgumentError; N == 3 has df == 2; MC size at N=40, T=5 calibrated
+        pd_n1 = xtset(DataFrame(id=ones(Int, 10), t=1:10, x=randn(rng, 10), y=randn(rng, 10)), :id, :t)
+        fe_n1 = estimate_panel_reg(pd_n1, :y, [:x]; model=:fe, cov_type=:ols)
+        @test_throws ArgumentError test_modified_wald(fe_n1)
+
+        pd_n3 = xtset(DataFrame(id=repeat(1:3, inner=40), t=repeat(1:40, 3),
+                                x=randn(rng, 120), y=randn(rng, 120)), :id, :t)
+        @test test_modified_wald(estimate_panel_reg(pd_n3, :y, [:x]; model=:fe)).df == 2
+
+        rng = Random.Xoshiro(1101)
+        R_mc = 200
+        rej5 = 0
+        ws5 = Vector{Float64}(undef, R_mc)
+        ids_mc = repeat(1:40, inner=5)
+        ts_mc = repeat(1:5, 40)
+        for r in 1:R_mc
+            xm = randn(rng, 200)
+            ym = repeat(randn(rng, 40), inner=5) .+ xm .+ randn(rng, 200)
+            fem = estimate_panel_reg(xtset(DataFrame(id=ids_mc, t=ts_mc, x=xm, y=ym), :id, :t),
+                                     :y, [:x]; model=:fe)
+            mwr = test_modified_wald(fem)
+            ws5[r] = mwr.statistic
+            rej5 += mwr.pvalue < 0.05
+        end
+        @test rej5 / R_mc <= 0.08
+        @test abs(mean(ws5) - 39.0) < 3.0
+
+        # Non-degenerate nominal size at T=20 and clear hetero power at T=5
+        rng = Random.Xoshiro(1102)
+        rej20 = 0
+        ids20 = repeat(1:40, inner=20)
+        ts20 = repeat(1:20, 40)
+        for _ in 1:R_mc
+            xm = randn(rng, 800)
+            ym = repeat(randn(rng, 40), inner=20) .+ xm .+ randn(rng, 800)
+            fem = estimate_panel_reg(xtset(DataFrame(id=ids20, t=ts20, x=xm, y=ym), :id, :t),
+                                     :y, [:x]; model=:fe)
+            rej20 += test_modified_wald(fem).pvalue < 0.05
+        end
+        @test 0.015 <= rej20 / R_mc <= 0.11
+
+        rng = Random.Xoshiro(1103)
+        R_pow = 50
+        rej_pow = 0
+        sig_het = repeat(range(0.5, 2.0; length=40), inner=5)
+        for _ in 1:R_pow
+            xm = randn(rng, 200)
+            ym = repeat(randn(rng, 40), inner=5) .+ xm .+ sig_het .* randn(rng, 200)
+            fem = estimate_panel_reg(xtset(DataFrame(id=ids_mc, t=ts_mc, x=xm, y=ym), :id, :t),
+                                     :y, [:x]; model=:fe)
+            rej_pow += test_modified_wald(fem).pvalue < 0.05
+        end
+        @test rej_pow / R_pow > 0.40
     end
 
     # =========================================================================

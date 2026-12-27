@@ -139,7 +139,9 @@ function _svec_kpsw_B0(alpha::AbstractMatrix{T}, beta::AbstractMatrix{T},
     end
 
     aperp = nullspace(Matrix{T}(alpha'))
-    G = vcat(aperp', Matrix{T}(beta'))
+    # G = [α_⊥'; α'] is always nonsingular for any full-rank α (orthogonal direct sum),
+    # unlike [α_⊥'; β'] which becomes singular whenever α_⊥ ∈ col(β).
+    G = vcat(aperp', Matrix{T}(alpha'))
     GΣG = G * Σ * G'
     Pchol = Matrix{T}(safe_cholesky(Matrix{T}((GΣG + GΣG') / 2)))
     B0 = Matrix{T}(robust_inv(G; silent=true) * Pchol)
@@ -279,7 +281,7 @@ Identify a structural VECM (King, Plosser, Stock and Watson 1991; Lütkepohl
 
 so ``Ξ B_0`` has rank ``n-r`` and ``r`` columns that are identically zero.
 
-The default is the Gonzalo–Ng closed form ``G = [α_⊥'; β']``,
+The default is the Gonzalo–Ng closed form ``G = [α_⊥'; α']``,
 ``B_0 = G^{-1} \\mathrm{chol}(G Σ G')``, with a QR rotation of the permanent
 block so that ``Ξ B_0`` is lower triangular (just-identified KPSW). Custom
 zeros are imposed by `long_run_zeros` / `short_run_zeros` (`NaN` = free, a
@@ -357,7 +359,7 @@ function identify_svec(vecm::VECMModel{T};
                                 short_run_zeros, T)
     var = to_var(vecm; warn_trend=false)
     svar = estimate_svar(var, pat; n_starts=n_starts, max_iter=max_iter,
-                         rng=rng, long_run_matrix=Xi)
+                         rng=rng, long_run_matrix=Xi, _allow_general_lr=true)
     B0 = _singular_guard(
         () -> svar.A \ svar.B,
         svar.A,

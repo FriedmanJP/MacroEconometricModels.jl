@@ -111,7 +111,7 @@ forecast(dfm, 12)  # 12-step ahead forecast
 """
 function estimate_dynamic_factors(X::AbstractMatrix{T}, r::Int, p::Int;
     method::Symbol=:two_step, standardize::Bool=true, max_iter::Int=100,
-    tol::Float64=1e-6, diagonal_idio::Bool=true,
+    tol::Real=1e-6, diagonal_idio::Bool=true,
     dates::Union{Nothing,AbstractVector}=nothing
 ) where {T<:AbstractFloat}
 
@@ -173,27 +173,29 @@ function _estimate_dfm_twostep(X::AbstractMatrix{T}, r::Int, p::Int;
     static = estimate_factors(X, r; standardize)
     F, Λ = static.factors, static.loadings
 
-    # Estimate VAR on factors (preserving intercept when unstandardized)
+    # Estimate VAR on factors (preserving intercept when unstandardized and input precision T)
     var_model = estimate_var(F, p; check_stability=false)
     c_var = Vector{T}(var_model.B[1, :])
     A = [Matrix{T}(var_model.B[(2+(lag-1)*r):(1+lag*r), :]') for lag in 1:p]
-    factor_residuals, Sigma_eta = var_model.U, var_model.Sigma
+    factor_residuals = Matrix{T}(var_model.U)
+    Sigma_eta = Matrix{T}(var_model.Sigma)
 
     # Idiosyncratic covariance
     X_proc = standardize ? _standardize(X) : X
     e = X_proc - F * Λ'
-    Sigma_e = diagonal_idio ? diagm(vec(var(e, dims=1))) : (e'e) / T_obs
+    Sigma_e = Matrix{T}(diagonal_idio ? diagm(vec(var(e, dims=1))) : (e'e) / T_obs)
     min_eig_e = minimum(eigvals(Symmetric(Sigma_e)))
     min_eig_e < T(1e-8) && (Sigma_e = Sigma_e + (T(1e-8) - min_eig_e) * I(N))
 
     c_state = standardize ? nothing : c_var
     a1_init = _dfm_initial_state_mean(F, r, p, standardize)
-    loglik = _compute_dfm_loglikelihood(X, Λ, A, Sigma_eta, Sigma_e, r, p, standardize;
-                                        c=c_state, a0=a1_init, predict_first=false)
+    loglik = T(_compute_dfm_loglikelihood(X, Λ, A, Sigma_eta, Sigma_e, r, p, standardize;
+                                          c=c_state, a0=a1_init, predict_first=false))
     _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
 
-    DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
-        static.eigenvalues, static.explained_variance, static.cumulative_variance,
+    DynamicFactorModel{T}(Matrix{T}(X), Matrix{T}(F), Matrix{T}(Λ), A, factor_residuals, Sigma_eta, Sigma_e,
+        Vector{T}(static.eigenvalues), Vector{T}(static.explained_variance),
+        Vector{T}(static.cumulative_variance),
         r, p, :two_step, standardize, true, 1, loglik)
 end
 
@@ -235,7 +237,7 @@ end
 
 """EM algorithm for maximum likelihood estimation."""
 function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
-    standardize::Bool=true, max_iter::Int=100, tol::Float64=1e-6, diagonal_idio::Bool=true
+    standardize::Bool=true, max_iter::Int=100, tol::Real=1e-6, diagonal_idio::Bool=true
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
@@ -260,7 +262,7 @@ function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
     P1_fixed = _compute_unconditional_covariance(T_init, Q_init, state_dim)
     a1_cur = _dfm_initial_state_mean(init.factors, r, p, standardize)
 
-    prev_loglik, converged, iter = -Inf, false, 0
+    prev_loglik, converged, iter = T(-Inf), false, 0
 
     for iteration in 1:max_iter
         iter = iteration
@@ -317,8 +319,8 @@ function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
     converged || _warn_nonconvergence("estimate_dynamic_factors", iter, max_iter; metric=loglik)
     _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
 
-    DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
-        full_λ, full_expl, full_cumul, r, p, :em, standardize, converged, iter, loglik)
+    DynamicFactorModel{T}(Matrix{T}(X), Matrix{T}(F), Matrix{T}(Λ), A, factor_residuals, Sigma_eta, Sigma_e,
+        full_λ, full_expl, full_cumul, r, p, :em, standardize, converged, iter, T(loglik))
 end
 
 # =============================================================================

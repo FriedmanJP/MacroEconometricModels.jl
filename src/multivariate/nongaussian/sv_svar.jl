@@ -63,6 +63,10 @@ Homoskedastic shocks (where `hetero[i] == false`) carry `NaN` SV entries:
 - `converged::Bool`, `iters::Int`, `message::String`
 - `varnames::Vector{String}` — variable labels
 - `shock_names::Vector{String}` — structural shock labels
+- `residuals::Matrix{T}` — reduced-form residuals `Uhat` (`T_eff × n`; empty for legacy constructors)
+- `shocks::Matrix{T}` — identified structural shocks `B⁻¹ Uhat` (`T_eff × n`; empty for legacy constructors)
+
+Exposes virtual property `.B0` (returning `r.B`) for parity with other `<: AbstractNonGaussianSVAR` results.
 """
 struct SVSVARResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR
     B::Matrix{T}
@@ -79,6 +83,39 @@ struct SVSVARResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR
     message::String
     varnames::Vector{String}
     shock_names::Vector{String}
+    residuals::Matrix{T}
+    shocks::Matrix{T}
+end
+
+function SVSVARResult{T}(B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
+                         converged, iters, message, varnames,
+                         shock_names) where {T<:AbstractFloat}
+    SVSVARResult{T}(B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
+                    converged, iters, message, varnames, shock_names,
+                    zeros(T, 0, 0), zeros(T, 0, 0))
+end
+
+SVSVARResult(B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
+             converged, iters, message, varnames, shock_names) =
+    SVSVARResult{eltype(B)}(B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
+                            converged, iters, message, varnames, shock_names)
+
+function Base.getproperty(r::SVSVARResult, s::Symbol)
+    s === :B0 && return getfield(r, :B)
+    return getfield(r, s)
+end
+
+Base.propertynames(::SVSVARResult, private::Bool=false) =
+    (fieldnames(SVSVARResult)..., :B0)
+
+@inline function _svsvar_Q(theta::AbstractVector, n::Int, neg_det::Bool)
+    Q = _givens_to_orthogonal(theta, n)
+    if neg_det
+        Tθ = eltype(Q)
+        S = Diagonal(Tθ[j < n ? one(Tθ) : -one(Tθ) for j in 1:n])
+        return Q * S
+    end
+    return Q
 end
 
 function Base.show(io::IO, r::SVSVARResult{T}) where {T}
@@ -373,10 +410,15 @@ function estimate_sv_svar(
     # Scales frozen at OLS-Cholesky L0 for the whole run (see header note);
     # only the rotation Q(θ) is EM-refined. theta persists across iterations.
     Lhat = copy(L0)
-    B = init === :haar ? Matrix{T}(L0 * Matrix{T}(generate_Q(n; rng=rng))) : copy(L0)
-    theta = init === :haar ?
-        Vector{T}(_orthogonal_to_givens(Matrix{T}(Lhat \ B), n)) :
+    Q_init = init === :haar ? Matrix{T}(generate_Q(n; rng=rng)) : Matrix{T}(I, n, n)
+    neg_det = det(Q_init) < zero(T)
+    B = Matrix{T}(L0 * Q_init)
+    theta = if init === :haar
+        Q_so = neg_det ? Matrix{T}(Q_init * Diagonal(T[j < n ? one(T) : -one(T) for j in 1:n])) : Q_init
+        Vector{T}(_orthogonal_to_givens(Q_so, n))
+    else
         zeros(T, n * (n - 1) ÷ 2)
+    end
     phi = fill(T(phi_init), n)
     sdv = fill(T(s_init), n)
     mu = -sdv .^ 2 ./ (2 * (1 .- phi .^ 2))
@@ -403,9 +445,9 @@ function estimate_sv_svar(
         gibbs_burn, gibbs_draws, rng)
     Zt0 = Matrix{T}((Lhat \ Uhat')')
     theta = _svsvar_grid_start(Zt0, Einv, theta, theta_grid)
-    B = Matrix{T}(Lhat * _givens_to_orthogonal(theta, n))
+    B = Matrix{T}(Lhat * _svsvar_Q(theta, n, neg_det))
 
-    Qprev = Matrix{T}(_givens_to_orthogonal(theta, n))
+    Qprev = Matrix{T}(_svsvar_Q(theta, n, neg_det))
     for iter in 1:max_iter
         oldphi = copy(phi)
         oldsdv = copy(sdv)
@@ -454,7 +496,7 @@ function estimate_sv_svar(
         # ---- M-step (c): rotation with frozen scales (GEM) ----
         Zt = Matrix{T}((Lhat \ Uhat')')
         theta = _svsvar_rotation_step(Zt, Einv, theta, b_iter)
-        B = Matrix{T}(Lhat * _givens_to_orthogonal(theta, n))
+        B = Matrix{T}(Lhat * _svsvar_Q(theta, n, neg_det))
         # ---- Q-function value (up to additive constants) ----
         Eps2 = Matrix{T}((B \ Uhat')')
         qval = -Te * first(logabsdet(B)) - T(0.5) * sum(Einv .* Eps2 .^ 2)
@@ -476,7 +518,7 @@ function estimate_sv_svar(
         end
         push!(loglik, qval)
         iters = iter
-        Qnow = Matrix{T}(_givens_to_orthogonal(theta, n))
+        Qnow = Matrix{T}(_svsvar_Q(theta, n, neg_det))
         dphi = maximum(abs.(phi .- oldphi))
         dsdv = maximum(abs.(sdv .- oldsdv) ./ max.(abs.(oldsdv), T(1e-6)))
         dQ = maximum(abs.(Qnow .- Qprev))
@@ -509,25 +551,30 @@ function estimate_sv_svar(
     else
         "reached max_iter=$max_iter"
     end
+    shocks_out = Matrix{T}((B \ Uhat')')
     return SVSVARResult{T}(
         B, A, cvec, mus, rhos, sigs, het, Hout, loglik,
         converged, iters, message, vnames, snames,
+        Matrix{T}(Uhat), shocks_out,
     )
 end
 
 function _signed_perm_result(result::SVSVARResult{T}, perm::Vector{Int}, signs::Vector{Int};
                              shock_names::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    n = size(result.B, 2)
     B_new = _col_signed(result.B, perm, signs)
     mus_new = result.mus[perm]
     rhos_new = result.rhos[perm]
     sigmas_new = result.sigmas[perm]
     hetero_new = result.hetero[perm]
     H_new = Matrix{T}(result.H_smooth[:, perm])
+    shocks_new = size(result.shocks, 2) == n ? _col_signed(result.shocks, perm, signs) : copy(result.shocks)
     names_new = shock_names === nothing ? result.shock_names[perm] : Vector{String}(shock_names)
     SVSVARResult{T}(
         B_new, result.A, result.c, mus_new, rhos_new, sigmas_new,
         hetero_new, H_new, result.loglik, result.converged, result.iters,
         result.message, result.varnames, names_new,
+        copy(result.residuals), shocks_new,
     )
 end
 

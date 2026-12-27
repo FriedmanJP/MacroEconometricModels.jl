@@ -165,13 +165,23 @@ entry per partial sum, so an asymmetric regressor yields both `θ⁺_j` (label
 long_run(m::NARDLModel) = long_run(m.ardl)
 
 """
-    test_bounds(m::NARDLModel) -> ARDLBoundsTest
+    test_bounds(m::NARDLModel; case=m.bounds.case, alpha=m.bounds.level,
+                cv_source=m.bounds.cv_source) -> ARDLBoundsTest
 
-The cached Pesaran–Shin–Smith bounds test on the enlarged NARDL specification. The
-regressor count `k` counts each partial sum separately (an asymmetric regressor
-contributes 2), so the tabulated I(0)/I(1) bounds are read at the enlarged `k`.
+Pesaran–Shin–Smith (2001) or Narayan (2005) bounds test on the enlarged NARDL
+specification. Returns the cached `m.bounds` when called with matching defaults,
+otherwise delegates to `test_bounds(m.ardl; case=case, alpha=alpha, cv_source=cv_source)`
+(EMP-065). The regressor count `k` counts each partial sum separately (an asymmetric
+regressor contributes 2), so the tabulated I(0)/I(1) bounds are read at the enlarged `k`.
 """
-test_bounds(m::NARDLModel) = m.bounds
+function test_bounds(m::NARDLModel; case::Int=m.bounds.case,
+                     alpha::Real=m.bounds.level,
+                     cv_source::Symbol=m.bounds.cv_source)
+    if case == m.bounds.case && isapprox(alpha, m.bounds.level) && cv_source === m.bounds.cv_source
+        return m.bounds
+    end
+    return test_bounds(m.ardl; case=case, alpha=alpha, cv_source=cv_source)
+end
 
 # =============================================================================
 # Symmetry Wald tests

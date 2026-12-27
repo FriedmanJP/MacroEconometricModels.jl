@@ -93,11 +93,28 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     end
 
     @testset "show method" begin
-        result = gh_C
-        io = IOBuffer()
-        show(io, result)
-        output = String(take!(io))
-        @test occursin("Gregory-Hansen", output)
+        # EMP-144: display actual stored model labels (:const, :const_trend, :regime_shift)
+        s_c = sprint(show, gh_C)
+        @test occursin("Gregory-Hansen", s_c)
+        @test occursin("C (level shift)", s_c)
+        @test !occursin("C/S (regime shift)", s_c)
+
+        gh_CT = test_gregory_hansen(Y; trend=:const_trend)
+        s_ct = sprint(show, gh_CT)
+        @test occursin("C/T (level + trend shift)", s_ct)
+        @test !occursin("C/S (regime shift)", s_ct)
+
+        gh_CS = test_gregory_hansen(Y; trend=:regime_shift)
+        s_cs = sprint(show, gh_CS)
+        @test occursin("C/S (regime shift)", s_cs)
+
+        for (sym, lbl) in ((:C, "C (level shift)"), (:CT, "C/T (level + trend shift)"),
+                           (:CS, "C/S (regime shift)"), (:regime_trend, "C/S/T (regime shift with trend)"))
+            r_sym = GregoryHansenResult{Float64}(-5.0, 0.04, -5.0, 0.04, -40.0, 0.04,
+                                                 50, 50, 50, sym, 1,
+                                                 gh_C.adf_critical_values, gh_C.za_critical_values, 100)
+            @test occursin(lbl, sprint(show, r_sym))
+        end
     end
 
     @testset "TC-C06 & M-02: Z_t scale invariance, exact formula & lag criteria" begin
@@ -115,6 +132,17 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
                 @test r_lo.za_statistic ≈ r_hi.za_statistic atol=1e-7
             end
         end
+
+        # EMP-140/149: 1e12 scale invariance and exact-cointegration zero-residual identity
+        r_big = test_gregory_hansen(1e12 .* Y; trend=:const, lags=:aic)
+        @test r_big.adf_break == gh_C.adf_break
+        @test r_big.adf_statistic ≈ gh_C.adf_statistic atol=1e-7
+        @test r_big.zt_statistic ≈ gh_C.zt_statistic atol=1e-7
+        r_exact = test_gregory_hansen(hcat(x, x); trend=:const, lags=0)
+        @test r_exact.adf_statistic == -Inf
+        @test r_exact.adf_pvalue == 0.0
+        @test r_exact.zt_statistic == -Inf
+        @test r_exact.za_statistic == -Inf
 
         # Independent hand-recomputation of _gh_pp_on_residuals (exact Phillips 1987 / GH 1996 Z_t)
         u_test = randn(Random.Xoshiro(99006), 120)

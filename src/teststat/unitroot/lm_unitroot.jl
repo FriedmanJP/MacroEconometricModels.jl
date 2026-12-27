@@ -72,6 +72,20 @@ function test_lm_unitroot(y::AbstractVector{T};
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "lm_unitroot_test")
 
+    if breaks >= 1
+        start_idx = max(2, ceil(Int, trim * n))
+        end_idx = min(n - 1, floor(Int, (1 - trim) * n))
+        if breaks == 1
+            start_idx <= end_idx || throw(ArgumentError(
+                "trim=$trim leaves no valid break dates for n=$n and breaks=1 (start_idx=$start_idx > end_idx=$end_idx)"))
+        else
+            min_gap = max(2, ceil(Int, trim * n))
+            (start_idx + min_gap <= end_idx) || throw(ArgumentError(
+                "trim=$trim leaves no valid break pairs (tb1, tb2) for n=$n and breaks=2 " *
+                "((breaks + 1) * trim = $(3 * trim); require start_idx + min_gap = $(start_idx + min_gap) <= end_idx = $end_idx)"))
+        end
+    end
+
     if lags isa Symbol
         lags ∈ (:aic, :bic, :hqic) ||
             throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
@@ -199,14 +213,8 @@ function _lm_second_stage(S::AbstractVector{T}, dZ::AbstractMatrix{T},
             X_ic = _lm_build_second_stage_X(S, dS, dZ, n, p, max_p)
             k_params = size(X_ic, 2)
             nobs_ic <= k_params && continue
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B = F \ Y_ic
-            resid_vec = Y_ic .- X_ic * B
-            ssr = dot(resid_vec, resid_vec)
-            ssr > zero(T) || continue
-            log_ssr = log(ssr / T(nobs_ic))
+            log_ssr = _equilibrated_qr_log_sigma2(X_ic, Y_ic)
+            log_ssr === nothing && continue
             ic = if lags_spec === :aic
                 log_ssr + T(2) * T(k_params) / T(nobs_ic)
             elseif lags_spec === :bic
@@ -230,21 +238,7 @@ function _lm_second_stage(S::AbstractVector{T}, dZ::AbstractMatrix{T},
     k_params = size(X, 2)
     dof = nobs - k_params
     dof < 1 && return (T(Inf), best_p)
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
-    B = F \ Y
-    resid_vec = Y .- X * B
-    sigma2 = dot(resid_vec, resid_vec) / T(dof)
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return (T(Inf), best_p)
-    end
-    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
-    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    stat = _equilibrated_qr_tstat(X, Y, 1; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(Inf))
     return stat, best_p
 end
 

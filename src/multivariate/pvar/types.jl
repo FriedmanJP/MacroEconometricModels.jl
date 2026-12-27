@@ -59,6 +59,7 @@ re-estimation.
 - `boot_upper::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF upper confidence bounds (also a constructor keyword)
 - `boot_draws::Union{Nothing,Array{T,4}}=nothing` — optional cached bootstrap IRF draws (also a constructor keyword)
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels (also a constructor keyword)
+- `active_groups::Vector{Int}` — 1-based group indices in `data` corresponding to the surviving groups retained during estimation (length == `n_groups`)
 - `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also a constructor keyword)
 
 # References
@@ -118,6 +119,7 @@ struct PVARModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     boot_upper::Union{Nothing,Array{T,3}}
     boot_draws::Union{Nothing,Array{T,4}}
     dates::Union{Nothing,Vector{String}}
+    active_groups::Vector{Int}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -128,13 +130,53 @@ PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_n
              weighting_matrix, n_instruments, data, coef_vcov;
              weighting_matrices::Vector{Matrix{T}}=Matrix{T}[],
              boot_irf=nothing, boot_lower=nothing, boot_upper=nothing, boot_draws=nothing,
-             dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+             dates=nothing, active_groups::Vector{Int}=collect(1:n_groups),
+             manifest=nothing) where {T<:AbstractFloat} =
     PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
                  exog_names, method, transformation, steps, system_constant, min_lag_endo,
                  max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
                  n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
                  weighting_matrix, n_instruments, data, coef_vcov, weighting_matrices,
-                 boot_irf, boot_lower, boot_upper, boot_draws, dates, manifest)
+                 boot_irf, boot_lower, boot_upper, boot_draws, dates, active_groups, manifest)
+
+PVARModel(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+          exog_names, method, transformation, steps, system_constant, min_lag_endo,
+          max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+          n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+          weighting_matrix, n_instruments, data, coef_vcov; kwargs...) =
+    PVARModel{eltype(Phi)}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+                           exog_names, method, transformation, steps, system_constant, min_lag_endo,
+                           max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+                           n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+                           weighting_matrix, n_instruments, data, coef_vcov; kwargs...)
+
+PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+             exog_names, method, transformation, steps, system_constant, min_lag_endo,
+             max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+             n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+             weighting_matrix, n_instruments, data, coef_vcov, weighting_matrices,
+             boot_irf, boot_lower, boot_upper, boot_draws, dates,
+             manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+                 exog_names, method, transformation, steps, system_constant, min_lag_endo,
+                 max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+                 n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+                 weighting_matrix, n_instruments, data, coef_vcov, weighting_matrices,
+                 boot_irf, boot_lower, boot_upper, boot_draws, dates, collect(1:n_groups), manifest)
+
+PVARModel(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+          exog_names, method, transformation, steps, system_constant, min_lag_endo,
+          max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+          n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+          weighting_matrix, n_instruments, data, coef_vcov, weighting_matrices,
+          boot_irf, boot_lower, boot_upper, boot_draws, dates,
+          manifest::Union{ReproManifest,Nothing}) =
+    PVARModel{eltype(Phi)}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
+                           exog_names, method, transformation, steps, system_constant, min_lag_endo,
+                           max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
+                           n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
+                           weighting_matrix, n_instruments, data, coef_vcov, weighting_matrices,
+                           boot_irf, boot_lower, boot_upper, boot_draws, dates, manifest)
 
 # StatsAPI interface
 StatsAPI.coef(m::PVARModel) = vec(m.Phi)

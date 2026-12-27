@@ -977,9 +977,19 @@ function StatsAPI.predict(m::Union{PoissonModel{T},NegBinModel{T}}, Xnew::Abstra
         throw(ArgumentError("Xnew must have $(length(m.beta)) columns (got $(size(Xn, 2)))"))
     offset === nothing || exposure === nothing ||
         throw(ArgumentError("supply at most one of `offset` and `exposure`"))
-    off = exposure !== nothing ? log.(Vector{T}(exposure)) :
-          offset !== nothing ? Vector{T}(offset) : zeros(T, size(Xn, 1))
-    length(off) == size(Xn, 1) || throw(ArgumentError("offset/exposure must have length $(size(Xn, 1))"))
+    off = if exposure !== nothing
+        exp_v = Vector{T}(exposure)
+        length(exp_v) == size(Xn, 1) || throw(ArgumentError("offset/exposure must have length $(size(Xn, 1))"))
+        all(x -> isfinite(x) && x > zero(T), exp_v) ||
+            throw(ArgumentError("exposure must contain only strictly positive finite values"))
+        log.(exp_v)
+    elseif offset !== nothing
+        o = Vector{T}(offset)
+        length(o) == size(Xn, 1) || throw(ArgumentError("offset/exposure must have length $(size(Xn, 1))"))
+        o
+    else
+        zeros(T, size(Xn, 1))
+    end
     exp.(Xn * m.beta .+ off)
 end
 

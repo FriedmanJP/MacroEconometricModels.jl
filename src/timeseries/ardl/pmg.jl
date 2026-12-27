@@ -324,7 +324,7 @@ function _estimate_pmg_core(ys::Vector{Vector{T}}, Xs::Vector{Matrix{T}},
         return _pmg_mean_group(ys, Xs, dys, ylags, Xlags, Ws, srnames, Ti,
                                yname, xnames, p, q, trend)
     elseif method === :dfe
-        return _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti, yname, xnames, p, q)
+        return _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti, yname, xnames, p, q, trend)
     else
         return _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti, yname, xnames,
                               p, q, max_iter, tol)
@@ -499,14 +499,17 @@ end
 # =============================================================================
 
 function _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti,
-                  yname::String, xnames::Vector{String}, p::Int, q::Int)
+                  yname::String, xnames::Vector{String}, p::Int, q::Int,
+                  trend::Symbol=:constant)
     T = eltype(dys[1])
     N = length(dys)
     k = length(xnames)
     m_sr = size(Ws[1], 2)
 
-    # Stack the pooled EC regression: Δy on [y_{-1}  x_{-1}  short-run], unit FE.
-    #   linear form: Δy = φ y_{-1} + β' x_{-1} + γ' W + α_i ,  θ = −β/φ.
+    # Stack the pooled EC regression: Δy on [y_{-1}  x_{-1}  short-run], with unit FE
+    # only when trend != :none (EMP-068).
+    #   linear form: Δy = φ y_{-1} + β' x_{-1} + γ' W (+ α_i) ,  θ = −β/φ.
+    use_fe = (trend !== :none)
     dy_all = vcat(dys...)
     # Design excluding the deterministic intercept (absorbed by unit FE); keep a
     # trend column if present. Column 1 = y_{-1}; cols 2..k+1 = x_{-1}; then short-run
@@ -526,23 +529,26 @@ function _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti,
     n = size(Z_all, 1)
     kk = size(Z_all, 2)
 
-    # Within (unit) demeaning to absorb α_i.
+    # Within (unit) demeaning to absorb α_i when trend is :constant or :trend.
     Zw = copy(Z_all); yw = copy(dy_all)
-    row = 0
-    for i in 1:N
-        rng = (row + 1):(row + Ti[i])
-        yw[rng] .-= mean(@view yw[rng])
-        for c in 1:kk
-            Zw[rng, c] .-= mean(@view Zw[rng, c])
+    if use_fe
+        row = 0
+        for i in 1:N
+            rng = (row + 1):(row + Ti[i])
+            yw[rng] .-= mean(@view yw[rng])
+            for c in 1:kk
+                Zw[rng, c] .-= mean(@view Zw[rng, c])
+            end
+            row += Ti[i]
         end
-        row += Ti[i]
     end
+    n_absorbed = use_fe ? N : 0
 
     ZtZinv = Matrix{T}(robust_inv(Symmetric(Zw' * Zw)))
     b = ZtZinv * (Zw' * yw)
     resid = yw .- Zw * b
     # Cluster-robust (by unit) vcov via the existing panel machinery.
-    Vc = _panel_cluster_vcov(Zw, resid, ZtZinv, grp; n_absorbed=N)
+    Vc = _panel_cluster_vcov(Zw, resid, ZtZinv, grp; n_absorbed=n_absorbed)
 
     phi = b[1]
     beta = b[2:(k+1)]
@@ -567,7 +573,7 @@ function _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti,
     # Short-run block: keep the pooled slopes (common across units for DFE).
     sr = sr_kept
     sr_se = sqrt.(max.(diag(Vc)[(k+2):end], zero(T)))
-    sigma2 = dot(resid, resid) / T(max(n - kk - N, 1))
+    sigma2 = dot(resid, resid) / T(max(n - kk - n_absorbed, 1))
     sigma2_ml = dot(resid, resid) / T(n)
     sigma2_i = fill(sigma2, N)
     loglik = -T(n) / 2 * (log(2 * T(π)) + log(max(sigma2_ml, floatmin(T))) + one(T))
@@ -645,8 +651,16 @@ function StatsAPI.dof(m::PMGModel)
         return k + m.N * (1 + m_sr)
     elseif m.method === :mg
         return m.N * (k + 1 + m_sr)
-    else # :dfe (common θ, φ, short-run slopes + N absorbed unit intercepts)
-        return k + 1 + m_sr + m.N
+    else # :dfe (common θ, φ, short-run slopes + N absorbed unit intercepts when FE applied)
+        kk = k + 1 + m_sr
+        n = sum(m.T_i)
+        n_abs = m.N
+        if !isempty(m.sigma2_i) && m.sigma2_i[1] > zero(m.sigma2_i[1]) && n > kk + m.N
+            s2_ml = exp(-2.0 * Float64(m.loglik) / n - log(2π) - 1.0)
+            df_est = n * s2_ml / Float64(m.sigma2_i[1])
+            n_abs = abs(df_est - (n - kk)) < abs(df_est - (n - kk - m.N)) ? 0 : m.N
+        end
+        return kk + n_abs
     end
 end
 StatsAPI.dof_residual(m::PMGModel) = max(StatsAPI.nobs(m) - StatsAPI.dof(m), 1)

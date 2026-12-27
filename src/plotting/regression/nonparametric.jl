@@ -39,7 +39,7 @@ end
 Plot the kernel density estimate as a curve over the grid.
 """
 function plot_result(r::KernelDensity{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("kde")
     rows = Vector{Pair{String,String}}[]
     for i in eachindex(r.x)
@@ -97,7 +97,7 @@ end
 Plot the scatter of `(x, y)` with the LOWESS smoother line.
 """
 function plot_result(r::LowessFit{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("lowess")
     scatter_json = _np_scatter_json(r.x, r.ydata, "Data")
     groups = _series_json(["Data"], [_PLOT_SERIES[1]])

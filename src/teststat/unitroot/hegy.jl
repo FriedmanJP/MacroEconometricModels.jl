@@ -229,22 +229,21 @@ function test_hegy(y::AbstractVector{T};
         (lags == :auto || lags == :aic || lags == :bic) ||
             throw(ArgumentError("lags must be an Int, :auto, :aic, or :bic"))
         common_start = s + max_p + 1
-        best_ic = T(Inf); best_p = 0
+        best_ic = T(Inf); best_p = 0; found_ic = false
         for p in 0:max_p
             f = _fit(p, common_start)
             k = size(f.X, 2)
             f.nrow <= k && continue
-            beta = _singular_guard(() -> f.X \ f.Y, f.X, "hegy_test",
-                                   "design matrix is singular in HEGY lag selection")
-            resid = f.Y - f.X * beta
-            ssr = sum(resid .^ 2)
-            ssr > zero(T) || continue
-            ic = lags == :bic ? f.nrow * log(ssr / f.nrow) + log(f.nrow) * k :
-                                f.nrow * log(ssr / f.nrow) + 2 * k
+            log_ssr = _equilibrated_qr_log_sigma2(f.X, f.Y)
+            log_ssr === nothing && continue
+            ic = lags == :bic ? T(f.nrow) * log_ssr + log(T(f.nrow)) * T(k) :
+                                T(f.nrow) * log_ssr + T(2) * T(k)
             if ic < best_ic
-                best_ic = ic; best_p = p
+                best_ic = ic; best_p = p; found_ic = true
             end
         end
+        found_ic || throw(SingularSystemError(
+            "hegy_test: design matrix is singular in HEGY lag selection"; cond=Inf))
         p_final = best_p
     else
         p_final = lags

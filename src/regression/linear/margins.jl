@@ -146,7 +146,7 @@ Shared implementation for computing marginal effects from binary response models
 - `m` — LogitModel or ProbitModel
 - `link::Symbol` — :logit or :probit
 - `type::Symbol` — :ame (average), :mem (at-mean), :mer (at-representative)
-- `at::Union{Nothing,Dict}` — evaluation points for :mer (Dict mapping column index to value)
+- `at::Union{Nothing,AbstractDict}` — evaluation points for :mer (Dict mapping column index, `String`, or `Symbol` to value)
 - `conf_level::Real` — confidence level for CIs
 
 # Formulas
@@ -164,7 +164,7 @@ The intercept column (all ones) has no marginal effect: its entries are NaN.
 Delta method: Var(ME) = G' Var(beta) G where G = d(marginal effect)/d(beta).
 """
 function _marginal_effects_impl(m, link::Symbol, type::Symbol,
-                                 at::Union{Nothing,Dict}, conf_level::Real)
+                                 at::Union{Nothing,AbstractDict}, conf_level::Real)
     T = eltype(m.beta)
     X = m.X
     beta = m.beta
@@ -233,8 +233,19 @@ function _marginal_effects_impl(m, link::Symbol, type::Symbol,
 
         # Start with sample mean, then override specified values
         x_0 = vec(mean(X, dims=1))
-        for (col_idx, val) in at
-            1 <= col_idx <= k || throw(ArgumentError("at key $col_idx out of range [1, $k]"))
+        for (key, val) in at
+            col_idx = if key isa Integer
+                1 <= key <= k || throw(ArgumentError("at key $key out of range [1, $k]"))
+                Int(key)
+            elseif key isa AbstractString || key isa Symbol
+                idx = findfirst(==(string(key)), m.varnames)
+                idx === nothing && throw(ArgumentError(
+                    "Variable '$key' not found in model varnames $(m.varnames)"))
+                idx
+            else
+                throw(ArgumentError(
+                    "at keys must be Integer, String, or Symbol; got $(typeof(key))"))
+            end
             x_0[col_idx] = T(val)
         end
 
@@ -303,7 +314,7 @@ The intercept column has no marginal effect: its entries are `NaN`.
 # Arguments
 - `m::LogitModel{T}` — estimated logit model
 - `type::Symbol` — :ame (default), :mem, or :mer
-- `at::Union{Nothing,Dict}` — for :mer, Dict mapping column index => value
+- `at::Union{Nothing,AbstractDict}` — for :mer, Dict mapping column index, variable name `String`, or `Symbol` => value
 - `conf_level::Real` — confidence level (default `0.90`, `DEFAULT_CI_MICRO`)
 
 # Returns
@@ -323,7 +334,7 @@ me_mer = marginal_effects(m; type=:mer, at=Dict(2=>0.0))  # MER at x2=0
 """
 function marginal_effects(m::LogitModel{T};
                           type::Symbol=:ame,
-                          at::Union{Nothing,Dict}=nothing,
+                          at::Union{Nothing,AbstractDict}=nothing,
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _marginal_effects_impl(m, :logit, type, at, _validate_conf_level(conf_level))
 end
@@ -347,7 +358,7 @@ The intercept column has no marginal effect: its entries are `NaN`.
 # Arguments
 - `m::ProbitModel{T}` — estimated probit model
 - `type::Symbol` — :ame (default), :mem, or :mer
-- `at::Union{Nothing,Dict}` — for :mer, Dict mapping column index => value
+- `at::Union{Nothing,AbstractDict}` — for :mer, Dict mapping column index, variable name `String`, or `Symbol` => value
 - `conf_level::Real` — confidence level (default `0.90`, `DEFAULT_CI_MICRO`)
 
 # Returns
@@ -366,7 +377,7 @@ me_mer = marginal_effects(m; type=:mer, at=Dict(2=>0.0))  # MER at x2=0
 """
 function marginal_effects(m::ProbitModel{T};
                           type::Symbol=:ame,
-                          at::Union{Nothing,Dict}=nothing,
+                          at::Union{Nothing,AbstractDict}=nothing,
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _marginal_effects_impl(m, :probit, type, at, _validate_conf_level(conf_level))
 end

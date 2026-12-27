@@ -43,7 +43,10 @@ function test_arch_lm(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
     n < 2 * q + 2 && throw(ArgumentError(
         "Need at least 2q + 2 = $(2 * q + 2) observations for ARCH-LM($q) (got n=$n; n_eff = n - q must exceed q + 1)"))
 
-    eps_sq = (y .- mean(y)) .^ 2
+    u = y .- mean(y)
+    su = maximum(abs, u)
+    su <= floatmin(T) && return (statistic=zero(T), pvalue=one(T), q=q)
+    eps_sq = (u ./ su) .^ 2
     _arch_lm_core(eps_sq, q)
 end
 
@@ -53,7 +56,11 @@ function test_arch_lm(m::AbstractVolatilityModel, q::Int=5)
     n = length(m.standardized_residuals)
     n < 2 * q + 2 && throw(ArgumentError(
         "Need at least 2q + 2 = $(2 * q + 2) observations for ARCH-LM($q) (got n=$n; n_eff = n - q must exceed q + 1)"))
-    _arch_lm_core(m.standardized_residuals .^ 2, q)
+    sr = m.standardized_residuals
+    T = eltype(sr)
+    s = maximum(abs, sr)
+    s <= floatmin(T) && return (statistic=zero(T), pvalue=one(T), q=q)
+    _arch_lm_core((sr ./ s) .^ 2, q)
 end
 
 function _arch_lm_core(eps_sq::Vector{T}, q::Int) where {T}
@@ -123,10 +130,15 @@ function test_ljung_box_squared(z::AbstractVector{T}; lags::Int=10) where {T<:Ab
     n = length(z)
     n < lags + 2 && throw(ArgumentError("Need at least lags+2 observations"))
 
-    z_sq = z .^ 2
+    # Rescale before squaring so Var(z²) ~ 2·std(z)⁴ never underflows/overflows (e.g. std = 5e-5).
+    s = maximum(abs, z)
+    s <= floatmin(T) && return (statistic=zero(T), pvalue=one(T), lags=lags)
+    z_scaled = z ./ s
+    z_sq = z_scaled .^ 2
     z_sq_centered = z_sq .- mean(z_sq)
+    maximum(abs, z_sq_centered) <= T(100) * eps(T) && return (statistic=zero(T), pvalue=one(T), lags=lags)
     gamma0 = sum(abs2, z_sq_centered) / n
-    gamma0 <= eps(T) && return (statistic=zero(T), pvalue=one(T), lags=lags)
+    gamma0 <= zero(T) && return (statistic=zero(T), pvalue=one(T), lags=lags)
 
     Q = zero(T)
     for k in 1:lags

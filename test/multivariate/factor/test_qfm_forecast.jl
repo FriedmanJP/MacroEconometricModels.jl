@@ -442,4 +442,22 @@ const M_QF = MacroEconometricModels
         @test gar_emp isa GrowthAtRiskResult && gar_skt isa GrowthAtRiskResult
         @test isfinite(M_QF._skewt_logpdf(0.1, 0.0, 1.0, -0.5, 5.0))
     end
+
+    @testset "EMP-108: _empirical_cdf monotone rearrangement on crossing quantiles" begin
+        taus = [0.05, 0.25, 0.50, 0.75, 0.95]
+        q_cross = [1.0, -0.5, 0.0, 0.8, 1.5]
+        # After CFG rearrangement: q_sorted = [-0.5, 0.0, 0.8, 1.0, 1.5], so y=0.2 lies in [0.0, 0.8]
+        # -> linear interpolation gives 0.25 + (0.2 / 0.8) * 0.25 = 0.3125 (NOT 0.0250!).
+        p_mid = M_QF._empirical_cdf(taus, q_cross, 0.2)
+        @test isapprox(p_mid, 0.3125; atol=1e-12)
+        # Unsorted taus also handled cleanly
+        perm = [4, 2, 5, 1, 3]
+        @test isapprox(M_QF._empirical_cdf(taus[perm], q_cross, 0.2), 0.3125; atol=1e-12)
+        # Strictly non-decreasing across a full grid of evaluation points
+        ys = collect(range(-1.0, 2.0; length=31))
+        ps = [M_QF._empirical_cdf(taus, q_cross, y) for y in ys]
+        @test all(diff(ps) .>= -1e-14)
+        # Tied quantiles return midpoint probability across tied cluster
+        @test isapprox(M_QF._empirical_cdf(taus, [-1.0, 0.0, 0.0, 0.0, 1.0], 0.0), 0.50; atol=1e-12)
+    end
 end

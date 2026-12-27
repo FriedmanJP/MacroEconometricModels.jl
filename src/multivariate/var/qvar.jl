@@ -567,7 +567,7 @@ function _qvar_bracketing_taus(taus::Vector{T}, targets::Vector{T}) where {T<:Ab
     return sort!(unique!(needed))
 end
 
-"""Analytical recursive QIRF propagation across `tau_h` from baseline impact `baseline_tau` (`H × n × n_shocks`)."""
+"""Analytical recursive QIRF propagation along `tau_h` (`H × n × n_shocks`)."""
 function _qirf_analytical(qvar::QuantileVARModel{T}, H::Int, tau_h::Vector{T},
                           shock::Union{Int,Nothing}, shock_size::T,
                           baseline_tau::T=tau_h[1]) where {T<:AbstractFloat}
@@ -576,9 +576,9 @@ function _qirf_analytical(qvar::QuantileVARModel{T}, H::Int, tau_h::Vector{T},
     n_shocks = shock === nothing ? n : 1
     vals = zeros(T, H, n, n_shocks)
 
-    # Impact at h = 0 hits the baseline regime A₀(baseline_tau)⁻¹ δ, then propagates
-    # along the target quantile path tau_h[2:H] (reducing to exact linear VAR IRF when tau_h == baseline_tau).
-    A0_0, _ = _qvar_interp_params(qvar.A0_list, qvar.B_list, qvar.taus, baseline_tau)
+    # Impact at h = 0 uses the shock quantile A₀(tau_h[1])⁻¹ δ, then propagates
+    # along tau_h[2:H] (reducing to the exact linear VAR IRF when tau_h is constant).
+    A0_0, _ = _qvar_interp_params(qvar.A0_list, qvar.B_list, qvar.taus, tau_h[1])
     A0_0_inv = Matrix{T}(robust_inv(A0_0; silent=true))
     if shock === nothing
         @views vals[1, :, :] .= A0_0_inv .* shock_size
@@ -710,12 +710,12 @@ Compute Quantile Impulse Response Functions (QIRFs) from a [`QuantileVARModel`](
 over horizons ``h = 0, \\dots, H - 1`` (stored at indices ``1:H``).
 
 Under `method=:analytical`, propagates recursive structural impact
-``A_0(\\tau_0)^{-1} \\cdot \\delta`` through the quantile-specific reduced-form lag matrices
+``A_0(\\tau_1)^{-1} \\cdot \\delta`` (at `tau_profile[1]`) through the quantile-specific reduced-form lag matrices
 along `tau_profile`:
 
 ```math
-\\Theta_0 = A_0(\\tau_0)^{-1} D, \\qquad
-\\Theta_h = \\sum_{\\ell=1}^{\\min(p, h)} A_0(\\tau_h)^{-1} A_{\\ell}(\\tau_h) \\, \\Theta_{h-\\ell}
+\\Theta_0 = A_0(\\tau_1)^{-1} D, \\qquad
+\\Theta_h = \\sum_{\\ell=1}^{\\min(p, h)} A_0(\\tau_{h+1})^{-1} A_{\\ell}(\\tau_{h+1}) \\, \\Theta_{h-\\ell}
 ```
 
 where:

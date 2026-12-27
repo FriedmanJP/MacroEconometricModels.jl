@@ -63,6 +63,11 @@ function _coint_levels_resid(y::AbstractVector{T}, X::AbstractMatrix{T},
     n = length(y)
     D = _coint_deterministics(n, regression, T)
     Z = hcat(X, D)                                   # order irrelevant for residuals
+    ok, Zn, _ = _equilibrate_columns(Z)
+    if ok
+        beta_n = Zn \ y
+        return y .- Zn * beta_n
+    end
     beta = Z \ y
     return y .- Z * beta
 end
@@ -160,10 +165,15 @@ function test_engle_granger(y::AbstractVector{T}, X::AbstractMatrix{T};
     regression = _coint_regression(trend)
     resid_vec = _coint_levels_resid(y, X, regression)
 
+    N = k + 1
+    y_scale = regression === :none ? norm(y) : norm(y .- mean(y))
+    if y_scale > zero(T) && norm(resid_vec) <= T(100) * eps(T) * y_scale
+        return EngleGrangerResult(T(-Inf), zero(T), 0, regression, k, N, n)
+    end
+
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
     adf_stat, best_p = _gh_adf_on_residuals(resid_vec, n, max_p, lags, T)
 
-    N = k + 1
     pval = _mackinnon_coint_pvalue(adf_stat, regression, N)
 
     return EngleGrangerResult(adf_stat, pval, best_p, regression, k, N, n)

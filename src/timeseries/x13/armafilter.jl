@@ -27,19 +27,35 @@ function _x13_expand_arma_polynomial(ar::AbstractVector{Float64},
     p = length(ar); P = length(sar)
     p == 0 && P == 0 && return Float64[], Int[]
     maxlag_total = p + P * s
+    # Expand (1 - Σ φ_k B^k)(1 - Σ Φ_j B^{js}) from an immutable non-seasonal snapshot
+    # so updating lag js never feeds back into higher seasonal multiples (EMP-020).
+    base = zeros(Float64, p + 1)
+    base[1] = 1.0
+    @inbounds for k in 1:p
+        base[k + 1] = -ar[k]
+    end
     product = zeros(Float64, maxlag_total + 1)
-    product[1] = 1.0
-    for k in 1:p; product[k + 1] = -ar[k]; end
-    for j in 1:P
+    copyto!(product, 1, base, 1, p + 1)
+    @inbounds for j in 1:P
         lag = j * s
-        for i in (maxlag_total + 1):-1:1
-            i - lag >= 1 && (product[i] -= sar[j] * product[i - lag])
+        sar_j = sar[j]
+        for k in 0:p
+            product[lag + k + 1] -= sar_j * base[k + 1]
         end
     end
-    full_coeffs = Float64[]; full_lags = Int[]
-    for i in 2:(maxlag_total + 1)
-        if product[i] != 0.0
-            push!(full_coeffs, -product[i]); push!(full_lags, i - 1)
+    # Emit all structurally active lags implied by (p, P) so maxlag / na remain
+    # deterministic across parameter evaluations that pass through zero (EMP-021).
+    active = fill(false, maxlag_total)
+    @inbounds for j in 0:P, k in 0:p
+        (k == 0 && j == 0) && continue
+        active[k + j * s] = true
+    end
+    full_coeffs = Float64[]
+    full_lags = Int[]
+    @inbounds for lag in 1:maxlag_total
+        if active[lag]
+            push!(full_coeffs, -product[lag + 1])
+            push!(full_lags, lag)
         end
     end
     return full_coeffs, full_lags
@@ -141,6 +157,8 @@ function _x13_armafl!(y::AbstractVector{Float64},
             new_nelta = nelta - drop
             @inbounds for i in 1:new_nelta; data[i] = work[max_scaled + drop + i]; end
             nelta = new_nelta
+        else
+            return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
         end
     end
     na = nelta ÷ nc

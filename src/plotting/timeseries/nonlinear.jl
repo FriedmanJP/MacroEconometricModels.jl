@@ -260,3 +260,40 @@ function _plot_ms_probs(m::MSModel{T}, probs::Matrix{T}, kind::String;
     ttl = isempty(title) ? "$hdr — $kind Regime Probabilities ($K regimes)" : title
     _make_plot([panel]; title=ttl, ncols=1)
 end
+
+# =============================================================================
+# HansenLinearityTest & STARLinearityTest
+# =============================================================================
+
+"""
+    plot_result(r::HansenLinearityTest; alpha=0.05, title="", save_path=nothing)
+
+Plot Hansen (1996) threshold-linearity bootstrap p-values (`sup-LM` and `sup-Wald`)
+against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::HansenLinearityTest{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    labels = ["sup-LM", "sup-Wald"]
+    pvs = Float64[r.pvalue_lm, r.pvalue_wald]
+    sub = "sup-LM=$(_fmt(r.sup_lm; digits=3)), sup-Wald=$(_fmt(r.sup_wald; digits=3)), " *
+          "γ̂=$(_fmt(r.gamma_sup; digits=3)), reps=$(r.reps)"
+    _pvalue_bar_plot("hansenlin", labels, pvs, "Hansen Threshold Linearity Test", sub;
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::STARLinearityTest; alpha=0.05, title="", save_path=nothing)
+
+Plot Luukkonen–Saikkonen–Teräsvirta (1988) STAR linearity test p-values (`LM χ²` and
+`LM F`) against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::STARLinearityTest{T};
+                     alpha::Real=0.05, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    labels = ["LM χ²", "LM F"]
+    pvs = Float64[r.pvalue, r.fpvalue]
+    sub = "χ²=$(_fmt(r.stat; digits=3)), F=$(_fmt(r.fstat; digits=3)), df=$(r.df)"
+    _pvalue_bar_plot("starlin", labels, pvs, "STAR Linearity Test", sub;
+        title=title, save_path=save_path, alpha=alpha)
+end

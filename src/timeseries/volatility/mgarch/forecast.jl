@@ -166,3 +166,6 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
     end
     return MGARCHForecast{T}(Hf, h, m.kind, n, m.dates)
 end
+
+"""Forecast `h`-step-ahead conditional covariance matrices `H_{T+1:T+h}` (`n × n × h`)."""
+StatsAPI.predict(m::MGARCHModel, h::Int) = forecast(m, h).covariance

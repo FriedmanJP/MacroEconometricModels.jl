@@ -507,3 +507,35 @@ end
     # ADR-02: abstract fallback throws ArgumentError
     @test_throws ArgumentError StatsAPI.vcov(_DummyVolModel_W4())
 end
+
+@testset "EMP-050: Float32 GARCH stderror matches Float64 and rejects negative-var clamping" begin
+    rng = Xoshiro(5050)
+    y64 = dgp_garch_family(rng; kind=:garch, omega=0.05, alpha=0.10, beta=0.85, T=600).y
+    y32 = Float32.(y64)
+    m64 = estimate_garch(y64, 1, 1)
+    m32 = estimate_garch(y32, 1, 1)
+    @test m32 isa GARCHModel{Float32}
+    se64 = stderror(m64)
+    se32 = stderror(m32)
+    @test all(isfinite, se32)
+    @test all(se32 .> 0.0f0)
+    @test isapprox(Float64.(se32), se64; rtol=0.10)
+    se64_h = stderror(m64; cov_type=:hessian)
+    se32_h = stderror(m32; cov_type=:hessian)
+    @test all(isfinite, se32_h)
+    @test isapprox(Float64.(se32_h), se64_h; rtol=0.10)
+
+    # _vol_diag_se maps negative/non-finite variances to NaN while preserving exact PSD boundary zeros
+    V_neg = [1.0 0.0; 0.0 -0.25]
+    se_neg = MacroEconometricModels._vol_diag_se(V_neg)
+    @test se_neg[1] == 1.0
+    @test isnan(se_neg[2])
+    V_zero = [0.0 0.0; 0.0 4.0]
+    se_zero = MacroEconometricModels._vol_diag_se(V_zero)
+    @test se_zero[1] == 0.0
+    @test se_zero[2] == 2.0
+    V_nf = [NaN 0.0; 0.0 Inf]
+    se_nf = MacroEconometricModels._vol_diag_se(V_nf)
+    @test isnan(se_nf[1])
+    @test isnan(se_nf[2])
+end

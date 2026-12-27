@@ -93,20 +93,20 @@ end
 
 """
     plot_result(s::SignIdentifiedSet; var=nothing, shock=nothing,
-                quantiles=[0.16, 0.5, 0.84], ncols=0, title="", save_path=nothing,
-                view=:default, level=0.68)
+                quantiles=[0.16, 0.5, 0.84], share_y=:row, ncols=0, title="",
+                save_path=nothing, view=:fan, conf_level=DEFAULT_CI_MACRO)
 
-Draw the sign-/zero-restriction identified set. `view=:default` is the pointwise
+Draw the sign-/zero-restriction identified set. `view=:fan` (default) is the pointwise
 quantile fan (median line + nested envelope). `view=:joint` is the Inoue–Kilian
 joint band around the median-target IRF at credibility `conf_level` (default `0.68`,
 `DEFAULT_CI_MACRO`; legend/title say e.g. "68% joint", not a pointwise 16–84% fan).
 `view=:median_target` is the Fry–Pagan median-target rotation as a single line
-(no band). `var`/`shock` select one response/shock by `Int`, `Symbol`, or name; the
-accepted-draw count is in the title (C7).
+(no band). `var`/`shock` select one or more responses/shocks by `Integer`, `Symbol`,
+or name; the accepted-draw count is in the title (C7).
 """
 function plot_result(s::SignIdentifiedSet{T};
-                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
@@ -308,19 +308,17 @@ end
 # =============================================================================
 
 """
-    plot_result(r::AriasSVARResult; var=nothing, shock=nothing,
-                quantiles=[0.16, 0.5, 0.84], var_labels=nothing, shock_labels=nothing,
-                ncols=0, title="", save_path=nothing)
+    plot_result(r::BayesianSetIdentifiedSVAR; var=nothing, shock=nothing,
+                quantiles=[0.16, 0.5, 0.84], share_y=:row, ncols=0, title="",
+                save_path=nothing)
 
-Draw the Arias–Rubio-Ramírez–Waggoner (2018) identified set as a quantile fan per
-(response ← shock), built from the existing **weighted** helpers `irf_percentiles`
-(bands) and `irf_mean` (central line) — no quantile logic is re-implemented here (A5).
-Pass `var_labels=`/`shock_labels=` to override stored labels. `var`/`shock` select one
-response/shock by `Int`, `Symbol`, or name; the draw count is in the title (C7).
+Draw the Bayesian set-identified SVAR impulse-response quantile fan per
+(response ← shock) by delegating to `irf(r; quantiles=quantiles)`. `var`/`shock`
+select response(s)/shock(s) by `Integer`, `Symbol`, or name.
 """
 function plot_result(r::BayesianSetIdentifiedSVAR{T};
-                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -336,11 +334,12 @@ end
 
 Giacomini–Kitagawa robust band versus the Haar single-prior comparison band
 (not necessarily nested inside the robust region), with the midpoint of the
-set of posterior means as the central line.
+set of posterior means as the central line. Pass `var_labels` or `shock_labels`
+to override the stored variable and shock names.
 """
 function plot_result(r::RobustBayesResult{T};
-                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
@@ -420,8 +419,8 @@ function plot_result(r::RobustBayesResult{T};
 end
 
 function plot_result(r::AriasSVARResult{T};
-                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
@@ -505,8 +504,8 @@ per the result type). Zero reference line, integer horizon ticks (x from 0).
 Convergence is noted in the figure title.
 """
 function plot_result(r::UhligSVARResult{T};
-                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",

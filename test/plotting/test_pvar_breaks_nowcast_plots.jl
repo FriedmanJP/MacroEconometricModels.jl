@@ -84,7 +84,7 @@ end
             @test r.ci_type == :none
             f = fevd(mdl, 6)
             @test f isa FEVD
-            @test size(f.proportions) == (mdl.m, mdl.m, 7)
+            @test size(f.proportions) == (mdl.m, mdl.m, 6)
             # rows sum to 1 (proportions)
             @test all(isapprox.(sum(f.proportions[1, :, :], dims=1), 1; atol=1e-6))
             @test_throws ArgumentError irf(mdl, 6; method=:bad)

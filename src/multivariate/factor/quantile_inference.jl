@@ -121,7 +121,7 @@ function _qfm_ic_split_kwargs(kwargs)
     for (k, v) in kwargs
         if k === :threshold_scale || k === :warn_boundary
             ic_only[k] = v
-        elseif k === :se || k === :hac_bandwidth || k === :n_boot || k === :varnames
+        elseif k === :cov_type || k === :hac_bandwidth || k === :n_boot || k === :varnames
             est_only[k] = v
         else
             shared[k] = v

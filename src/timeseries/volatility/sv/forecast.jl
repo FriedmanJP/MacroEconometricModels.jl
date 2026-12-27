@@ -49,7 +49,7 @@ function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
                 scale_T = if has_nu
                     nu_s = m.nu_post[s]
                     a_lam = (nu_s + one(T)) / T(2)
-                    b_lam = (nu_s + y_last^2 * exp(-h_prev)) / T(2)
+                    b_lam = (max(nu_s - T(2), T(1e-4)) + y_last^2 * exp(-h_prev)) / T(2)
                     sqrt(rand(rng, Gamma(a_lam)) / b_lam)
                 else
                     one(T)
@@ -68,3 +68,6 @@ function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
 
     _build_volatility_forecast(paths, h, conf_level, :sv, m.dates)
 end
+
+"""Forecast `h`-step-ahead conditional variances from a fitted [`SVModel`](@ref)."""
+StatsAPI.predict(m::SVModel, h::Int; kwargs...) = forecast(m, h; kwargs...).forecast

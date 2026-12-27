@@ -33,12 +33,18 @@ end
 
 function _parse_date_period_num(dt, freq::Frequency)::Union{Int,Nothing}
     if dt isa Dates.Date || dt isa Dates.DateTime
-        y = Dates.year(dt)
-        m = Dates.month(dt)
+        d_dt = Dates.Date(dt)
+        y = Dates.year(d_dt)
+        m = Dates.month(d_dt)
         freq == Yearly && return y
         freq == SemiAnnual && return 2 * y + (cld(m, 6) - 1)
         freq == Quarterly && return 4 * y + (cld(m, 3) - 1)
         freq == Monthly && return 12 * y + (m - 1)
+        if freq == Weekly
+            monday = d_dt - Dates.Day(Dates.dayofweek(d_dt) - 1)
+            return div(Dates.value(monday) - 1, 7)
+        end
+        freq == Daily && return Dates.value(d_dt)
         return nothing
     elseif dt isa AbstractString
         s = strip(dt)
@@ -440,50 +446,56 @@ function _apply_tcode_panel_with_codes(d::PanelData{T}, tcodes::Vector{Int};
     end
 
     group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
+    orig_rows = Vector{Vector{Int}}(undef, d.n_groups)
     for g in 1:d.n_groups
+        rows_g = findall(==(g), d.group_id)
+        if length(rows_g) > 1 && !issorted(rows_g; by = i -> d.time_id[i])
+            sort!(rows_g; by = i -> d.time_id[i])
+        end
+        orig_rows[g] = rows_g
         gd = group_data(d, g)
         gd_t, _ = _apply_tcode_ts(gd, effective_tcodes; strict=true)
         group_datas[g] = gd_t
     end
 
+    # Assemble surviving rows; if input was unsorted, restore original input row order.
     total_rows = sum(nobs(gd) for gd in group_datas)
+    surv = Vector{Tuple{Int,Int,Int}}(undef, total_rows)
+    pos = 0
+    for g in 1:d.n_groups
+        gd = group_datas[g]
+        nr = nobs(gd)
+        rows_g = orig_rows[g]
+        lost = length(rows_g) - nr
+        @inbounds for j in 1:nr
+            pos += 1
+            surv[pos] = (rows_g[lost + j], g, j)
+        end
+    end
+    if !issorted(surv; by=first)
+        sort!(surv; by=first)
+    end
     new_data = Matrix{T}(undef, total_rows, n)
     new_group_id = Vector{Int}(undef, total_rows)
     new_time_id = Vector{Int}(undef, total_rows)
     new_time_labels = d.time_labels === nothing ? nothing :
         similar(d.time_labels, total_rows)
-
-    row = 1
-    for g in 1:d.n_groups
+    new_cohort_id = d.cohort_id === nothing ? nothing : Vector{Int}(undef, total_rows)
+    @inbounds for r in 1:total_rows
+        orig_i, g, j = surv[r]
         gd = group_datas[g]
-        nr = nobs(gd)
-        new_data[row:row+nr-1, :] = gd.data
-        new_group_id[row:row+nr-1] .= g
-        new_time_id[row:row+nr-1] = gd.time_index
+        new_data[r, :] = @view gd.data[j, :]
+        new_group_id[r] = g
+        new_time_id[r] = gd.time_index[j]
         if new_time_labels !== nothing
-            new_time_labels[row:row+nr-1] = gd.dates
+            new_time_labels[r] = gd.dates[j]
         end
-        row += nr
+        if new_cohort_id !== nothing
+            new_cohort_id[r] = d.cohort_id[orig_i]
+        end
     end
 
     balanced = _panel_is_balanced(new_group_id, new_time_id, d.n_groups)
-
-    new_cohort_id = if d.cohort_id !== nothing
-        group_cohort = Dict{Int,Int}()
-        for i in 1:d.T_obs
-            group_cohort[d.group_id[i]] = d.cohort_id[i]
-        end
-        cid = Vector{Int}(undef, total_rows)
-        r = 1
-        for g in 1:d.n_groups
-            nr = nobs(group_datas[g])
-            cid[r:r+nr-1] .= group_cohort[g]
-            r += nr
-        end
-        cid
-    else
-        nothing
-    end
 
     new_vd = _record_tcode_vardesc(d.vardesc, d.varnames, tcodes, effective_tcodes)
     pd = PanelData{T}(new_data, copy(d.varnames), d.frequency, ones(Int, n),
@@ -767,7 +779,10 @@ function inverse_tcode(d::PanelData{T},
     eff_tc = _resolve_inverse_tcodes(d, tcodes)
     new_data = Matrix{T}(undef, d.T_obs, d.n_vars)
     for g in 1:d.n_groups
-        mask = d.group_id .== g
+        rows = findall(==(g), d.group_id)
+        if length(rows) > 1 && !issorted(rows; by = i -> d.time_id[i])
+            sort!(rows; by = i -> d.time_id[i])
+        end
         gd = group_data(d, g)
         xp_g = if x_prev === nothing
             nothing
@@ -779,7 +794,7 @@ function inverse_tcode(d::PanelData{T},
             nothing
         end
         gd_inv = inverse_tcode(gd, eff_tc; x_prev=xp_g)
-        new_data[mask, :] = gd_inv.data
+        new_data[rows, :] = gd_inv.data
     end
     new_vd = _strip_tcode_vardesc(d.vardesc, d.varnames, eff_tc)
     PanelData{T}(new_data, copy(d.varnames), d.frequency, ones(Int, d.n_vars),
@@ -1430,7 +1445,13 @@ function detrend_data(d::TimeSeriesData{T};
     t_scale = max(t_max - t_min, 1.0)
     t_last = t_max
     step_est = _median_pos_step(t_vals)
-    meta_vec = T[T(t_min), T(t_scale), T(t_last), T(step_est), T(d.T_obs)]
+    p0 = (!isempty(d.dates) && d.frequency in (Yearly, SemiAnnual, Quarterly, Monthly, Weekly, Daily)) ?
+         _parse_date_period_num(d.dates[1], d.frequency) : nothing
+    meta_vec = if p0 !== nothing
+        T[T(t_min), T(t_scale), T(t_last), T(step_est), T(d.T_obs), T(p0), T(Int(d.frequency))]
+    else
+        T[T(t_min), T(t_scale), T(t_last), T(step_est), T(d.T_obs)]
+    end
 
     for j in 1:n
         active[j] || continue
@@ -1877,7 +1898,27 @@ function _apply_detrend_container!(new_data::Matrix{Td}, d::AbstractMacroData,
     if d isa TimeSeriesData
         haskey(tr.trend_coefs[s], "__ts__") || throw(ArgumentError(
             "DataTransform detrend stage lacks time-series parameters"))
-        trend_mat = _eval_trend_matrix(tr, s, "__ts__", d.time_index)
+        meta = tr.trend_meta[s]["__ts__"]
+        t_eval = d.time_index
+        # Align OOS dated TimeSeriesData whose default time_index=1:T was not shifted.
+        if !isempty(d.dates) && length(meta) >= 7 && isfinite(meta[6]) &&
+           Int(round(meta[7])) == Int(d.frequency) && _is_default_time_index(d.time_index)
+            p_oos = Vector{Int}(undef, d.T_obs)
+            all_ok = true
+            @inbounds for r in 1:d.T_obs
+                pr = _parse_date_period_num(d.dates[r], d.frequency)
+                if pr === nothing
+                    all_ok = false
+                    break
+                end
+                p_oos[r] = pr
+            end
+            p0_tr = Float64(meta[6])
+            if all_ok && (Float64(p_oos[1]) != p0_tr || _has_nonunit_gaps(p_oos))
+                t_eval = Float64(meta[1]) .+ (Float64.(p_oos) .- p0_tr) .* Float64(meta[4])
+            end
+        end
+        trend_mat = _eval_trend_matrix(tr, s, "__ts__", t_eval)
         @inbounds for j in 1:n
             active[j] || continue
             for r in 1:d.T_obs
@@ -1939,7 +1980,13 @@ function _apply_tcode_stage_fwd(d::AbstractMacroData, tr::DataTransform, s::Int)
         T = _data_eltype(d)
         n = d.n_vars
         group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
+        orig_rows = Vector{Vector{Int}}(undef, d.n_groups)
         for g in 1:d.n_groups
+            rows_g = findall(==(g), d.group_id)
+            if length(rows_g) > 1 && !issorted(rows_g; by = i -> d.time_id[i])
+                sort!(rows_g; by = i -> d.time_id[i])
+            end
+            orig_rows[g] = rows_g
             gd = group_data(d, g)
             gn = d.group_names[g]
             ekey = "__end_ti__:" * gn
@@ -1967,39 +2014,40 @@ function _apply_tcode_stage_fwd(d::AbstractMacroData, tr::DataTransform, s::Int)
             end
         end
         total_rows = sum(nobs(gd) for gd in group_datas)
+        surv = Vector{Tuple{Int,Int,Int}}(undef, total_rows)
+        pos = 0
+        for g in 1:d.n_groups
+            gd = group_datas[g]
+            nr = nobs(gd)
+            rows_g = orig_rows[g]
+            lost = length(rows_g) - nr
+            @inbounds for j in 1:nr
+                pos += 1
+                surv[pos] = (rows_g[lost + j], g, j)
+            end
+        end
+        if !issorted(surv; by=first)
+            sort!(surv; by=first)
+        end
         new_data = Matrix{T}(undef, total_rows, n)
         new_group_id = Vector{Int}(undef, total_rows)
         new_time_id = Vector{Int}(undef, total_rows)
         new_time_labels = d.time_labels === nothing ? nothing : similar(d.time_labels, total_rows)
-        row = 1
-        for g in 1:d.n_groups
+        new_cohort_id = d.cohort_id === nothing ? nothing : Vector{Int}(undef, total_rows)
+        @inbounds for r in 1:total_rows
+            orig_i, g, j = surv[r]
             gd = group_datas[g]
-            nr = nobs(gd)
-            new_data[row:row+nr-1, :] = gd.data
-            new_group_id[row:row+nr-1] .= g
-            new_time_id[row:row+nr-1] = gd.time_index
+            new_data[r, :] = @view gd.data[j, :]
+            new_group_id[r] = g
+            new_time_id[r] = gd.time_index[j]
             if new_time_labels !== nothing
-                new_time_labels[row:row+nr-1] = gd.dates
+                new_time_labels[r] = gd.dates[j]
             end
-            row += nr
+            if new_cohort_id !== nothing
+                new_cohort_id[r] = d.cohort_id[orig_i]
+            end
         end
         balanced = _panel_is_balanced(new_group_id, new_time_id, d.n_groups)
-        new_cohort_id = if d.cohort_id !== nothing
-            group_cohort = Dict{Int,Int}()
-            for i in 1:d.T_obs
-                group_cohort[d.group_id[i]] = d.cohort_id[i]
-            end
-            cid = Vector{Int}(undef, total_rows)
-            r = 1
-            for g in 1:d.n_groups
-                nr = nobs(group_datas[g])
-                cid[r:r+nr-1] .= group_cohort[g]
-                r += nr
-            end
-            cid
-        else
-            nothing
-        end
         return PanelData{T}(new_data, copy(d.varnames), d.frequency, ones(Int, n),
                             new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
                             d.n_groups, n, total_rows, balanced,
@@ -2021,18 +2069,21 @@ function _apply_tcode_stage_inv(d::AbstractMacroData, tr::DataTransform, s::Int,
                 tc = eff_tc[j]
                 if tc in (2, 5)
                     new_data[:, j] = cumsum(@view(new_data[:, j]))
-                elseif tc in (3, 6)
+                elseif tc in (3, 6, 7)
                     new_data[:, j] = cumsum(cumsum(@view(new_data[:, j])))
                 end
             end
         elseif d isa PanelData
             for g in 1:d.n_groups
                 mask = findall(==(g), d.group_id)
+                if length(mask) > 1 && !issorted(mask; by = i -> d.time_id[i])
+                    sort!(mask; by = i -> d.time_id[i])
+                end
                 for j in 1:n
                     tc = eff_tc[j]
                     if tc in (2, 5)
                         new_data[mask, j] = cumsum(@view(new_data[mask, j]))
-                    elseif tc in (3, 6)
+                    elseif tc in (3, 6, 7)
                         new_data[mask, j] = cumsum(cumsum(@view(new_data[mask, j])))
                     end
                 end
@@ -2232,6 +2283,7 @@ function invert_transform(M::AbstractMatrix{Tm}, tr::DataTransform;
     size(M, 2) == length(tr.varnames) || throw(ArgumentError(
         "Matrix column count ($(size(M, 2))) must match DataTransform n_vars ($(length(tr.varnames)))"))
     cur = Matrix{T}(M)
+    tcode_row_offset = 0
     for s in length(tr.stage_kinds):-1:1
         sk = tr.stage_kinds[s]
         if sk == :tcode
@@ -2241,7 +2293,7 @@ function invert_transform(M::AbstractMatrix{Tm}, tr::DataTransform;
                     tc = eff_tc[j]
                     if tc in (2, 5)
                         cur[:, j] = cumsum(@view(cur[:, j]))
-                    elseif tc in (3, 6)
+                    elseif tc in (3, 6, 7)
                         cur[:, j] = cumsum(cumsum(@view(cur[:, j])))
                     end
                 end
@@ -2253,13 +2305,14 @@ function invert_transform(M::AbstractMatrix{Tm}, tr::DataTransform;
                     out[:, j] = inverse_tcode(@view(cur[:, j]), eff_tc[j]; x_prev=xpj)
                 end
                 cur = out
+                tcode_row_offset += maximum(_tcode_rows_lost(tc) for tc in eff_tc)
             end
         elseif sk == :detrend
             if kind == :levels
                 haskey(tr.trend_coefs[s], "__ts__") || throw(ArgumentError(
                     "Cannot invert panel detrend stage on raw matrix"))
                 meta = tr.trend_meta[s]["__ts__"]
-                t_vals = Float64(meta[1]) .+ Float64(meta[4]) .* (0:(size(cur, 1) - 1))
+                t_vals = Float64(meta[1]) .+ Float64(meta[4]) .* (tcode_row_offset:(tcode_row_offset + size(cur, 1) - 1))
                 tmat = _eval_trend_matrix(tr, s, "__ts__", t_vals)
                 active = tr.active_masks[s]
                 @inbounds for j in 1:size(cur, 2)

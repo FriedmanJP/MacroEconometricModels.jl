@@ -689,6 +689,11 @@ function unconditional_variance(m::EGARCHModel{T}) where {T}
     !_roots_inside_unit_circle(m.beta) && return T(Inf)
     sb = sum(m.beta)
     sb >= one(T) && return T(Inf)
+    # Nelson (1991) Theorem 2.1: power-law Student-t shocks have infinite MGF, so E[σ²_t] = ∞
+    # whenever any news/leverage coefficient is non-zero.
+    if m.dist === :student_t && (any(!=(zero(T)), m.alpha) || any(!=(zero(T)), m.gamma))
+        return T(Inf)
+    end
     mu_log = m.omega / (one(T) - sb)
 
     # MA(∞) expansion: log σ²_t = μ_log + Σ_{k≥0} [ψ_{α,k}(|z_{t-1-k}| - E|z|) + ψ_{γ,k} z_{t-1-k}]

@@ -43,29 +43,32 @@ function gen_dummy_obs(Y::AbstractMatrix{T}, p::Int, hyper::MinnesotaHyperparame
     # Sum-of-coefficients prior
     lambda > 0 && (push!(blocks_Y, _soc_Y(n, y_bar, lambda)); push!(blocks_X, _soc_X(n, p, k, y_bar, lambda)))
 
-    # Dummy initial observation (co-persistence); when mu <= 0 add a diffuse proper
-    # intercept dummy row so column 1 of X_d is non-zero and X_d'X_d stays full-rank
+    # Fixed proper diffuse intercept dummy row (independent of mu) so log_marginal_likelihood
+    # neither diverges as -n*log(mu) when mu -> Inf nor jumps at mu = 0.
+    X_int = zeros(T, 1, k)
+    X_int[1, 1] = T(1e-1)
+    push!(blocks_Y, zeros(T, 1, n))
+    push!(blocks_X, X_int)
+
+    # Dummy initial observation (co-persistence); when mu <= 0 push a zero row so
+    # prior degrees of freedom nu_prior remain continuous at mu = 0 (lim_{mu->Inf} == mu=0).
     if mu > 0
         push!(blocks_Y, _dio_Y(n, y_bar, mu))
         push!(blocks_X, _dio_X(n, p, k, y_bar, mu))
     else
-        X_int = zeros(T, 1, k)
-        X_int[1, 1] = T(1e-4)
         push!(blocks_Y, zeros(T, 1, n))
-        push!(blocks_X, X_int)
+        push!(blocks_X, zeros(T, 1, k))
     end
 
     # Covariance prior: omega is the REPLICATION WEIGHT of the diag(σ̂) dummy
     # block (Sims varprior / rfvar3 convention). Each copy adds n rows with
-    # X = 0, contributing diag(σ̂²) to the prior scale and n rows to the prior
-    # degrees of freedom — a genuine tightness knob that leaves the prior
-    # location E[Σ] ∝ diag(σ̂²) unchanged. Dividing the rows by omega instead
-    # would rescale the prior *location* to diag(σ̂²)/ω² — more informative and
-    # mislocated, not looser (#529). omega ≤ 0 omits the block; any positive
-    # omega includes at least one copy (the pre-#529 behavior at omega ∈ (0,1]).
+    # X = 0, scaled by √n so that when lambda > 0 (nu_prior - n - 1 = omega_rep * n),
+    # the Inverse-Wishart prior mean E[Σ] = S_prior / (nu_prior - n - 1) = diag(σ̂²)
+    # exactly for all n and all integer omega >= 1 (rather than shrinking by 1/(n-1)).
     if omega > 0
+        cov_scale = sqrt(T(n))
         for _ in 1:max(1, round(Int, omega))
-            push!(blocks_Y, diagm(sigmas))
+            push!(blocks_Y, cov_scale .* diagm(sigmas))
             push!(blocks_X, zeros(T, n, k))
         end
     end

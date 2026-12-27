@@ -42,7 +42,7 @@ residual histogram + fitted normal, Normal Q-Q, and residual ACF. `eq` selects t
 equation by index, `Symbol`, or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
 """
 function plot_result(m::VARModel{T}; view::Symbol=:diagnostics,
-                     eq::Union{Int,String,Symbol,Nothing}=nothing, lags::Int=0,
+                     eq::Union{Integer,AbstractString,Symbol,Nothing}=nothing, lags::Int=0,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :diagnostics ||
         throw(ArgumentError("Unknown view :$view for VARModel; use :diagnostics."))
@@ -68,7 +68,7 @@ Four-panel residual diagnostics for one equation of a VECM (PLT-24). `eq` select
 equation by index, `Symbol`, or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
 """
 function plot_result(m::VECMModel{T}; view::Symbol=:diagnostics,
-                     eq::Union{Int,String,Symbol,Nothing}=nothing, lags::Int=0,
+                     eq::Union{Integer,AbstractString,Symbol,Nothing}=nothing, lags::Int=0,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :diagnostics ||
         throw(ArgumentError("Unknown view :$view for VECMModel; use :diagnostics."))

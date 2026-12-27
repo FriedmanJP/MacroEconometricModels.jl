@@ -267,7 +267,23 @@ using Statistics
         @test r_hi_nb.pvalue == r_hi_s1.pvalue
         @test 0.0 < r_hi_s1.pvalue <= 1.0 && 0.0 < r_hi_s3.pvalue <= 1.0
         @test r_hi_s1.pvalue != r_hi_an.pvalue || r_hi_s3.pvalue != r_hi_an.pvalue
-        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, nsim=0)
+        # EMP-145: nsim=0 selects analytic Andrews distribution; negative nsim throws
+        r_hi_ns0 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=0)
+        @test r_hi_ns0.statistic == r_hi_an.statistic
+        @test r_hi_ns0.pvalue == r_hi_an.pvalue
+        r_hi_ns0s = test_factor_break(X_tr, 2; method=:han_inoue, nsim=0, seed=42)
+        @test r_hi_ns0s.pvalue == r_hi_an.pvalue
+        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, nsim=-1)
+        # EMP-145: CDG & BE accept seed=nothing/Int and rng uniformly
+        r_cdg_ref = test_factor_break(X_tr, 2; method=:chen_dolado_gonzalo)
+        r_cdg_sd = test_factor_break(X_tr, 2; method=:chen_dolado_gonzalo, seed=42, nsim=0, nboot=50)
+        r_cdg_nor = test_factor_break(X_tr; method=:chen_dolado_gonzalo, seed=42, rng=Xoshiro(7))
+        @test r_cdg_sd.statistic == r_cdg_ref.statistic
+        @test r_cdg_sd.pvalue == r_cdg_ref.pvalue
+        @test r_cdg_nor isa FactorBreakResult{Float64}
+        r_be_rng = test_factor_break(X_tr, 2; method=:breitung_eickmeier, nsim=100, nboot=100, rng=Xoshiro(42))
+        r_be_sd = test_factor_break(X_tr, 2; method=:breitung_eickmeier, nsim=100, nboot=100, seed=42)
+        @test r_be_rng.pvalue == r_be_sd.pvalue
     end
 
     @testset "Zero-mean pure-scale panel: r_ICk == 0 guards in CDG & test_qfm_spanning" begin

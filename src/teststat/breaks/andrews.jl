@@ -90,11 +90,23 @@ function test_andrews(y::AbstractVector{T}, X::AbstractMatrix{T};
     t1 <= t2 || throw(ArgumentError(
         "No valid candidate break dates after trimming. Increase n or decrease trimming."))
 
+    # --- Scale-equilibrate y and X columns (statistics are invariant to both) ---
+    y_scale = maximum(abs, y)
+    yw = (y_scale > zero(T) && isfinite(y_scale)) ? (y ./ y_scale) : y
+    x_scales = T[let s = maximum(abs, @view X[:, j]); (s > zero(T) && isfinite(s)) ? s : one(T) end for j in 1:k]
+    Xw = Matrix{T}(undef, n, k)
+    @inbounds for j in 1:k
+        inv_s = one(T) / x_scales[j]
+        for i in 1:n
+            Xw[i, j] = X[i, j] * inv_s
+        end
+    end
+
     # --- Full-sample OLS (needed for LR and LM baselines) ---
-    XtX_full = X' * X
+    XtX_full = Xw' * Xw
     XtX_full_inv = robust_inv(XtX_full)
-    beta_full = XtX_full_inv * (X' * y)
-    resid_full = y - X * beta_full
+    beta_full = XtX_full_inv * (Xw' * yw)
+    resid_full = yw - Xw * beta_full
     SSR_full = dot(resid_full, resid_full)
 
     # --- Compute statistic sequence across candidate break dates ---
@@ -102,7 +114,7 @@ function test_andrews(y::AbstractVector{T}, X::AbstractMatrix{T};
     stat_seq = Vector{T}(undef, n_candidates)
 
     for (idx, tb) in enumerate(t1:t2)
-        stat_seq[idx] = _andrews_base_statistic(y, X, tb, n, k,
+        stat_seq[idx] = _andrews_base_statistic(yw, Xw, tb, n, k,
                                                  base_stat, SSR_full, resid_full)
     end
 

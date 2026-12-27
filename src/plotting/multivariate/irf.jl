@@ -24,10 +24,10 @@ Plot frequentist impulse response functions with confidence bands.
 - `ncols`: Number of grid columns (0 = auto).
 """
 function plot_result(r::ImpulseResponse{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      _x_offset::Int=0) where {T}
     H = r.horizon
     n_vars = length(r.variables)
@@ -108,22 +108,43 @@ end
 # BayesianImpulseResponse
 # =============================================================================
 
+function _birf_central_series(qmat::AbstractMatrix, levels::AbstractVector,
+                              fallback::AbstractVector,
+                              draws_slice::Union{Nothing,AbstractMatrix},
+                              weights::Union{Nothing,AbstractVector},
+                              stat::Symbol)
+    if stat === :mean && draws_slice !== nothing
+        nd = size(draws_slice, 1)
+        if weights !== nothing && length(weights) == nd
+            w = Float64.(weights)
+            sw = sum(w)
+            if isfinite(sw) && sw > 0
+                w ./= sw
+                return vec(w' * Float64.(draws_slice))
+            end
+        end
+        return vec(sum(draws_slice, dims=1)) ./ max(nd, 1)
+    end
+    return _median_from_quantiles(qmat, levels, fallback)
+end
+
 """
     plot_result(r::BayesianImpulseResponse; var=nothing, shock=nothing, stat=:median,
-                draws=0, ncols=0, title="", save_path=nothing)
+                draws=0, share_y=:row, ncols=0, title="", save_path=nothing)
 
 Plot a Bayesian IRF as nested posterior credible fans (PLT-28). **All** quantile bands
 in `r.quantile_levels` render — one legend-labelled band per symmetric quantile pair —
 rather than only the outermost pair (audit M23). `stat` selects the central line
-(`:median` = `r.point_estimate`, `:mean` = mean of `r._draws` when available); `draws>0`
-overlays up to 200 subsampled posterior IRF paths from `r._draws` (C7).
+(`:median` = `r.point_estimate`, `:mean` = weighted mean of `r._draws` using `r._weights`
+when available; falls back to `"Median"` with a figure note when `r._draws === nothing`).
+`draws>0` overlays up to 200 subsampled posterior IRF paths from `r._draws` (C7).
 """
 function plot_result(r::BayesianImpulseResponse{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      stat::Symbol=:median, draws::Int=0,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     stat in (:median, :mean) ||
         throw(ArgumentError("stat must be :median or :mean, got :$stat"))
     H = r.horizon
@@ -146,8 +167,9 @@ function plot_result(r::BayesianImpulseResponse{T};
     else
         [_resolve_var(shock, r.shocks)]
     end
-    central_label = stat === :mean ? "Mean" : "Median"
     has_draws = r._draws !== nothing
+    use_mean = stat === :mean && has_draws
+    central_label = use_mean ? "Mean" : "Median"
 
     if ncols <= 0
         ncols = length(shocks_to_plot) == 1 ?
@@ -157,11 +179,9 @@ function plot_result(r::BayesianImpulseResponse{T};
     ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
     for (ri, vi) in enumerate(vars_to_plot), (ci, si) in enumerate(shocks_to_plot)
         qmat = r.quantiles[1:H, vi, si, :]
-        central = if stat === :mean && has_draws
-            vec(sum(@view(r._draws[:, 1:H, vi, si]), dims=1)) ./ max(size(r._draws, 1), 1)
-        else
-            _median_from_quantiles(qmat, levels, r.point_estimate[1:H, vi, si])
-        end
+        dslice = has_draws ? @view(r._draws[:, 1:H, vi, si]) : nothing
+        central = _birf_central_series(qmat, levels, r.point_estimate[1:H, vi, si],
+                                       dslice, r._weights, stat)
         draw_paths = (draws > 0 && has_draws) ? _subsample_draw_paths(r._draws[:, 1:H, vi, si], draws)[1] : nothing
         ext[ri, ci] = _finite_minmax(qmat, central, draw_paths)
     end
@@ -169,17 +189,15 @@ function plot_result(r::BayesianImpulseResponse{T};
     is_grid = nr > 1 && nc > 1 && ncols == nc
 
     panels = _PanelSpec[]
-    note = ""
+    note = (stat === :mean && !has_draws) ?
+           "Posterior draws unavailable; displaying stored median." : ""
     for (ri, vi) in enumerate(vars_to_plot)
         for (ci, si) in enumerate(shocks_to_plot)
             ptitle = "$(r.variables[vi]) ← $(r.shocks[si])"
             qmat = r.quantiles[1:H, vi, si, :]                 # H×nq
-            central = if stat === :mean && has_draws
-                vec(sum(@view(r._draws[:, 1:H, vi, si]), dims=1)) ./
-                    max(size(r._draws, 1), 1)
-            else
-                _median_from_quantiles(qmat, levels, r.point_estimate[1:H, vi, si])
-            end
+            dslice = has_draws ? @view(r._draws[:, 1:H, vi, si]) : nothing
+            central = _birf_central_series(qmat, levels, r.point_estimate[1:H, vi, si],
+                                           dslice, r._weights, stat)
             draw_paths = (draws > 0 && has_draws) ? r._draws[:, 1:H, vi, si] : nothing
             xlab = (is_grid && ri < nr) ? "" : "Horizon"
             ylab = (is_grid && ci > 1) ? "" : "Response"
@@ -188,7 +206,7 @@ function plot_result(r::BayesianImpulseResponse{T};
                                         y_domain=ydoms[ri, ci], integer_x=true,
                                         xlabel=xlab, ylabel=ylab)
             push!(panels, panel)
-            isempty(note) && (note = n)
+            !isempty(n) && (note = isempty(note) ? n : "$(note) $(n)")
         end
     end
 
@@ -213,9 +231,9 @@ end
 Plot LP impulse responses with robust CI bands.
 """
 function plot_result(r::LPImpulseResponse{T};
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     H = r.horizon + 1
     n_resp = length(r.response_vars)
 
@@ -283,19 +301,19 @@ for selected response variables and structural shocks, overlaid with
 confidence or credible interval bands when `qirf_res.ci_type != :none`.
 
 # Keyword Arguments
-- `var::Union{Int,String,AbstractVector,Nothing} = nothing` — response variable index, name, or vector (`nothing` plots up to `max_vars`)
-- `shock::Union{Int,String,AbstractVector,Nothing} = nothing` — shock index, name, or vector (`nothing` plots all shocks)
+- `var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing} = nothing` — response variable index, name, or vector (`nothing` plots up to `max_vars`)
+- `shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing} = nothing` — shock index, name, or vector (`nothing` plots all shocks)
 - `max_vars::Int = 12` — maximum response variables plotted when `var === nothing` (C7 cap note emitted if truncated)
 - `ncols::Int = 0` — number of grid columns (`0` = auto)
 - `title::String = ""` — custom figure title (`""` = auto-generated)
-- `save_path::Union{String,Nothing} = nothing` — optional path to save standalone HTML
+- `save_path::Union{AbstractString,Nothing} = nothing` — optional path to save standalone HTML
 """
 function plot_result(qirf_res::QuantileImpulseResponse{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      max_vars::Int=12,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     H = qirf_res.horizon
     n_vars = length(qirf_res.variables)
     n_shocks = length(qirf_res.shocks)

@@ -17,11 +17,11 @@ F(z) = 1 / (1 + exp(-γ(z - c))). F → 1 for high states (expansion), F → 0 f
 (recession), and F(c) = 0.5. The F-weighted regressor block is therefore the expansion
 regime and the (1 - F)-weighted block the recession regime.
 """
-logistic_transition(z::AbstractVector{T}, gamma::T, c::T) where {T<:AbstractFloat} =
-    @. one(T) / (one(T) + exp(-gamma * (z - c)))
+logistic_transition(z::AbstractVector{T}, gamma::Real, c::Real) where {T<:AbstractFloat} =
+    @. one(T) / (one(T) + exp(-T(gamma) * (z - T(c))))
 
-logistic_transition(z::T, gamma::T, c::T) where {T<:AbstractFloat} =
-    one(T) / (one(T) + exp(-gamma * (z - c)))
+logistic_transition(z::T, gamma::Real, c::Real) where {T<:AbstractFloat} =
+    one(T) / (one(T) + exp(-T(gamma) * (z - T(c))))
 
 """
     exponential_transition(z::AbstractVector{T}, gamma::T, c::T) -> Vector{T}
@@ -37,8 +37,8 @@ Evaluate the symmetric exponential smooth transition function
 # Returns
 - `Vector{T}`: Transition weights in `[0, 1)`.
 """
-exponential_transition(z::AbstractVector{T}, gamma::T, c::T) where {T<:AbstractFloat} =
-    @. 1 - exp(-gamma * (z - c)^2)
+exponential_transition(z::AbstractVector{T}, gamma::Real, c::Real) where {T<:AbstractFloat} =
+    @. 1 - exp(-T(gamma) * (z - T(c))^2)
 
 """
     indicator_transition(z::AbstractVector{T}, c::T) -> Vector{T}
@@ -53,7 +53,7 @@ elementwise over state vector `z`.
 # Returns
 - `Vector{T}`: Binary transition weights (`0` or `1`) of element type `T`.
 """
-indicator_transition(z::AbstractVector{T}, c::T) where {T<:AbstractFloat} = T.(z .>= c)
+indicator_transition(z::AbstractVector{T}, c::Real) where {T<:AbstractFloat} = T.(z .>= T(c))
 
 """
     _state_lp_transition_ssr(state_var, Y, shock_var, gamma, c; lags=4) -> T
@@ -284,6 +284,12 @@ function estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
      convergence_info=(method=:nlls, iterations=iters, converged=converged))
 end
 
+function estimate_transition_params(Y::AbstractMatrix, shock_var::Int,
+                                    state_var::AbstractVector; kwargs...)
+    FP = float(promote_type(eltype(Y), eltype(state_var)))
+    estimate_transition_params(Matrix{FP}(Y), shock_var, Vector{FP}(state_var); kwargs...)
+end
+
 """
     estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::AbstractVector{T},
                       horizon::Int; gamma::Union{T,Symbol}=:estimate,
@@ -318,19 +324,21 @@ weights ``F(z_{t-1})`` and recession weights ``1 - F(z_{t-1})``.
 function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::AbstractVector{T},
                            horizon::Int; gamma::Union{Real,Symbol}=:estimate,
                            threshold::Union{Real,Symbol}=:estimate,
-                           lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                           lags::Int=4, response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                            cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                           varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                           varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                            dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     _validate_data(state_var, "state_var")
+    resp_vec = collect(Int, response_vars)
+    vnames_vec = String.(collect(varnames))
     T_obs, n = size(Y)
     length(state_var) == T_obs || throw(DimensionMismatch(
         "estimate_state_lp: state_var length ($(length(state_var))) must equal Y row count (T_obs=$T_obs) — align state_var with Y."))
     1 <= shock_var <= n || throw(ArgumentError(
         "estimate_state_lp: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
-    all(1 .<= response_vars .<= n) || throw(ArgumentError(
-        "estimate_state_lp: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+    all(1 .<= resp_vec .<= n) || throw(ArgumentError(
+        "estimate_state_lp: response_vars=$resp_vec contains indices outside 1:$n — pass indices within 1:$n."))
     horizon >= 0 || throw(ArgumentError(
         "estimate_state_lp: horizon must be non-negative, got horizon=$horizon."))
     lags >= 0 || throw(ArgumentError(
@@ -369,7 +377,7 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
 
     state_transition = StateTransition(state_var, gamma_val, c_val, :logistic)
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
-    n_response = length(response_vars)
+    n_response = length(resp_vec)
 
     B_expansion = Vector{Matrix{T}}(undef, horizon + 1)
     B_recession = Vector{Matrix{T}}(undef, horizon + 1)
@@ -387,7 +395,7 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
         T_h = t_end - t_start + 1
         T_eff[h + 1] = T_h
 
-        Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
+        Y_h = build_response_matrix(Y, h, t_start, t_end, resp_vec)
 
         # Build state-dependent regressor matrix
         k_total = 2 * k_per_regime
@@ -451,14 +459,16 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
     end
 
     dts = _coerce_model_dates(dates; len=T_obs)
-    StateLPModel{T}(Matrix{T}(Y), shock_var, response_vars, horizon, lags, state_transition,
+    StateLPModel{T}(Matrix{T}(Y), shock_var, resp_vec, horizon, lags, state_transition,
                     B_expansion, B_recession, residuals_store, vcov_expansion, vcov_recession,
-                    vcov_diff, T_eff, cov_estimator, varnames, dts)
+                    vcov_diff, T_eff, cov_estimator, vnames_vec, dts)
 end
 
-estimate_state_lp(Y::AbstractMatrix, shock_var::Int, state_var::AbstractVector,
-                  horizon::Int; kwargs...) =
-    estimate_state_lp(Float64.(Y), shock_var, Float64.(state_var), horizon; kwargs...)
+function estimate_state_lp(Y::AbstractMatrix, shock_var::Int, state_var::AbstractVector,
+                           horizon::Int; kwargs...)
+    FP = float(promote_type(eltype(Y), eltype(state_var)))
+    estimate_state_lp(Matrix{FP}(Y), shock_var, Vector{FP}(state_var), horizon; kwargs...)
+end
 
 """
     irf(model::StateLPModel{T}, horizon::Int=model.horizon; regime::Symbol=:both,

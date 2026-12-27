@@ -24,7 +24,7 @@ function plot_result(r::BubbleResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("bubble")
     max_idx = isempty(r.r2_index) ? r.nobs : maximum(r.r2_index)
     eff_dates = if dates !== nothing
@@ -118,15 +118,15 @@ function _unitroot_bar_plot(prefix::String, stat_label::AbstractString,
 end
 
 """
-    plot_result(r::ADFResult; title="", save_path=nothing, level=5)
+    plot_result(r::ADFResult; title="", save_path=nothing, alpha=0.05)
 
 Augmented Dickey–Fuller test: a horizontal bar comparing the ADF t-statistic to
 its 1/5/10% critical values (left-tailed: below CV rejects the unit root). The
 lag order and regression specification are stated in the panel subtitle alongside
-the reject decision at the `level`% CV (default 5).
+the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::ADFResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _unitroot_bar_plot("adf", "ADF statistic", r.statistic, r.critical_values, true,
         "Augmented Dickey–Fuller Unit-Root Test",
@@ -135,15 +135,15 @@ function plot_result(r::ADFResult{T}; title::String="",
 end
 
 """
-    plot_result(r::KPSSResult; title="", save_path=nothing, level=5)
+    plot_result(r::KPSSResult; title="", save_path=nothing, alpha=0.05)
 
 KPSS stationarity test: a horizontal bar comparing the KPSS statistic to its
 1/5/10% critical values (right-tailed: above CV rejects stationarity). The
 bandwidth and regression specification are stated in the panel subtitle alongside
-the reject decision at the `level`% CV (default 5).
+the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::KPSSResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _unitroot_bar_plot("kpss", "KPSS statistic", r.statistic, r.critical_values, false,
         "KPSS Stationarity Test",
@@ -152,15 +152,15 @@ function plot_result(r::KPSSResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PPResult; title="", save_path=nothing, level=5)
+    plot_result(r::PPResult; title="", save_path=nothing, alpha=0.05)
 
 Phillips–Perron test: a horizontal bar comparing the PP statistic to its
 1/5/10% critical values (left-tailed: below CV rejects the unit root). The
 bandwidth and regression specification are stated in the panel subtitle alongside
-the reject decision at the `level`% CV (default 5).
+the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::PPResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _unitroot_bar_plot("pp", "PP statistic", r.statistic, r.critical_values, true,
         "Phillips–Perron Unit-Root Test",
@@ -169,15 +169,15 @@ function plot_result(r::PPResult{T}; title::String="",
 end
 
 """
-    plot_result(r::ERSResult; title="", save_path=nothing, level=5)
+    plot_result(r::ERSResult; title="", save_path=nothing, alpha=0.05)
 
 Elliott–Rothenberg–Stock point-optimal test: a horizontal bar comparing the `P_T`
 statistic to its 1/5/10% critical values (left-tailed: below CV rejects the unit
 root). The regression specification is stated in the panel subtitle alongside the
-reject decision at the `level`% CV (default 5).
+reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::ERSResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _unitroot_bar_plot("ers", "ERS P_T statistic", r.P_T, r.critical_values, true,
         "ERS Point-Optimal Unit-Root Test",
@@ -212,10 +212,10 @@ function _normal_bar_plot(prefix::String, stat_label::AbstractString, stat::Real
 end
 
 """
-    plot_result(r::NgPerronResult; title="", save_path=nothing, level=5)
+    plot_result(r::NgPerronResult; title="", save_path=nothing, alpha=0.05)
 
 Ng–Perron (2001) tests: a grouped bar comparing each of the four statistics
-(`MZa`, `MZt`, `MSB`, `MPT`) to its own `level`% critical value (default 5;
+(`MZa`, `MZt`, `MSB`, `MPT`) to its own significance level `alpha` (default `0.05`;
 all four reject the unit root below their CV). The regression specification is
 stated in the subtitle alongside the count of rejections.
 """
@@ -247,10 +247,10 @@ function plot_result(r::NgPerronResult{T}; title::String="",
 end
 
 """
-    plot_result(r::HEGYResult; title="", save_path=nothing, level=5)
+    plot_result(r::HEGYResult; title="", save_path=nothing, alpha=0.05)
 
 HEGY seasonal unit-root test: two grouped-bar panels — the zero-frequency and
-Nyquist t-statistics vs their own `level`% CVs (left-tailed), and the harmonic-pair
+Nyquist t-statistics vs their own critical values at significance level `alpha` (left-tailed), and the harmonic-pair
 joint F-statistics vs the common pair-F CV (right-tailed). The joint `F_seasonal`
 and `F_all` values carry no stored CVs, so they are reported in the subtitle,
 not drawn.
@@ -287,15 +287,15 @@ function plot_result(r::HEGYResult{T}; title::String="",
 end
 
 """
-    plot_result(r::LLCResult; title="", save_path=nothing, level=5)
+    plot_result(r::LLCResult; title="", save_path=nothing, alpha=0.05)
 
 Levin–Lin–Chu panel unit-root test: the standardized `t*` statistic (N(0,1)
 under the unit-root null) against standard-normal 1/5/10% CVs (left-tailed).
 The deterministic specification and cross-section size are stated in the
-subtitle alongside the reject decision at the `level`% CV (default 5).
+subtitle alongside the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::LLCResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _normal_bar_plot("llc", "LLC t* statistic", r.statistic, true,
         "Levin–Lin–Chu Panel Unit-Root Test",
@@ -304,15 +304,15 @@ function plot_result(r::LLCResult{T}; title::String="",
 end
 
 """
-    plot_result(r::IPSResult; title="", save_path=nothing, level=5)
+    plot_result(r::IPSResult; title="", save_path=nothing, alpha=0.05)
 
 Im–Pesaran–Shin panel unit-root test: the standardized `W_tbar` statistic
 (N(0,1) under the unit-root null) against standard-normal CVs (left-tailed).
 The mean per-unit t (`tbar`) and cross-section size are stated in the subtitle
-alongside the reject decision at the `level`% CV (default 5).
+alongside the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::IPSResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _normal_bar_plot("ips", "IPS W_tbar statistic", r.statistic, true,
         "Im–Pesaran–Shin Panel Unit-Root Test",
@@ -321,15 +321,15 @@ function plot_result(r::IPSResult{T}; title::String="",
 end
 
 """
-    plot_result(r::BreitungPanelResult; title="", save_path=nothing, level=5)
+    plot_result(r::BreitungPanelResult; title="", save_path=nothing, alpha=0.05)
 
 Breitung panel unit-root test: the `λ` statistic (N(0,1) under the unit-root
 null) against standard-normal CVs (left-tailed). The deterministic
 specification and cross-section size are stated in the subtitle alongside the
-reject decision at the `level`% CV (default 5).
+reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::BreitungPanelResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _normal_bar_plot("breitung", "Breitung λ statistic", r.statistic, true,
         "Breitung Panel Unit-Root Test",
@@ -338,7 +338,7 @@ function plot_result(r::BreitungPanelResult{T}; title::String="",
 end
 
 """
-    plot_result(r::FisherPanelResult; title="", save_path=nothing, level=5)
+    plot_result(r::FisherPanelResult; title="", save_path=nothing, alpha=0.05)
 
 Fisher-type panel unit-root test: the four combination p-values (`P`, `Z`,
 `L*`, `Pm`) as bars against the significance level `α` (default 5%). Each
@@ -367,15 +367,15 @@ function plot_result(r::FisherPanelResult{T}; title::String="",
 end
 
 """
-    plot_result(r::HadriResult; title="", save_path=nothing, level=5)
+    plot_result(r::HadriResult; title="", save_path=nothing, alpha=0.05)
 
 Hadri panel stationarity test: the standardized `Z` statistic (N(0,1) under the
 stationarity null) against standard-normal CVs (right-tailed: above CV rejects
 stationarity). The mean LM statistic and deterministic specification are stated
-in the subtitle alongside the reject decision at the `level`% CV (default 5).
+in the subtitle alongside the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::HadriResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _normal_bar_plot("hadri", "Hadri Z statistic", r.statistic, false,
         "Hadri Panel Stationarity Test",
@@ -438,15 +438,15 @@ function _pvalue_bar_plot(prefix::String, labels::AbstractVector,
 end
 
 """
-    plot_result(r::MoonPerronResult; title="", save_path=nothing, level=5)
+    plot_result(r::MoonPerronResult; title="", save_path=nothing, alpha=0.05)
 
 Moon–Perron panel unit-root test: the two factor-adjusted statistics (`t_a*`,
 `t_b*`, N(0,1) under the unit-root null) against standard-normal CVs
 (left-tailed). The number of estimated factors is stated in the subtitle
-alongside the rejection count at the `level`% CV (default 5).
+alongside the rejection count at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::MoonPerronResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _grouped_normal_plot("moonperron", ["t_a*", "t_b*"],
         [r.t_a_statistic, r.t_b_statistic], [false, false],
@@ -455,7 +455,7 @@ function plot_result(r::MoonPerronResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PANICResult; title="", save_path=nothing, level=5)
+    plot_result(r::PANICResult; title="", save_path=nothing, alpha=0.05)
 
 PANIC pooled + idiosyncratic unit-root p-values as bars against `α` (default
 5%): the pooled p-value first, then per-unit p-values (capped at 11 units with
@@ -463,7 +463,7 @@ a cap note). The pooling method and factor count are stated in the subtitle
 alongside the rejection count.
 """
 function plot_result(r::PANICResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     nshow = min(length(r.individual_pvalues), 11)
     labels = vcat(["pooled"], ["unit $i" for i in 1:nshow])
@@ -476,15 +476,15 @@ function plot_result(r::PANICResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PesaranCIPSResult; title="", save_path=nothing, level=5)
+    plot_result(r::PesaranCIPSResult; title="", save_path=nothing, alpha=0.05)
 
 Pesaran CIPS panel unit-root test: a horizontal bar comparing the CIPS
 statistic to its 1/5/10% critical values (left-tailed). Lags, deterministic
 case, and cross-section size are stated in the subtitle alongside the reject
-decision at the `level`% CV (default 5).
+decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::PesaranCIPSResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _unitroot_bar_plot("cips", "CIPS statistic", r.cips_statistic,
         r.critical_values, true,
@@ -494,15 +494,15 @@ function plot_result(r::PesaranCIPSResult{T}; title::String="",
 end
 
 """
-    plot_result(r::KaoResult; title="", save_path=nothing, level=5)
+    plot_result(r::KaoResult; title="", save_path=nothing, alpha=0.05)
 
 Kao residual-based panel cointegration test: the five DF-type statistics (all
 N(0,1), left-tailed) against standard-normal CVs. The pooled AR coefficient
 and cross-section size are stated in the subtitle alongside the rejection
-count at the `level`% CV (default 5).
+count at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::KaoResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _grouped_normal_plot("kao", r.names, collect(r.statistics),
         fill(false, length(r.statistics)),
@@ -511,16 +511,16 @@ function plot_result(r::KaoResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PedroniResult; title="", save_path=nothing, level=5)
+    plot_result(r::PedroniResult; title="", save_path=nothing, alpha=0.05)
 
 Pedroni residual-based panel cointegration test: the seven statistics against
 standard-normal CVs — `panel-v` is right-tailed, the other six left-tailed
 (the per-bar CV reflects each statistic's own tail). Trend case and
 cross-section size are stated in the subtitle alongside the rejection count at
-the `level`% CV (default 5).
+the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::PedroniResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     right = [nm == "panel-v" for nm in r.names]
     _grouped_normal_plot("pedroni", r.names, collect(r.statistics), right,
@@ -530,15 +530,14 @@ function plot_result(r::PedroniResult{T}; title::String="",
 end
 
 """
-    plot_result(r::WesterlundResult; title="", save_path=nothing, level=5)
+    plot_result(r::WesterlundResult; title="", save_path=nothing, alpha=0.05)
 
 Westerlund ECM panel cointegration test: `Gt`, `Ga`, `Pt`, `Pa` (all N(0,1),
 left-tailed) against standard-normal CVs. Trend case and bootstrap replication
-count are stated in the subtitle alongside the rejection count at the `level`%
-CV (default 5).
+count are stated in the subtitle alongside the rejection count at significance level `alpha` (default `0.05`).
 """
 function plot_result(r::WesterlundResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _grouped_normal_plot("westerlund", r.names, collect(r.statistics),
         fill(false, length(r.statistics)),
@@ -548,7 +547,7 @@ function plot_result(r::WesterlundResult{T}; title::String="",
 end
 
 """
-    plot_result(r::EngleGrangerResult; title="", save_path=nothing, level=5)
+    plot_result(r::EngleGrangerResult; title="", save_path=nothing, alpha=0.05)
 
 Engle–Granger residual cointegration test: the residual-ADF p-value as a bar
 against `α` (default 5%). The statistic follows a nonstandard Dickey–Fuller
@@ -557,7 +556,7 @@ quantity. Lags, regressor count, and deterministic case are stated in the
 subtitle alongside the statistic value.
 """
 function plot_result(r::EngleGrangerResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("englegranger", ["residual ADF"], [r.pvalue],
         "Engle–Granger Cointegration Test",
@@ -566,7 +565,7 @@ function plot_result(r::EngleGrangerResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PhillipsOuliarisResult; title="", save_path=nothing, level=5)
+    plot_result(r::PhillipsOuliarisResult; title="", save_path=nothing, alpha=0.05)
 
 Phillips–Ouliaris residual cointegration test: the `Ẑ_t` and `Ẑ_α` p-values as
 bars against `α` (default 5%). Neither statistic carries stored CVs, so the
@@ -574,7 +573,7 @@ p-values are the plottable quantity. Kernel, bandwidth, and statistic values
 are stated in the subtitle.
 """
 function plot_result(r::PhillipsOuliarisResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("phillipsouliaris", ["Ẑ_t", "Ẑ_α"], [r.pvalue, r.z_alpha_pvalue],
         "Phillips–Ouliaris Cointegration Test",
@@ -584,14 +583,14 @@ function plot_result(r::PhillipsOuliarisResult{T}; title::String="",
 end
 
 """
-    plot_result(r::ParkAddedResult; title="", save_path=nothing, level=5)
+    plot_result(r::ParkAddedResult; title="", save_path=nothing, alpha=0.05)
 
 Park added-trends cointegration test: the `H(p,q)` Wald p-value (χ² with
 `q_add` degrees of freedom, upper tail) as a bar against `α` (default 5%).
 The statistic value and trend orders are stated in the subtitle.
 """
 function plot_result(r::ParkAddedResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("parkadded", ["H(p,q)"], [r.pvalue],
         "Park Added-Trends Cointegration Test",
@@ -626,15 +625,15 @@ function _chisq_bar_plot(prefix::String, stat_label::AbstractString, stat::Real,
 end
 
 """
-    plot_result(r::LjungBoxResult; title="", save_path=nothing, level=5)
+    plot_result(r::LjungBoxResult; title="", save_path=nothing, alpha=0.05)
 
 Ljung–Box portmanteau test: the Q-statistic against χ² 1/5/10% CVs
 (right-tailed: above CV rejects no-autocorrelation). Lags and degrees of
 freedom are stated in the subtitle alongside the reject decision at the
-`level`% CV (default 5).
+significance level `alpha` (default `0.05`).
 """
 function plot_result(r::LjungBoxResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("ljungbox", "LB Q statistic", r.statistic, r.df,
         "Ljung–Box Portmanteau Test", "lags=$(r.lags), df=$(r.df)";
@@ -642,14 +641,14 @@ function plot_result(r::LjungBoxResult{T}; title::String="",
 end
 
 """
-    plot_result(r::BoxPierceResult; title="", save_path=nothing, level=5)
+    plot_result(r::BoxPierceResult; title="", save_path=nothing, alpha=0.05)
 
 Box–Pierce portmanteau test: the Q-statistic against χ² 1/5/10% CVs
 (right-tailed). Lags and degrees of freedom are stated in the subtitle
-alongside the reject decision at the `level`% CV (default 5).
+alongside the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::BoxPierceResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("boxpierce", "BP Q statistic", r.statistic, r.df,
         "Box–Pierce Portmanteau Test", "lags=$(r.lags), df=$(r.df)";
@@ -657,7 +656,7 @@ function plot_result(r::BoxPierceResult{T}; title::String="",
 end
 
 """
-    plot_result(r::DurbinWatsonResult; title="", save_path=nothing, level=5)
+    plot_result(r::DurbinWatsonResult; title="", save_path=nothing, alpha=0.05)
 
 Durbin–Watson first-order autocorrelation test: the p-value as a bar against
 `α` (default 5%). The DW null distribution is nonstandard (regressor-dependent,
@@ -665,7 +664,7 @@ no stored CVs), so the p-value is the plottable quantity. The statistic (≈2
 under H₀) and sample size are stated in the subtitle.
 """
 function plot_result(r::DurbinWatsonResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("durbinwatson", ["DW"], [r.pvalue],
         "Durbin–Watson Autocorrelation Test",
@@ -674,7 +673,7 @@ function plot_result(r::DurbinWatsonResult{T}; title::String="",
 end
 
 """
-    plot_result(r::BDSResult; title="", save_path=nothing, level=5)
+    plot_result(r::BDSResult; title="", save_path=nothing, alpha=0.05)
 
 BDS independence test: per-`(m, ε)`-cell two-sided p-values as bars against
 `α` (default 5%), capped at 12 cells with a cap note. Cells live on different
@@ -683,7 +682,7 @@ sample (`T < 200`) makes the asymptotic p-values unreliable — flagged in the
 subtitle when set.
 """
 function plot_result(r::BDSResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     cells = [(i, j) for i in eachindex(r.m) for j in eachindex(r.eps)]
     nshow = min(length(cells), 12)
@@ -698,7 +697,7 @@ function plot_result(r::BDSResult{T}; title::String="",
 end
 
 """
-    plot_result(r::VarianceRatioResult; title="", save_path=nothing, level=5)
+    plot_result(r::VarianceRatioResult; title="", save_path=nothing, alpha=0.05)
 
 Variance-ratio random-walk test: per-`q` p-values plus the joint Chow–Denning
 p-value as bars against `α` (default 5%). The individual statistics are N(0,1)
@@ -708,7 +707,7 @@ branch when reported, matching `StatsAPI.pvalue`. Method and Wright-augmentation
 flags are stated in the subtitle.
 """
 function plot_result(r::VarianceRatioResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     qpvs = r.robust ? r.z_star_pvalue : r.z_pvalue
     cd = r.robust ? r.cd_star_pvalue : r.cd_pvalue
@@ -722,15 +721,15 @@ function plot_result(r::VarianceRatioResult{T}; title::String="",
 end
 
 """
-    plot_result(r::GrangerCausalityResult; title="", save_path=nothing, level=5)
+    plot_result(r::GrangerCausalityResult; title="", save_path=nothing, alpha=0.05)
 
 Granger causality Wald test: the χ² statistic against 1/5/10% CVs
 (right-tailed: above CV rejects non-causality). Causing/effect variables, lag
 order, and test type are stated in the subtitle alongside the reject decision
-at the `level`% CV (default 5).
+at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::GrangerCausalityResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("granger", "Wald χ² statistic", r.statistic, r.df,
         "Granger Causality Test",
@@ -739,10 +738,10 @@ function plot_result(r::GrangerCausalityResult{T}; title::String="",
 end
 
 """
-    plot_result(r::VECMGrangerResult; title="", save_path=nothing, level=5)
+    plot_result(r::VECMGrangerResult; title="", save_path=nothing, alpha=0.05)
 
 VECM Granger causality: short-run (Γ), long-run (α), and joint Wald χ²
-statistics, each against its own-df `level`% CV (default 5%; right-tailed).
+statistics, each against its own-df critical value at significance level `alpha` (default `0.05`; right-tailed).
 Causing/effect variables are stated in the subtitle alongside the rejection
 count.
 """
@@ -775,15 +774,14 @@ end
 # =============================================================================
 
 """
-    plot_result(r::LMTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::LMTestResult; title="", save_path=nothing, alpha=0.05)
 
 Lagrange-multiplier (score) test: the LM statistic against χ² 1/5/10% CVs
 (right-tailed: above CV rejects the restrictions). The score norm and sample
-size are stated in the subtitle alongside the reject decision at the `level`%
-CV (default 5).
+size are stated in the subtitle alongside the reject decision at significance level `alpha` (default `0.05`).
 """
 function plot_result(r::LMTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("lmtest", "LM statistic", r.statistic, r.df,
         "LM Specification Test", "‖s‖=$(_fmt(r.score_norm; digits=3)), n=$(r.nobs)";
@@ -791,14 +789,14 @@ function plot_result(r::LMTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::LRTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::LRTestResult; title="", save_path=nothing, alpha=0.05)
 
 Likelihood-ratio test: the LR statistic against χ² 1/5/10% CVs (right-tailed).
 Restricted/unrestricted parameter counts and sample size are stated in the
-subtitle alongside the reject decision at the `level`% CV (default 5).
+subtitle alongside the reject decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::LRTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("lrtest", "LR statistic", r.statistic, r.df,
         "LR Specification Test",
@@ -807,7 +805,7 @@ function plot_result(r::LRTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::EqualityTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::EqualityTestResult; title="", save_path=nothing, alpha=0.05)
 
 Grouped equality-of-distribution test: the p-value as a bar against `α`
 (default 5%). Member statistics live on different nulls (t/F/U/V/H/χ²), so
@@ -815,7 +813,7 @@ the p-value is the comparable quantity. Test name, method detail, and group
 count are stated in the subtitle.
 """
 function plot_result(r::EqualityTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("equality", [String(r.test_name)], [r.pvalue],
         "Equality-of-Distribution Test",
@@ -824,7 +822,7 @@ function plot_result(r::EqualityTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::HansenInstabilityResult; title="", save_path=nothing, level=5)
+    plot_result(r::HansenInstabilityResult; title="", save_path=nothing, alpha=0.05)
 
 Hansen parameter-instability test for a cointegrating regression: the `L_c`
 p-value as a bar against `α` (default 5%). `L_c` follows a nonstandard
@@ -833,7 +831,7 @@ quantity. Deterministic cases and parameter counts are stated in the subtitle
 alongside the statistic value.
 """
 function plot_result(r::HansenInstabilityResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("hanseninst", ["L_c"], [r.pvalue],
         "Hansen Instability Test",
@@ -843,7 +841,7 @@ function plot_result(r::HansenInstabilityResult{T}; title::String="",
 end
 
 """
-    plot_result(r::NormalityTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::NormalityTestResult; title="", save_path=nothing, alpha=0.05)
 
 Multivariate normality test: overall + per-component p-values as bars against
 `α` (default 5%). Member tests span χ² and non-χ² nulls, so p-values are the
@@ -851,7 +849,7 @@ comparable quantity. Test name, degrees of freedom, and variable count are
 stated in the subtitle.
 """
 function plot_result(r::NormalityTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     labels = ["overall"]
     pvs = [r.pvalue]
@@ -865,7 +863,7 @@ function plot_result(r::NormalityTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::FactorBreakResult; title="", save_path=nothing, level=5)
+    plot_result(r::FactorBreakResult; title="", save_path=nothing, alpha=0.05)
 
 Factor-model structural-break test: the sup-statistic p-value as a bar against
 `α` (default 5%). Sup statistics follow non-χ² nulls with no stored CVs, so
@@ -874,7 +872,7 @@ are stated in the subtitle.
 """
 function plot_result(r::FactorBreakResult{T}; title::String="",
                      dates::Union{AbstractVector,Nothing}=nothing,
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
     bd = if r.break_date === nothing
@@ -891,7 +889,7 @@ function plot_result(r::FactorBreakResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PanelTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::PanelTestResult; title="", save_path=nothing, alpha=0.05)
 
 Panel specification test: the p-value as a bar against `α` (default 5%). The
 dispatch covers heterogeneous panel tests with no common null scale, so the
@@ -899,7 +897,7 @@ p-value is the comparable quantity. Test name and description are stated in
 the subtitle.
 """
 function plot_result(r::PanelTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _pvalue_bar_plot("paneltest", [r.test_name], [r.pvalue],
         "Panel Specification Test", r.description;
@@ -907,15 +905,15 @@ function plot_result(r::PanelTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::PVARTestResult; title="", save_path=nothing, level=5)
+    plot_result(r::PVARTestResult; title="", save_path=nothing, alpha=0.05)
 
 Panel-VAR specification (Hansen J) test: the statistic against χ² 1/5/10% CVs
 (right-tailed: above CV rejects the over-identifying restrictions).
 Instrument/parameter counts are stated in the subtitle alongside the reject
-decision at the `level`% CV (default 5).
+decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::PVARTestResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("pvartest", "J statistic", r.statistic, r.df,
         "Panel-VAR Specification Test",
@@ -924,15 +922,15 @@ function plot_result(r::PVARTestResult{T}; title::String="",
 end
 
 """
-    plot_result(r::VECMRestrictionTest; title="", save_path=nothing, level=5)
+    plot_result(r::VECMRestrictionTest; title="", save_path=nothing, alpha=0.05)
 
 Johansen LR test of a cointegrating-structure restriction: the LR statistic
 against χ² 1/5/10% CVs (right-tailed: above CV rejects the restriction).
 Restriction kind and rank are stated in the subtitle alongside the reject
-decision at the `level`% CV (default 5).
+decision at the significance level `alpha` (default `0.05`).
 """
 function plot_result(r::VECMRestrictionTest{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
     _chisq_bar_plot("vecmrestr", "LR statistic", r.lr_stat, r.df,
         "VECM Restriction Test", "$(r.kind), rank=$(r.rank)";
@@ -949,7 +947,7 @@ panel subtitle states stationarity and the largest modulus. There is no
 statistic or p-value on this diagnostic, so no `level` keyword applies.
 """
 function plot_result(r::VARStationarityResult{T,E}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T,E}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T,E}
     id = _next_plot_id("varstab")
     rows = Vector{Pair{String,String}}[]
     for lambda in r.eigenvalues
@@ -992,12 +990,12 @@ critical values at `r.alpha_levels`, marking rejection at the 5% level in the su
 # Keyword Arguments
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::OnatskiQTestResult{T};
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     id = _next_plot_id("onatski_q")
     n_cv = min(length(r.crit_vals), length(r.alpha_levels))
     labels = String["R̂ statistic"]
@@ -1038,13 +1036,13 @@ Plot Ahn & Horenstein (2013) static factor selection [`AhnHorensteinResult`](@re
 - `view::Symbol=:ratios`: View to render (`:ratios` or `:eigenvalues`)
 - `ncols::Int=0`: Grid column count (`0` = auto; defaults to `2` for `:ratios`)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::AhnHorensteinResult{T};
                      view::Symbol=:ratios,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     if view === :ratios
         n_er = length(r.er)
         n_gr = length(r.gr)
@@ -1106,12 +1104,12 @@ against the calibrated edge threshold ``\\hat{\\delta} =`` `r.delta`.
 # Keyword Arguments
 - `ncols::Int=0`: Grid column count (`0` = auto; defaults to `2` when gap panel is shown)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::OnatskiEDResult{T};
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     n_ev = length(r.eigenvalues)
     n_show = min(n_ev, max(r.k_max + 5, 20))
     ks = collect(1:n_show)
@@ -1145,6 +1143,279 @@ function plot_result(r::OnatskiEDResult{T};
     ncols_use = (ncols <= 0 && length(panels) == 2) ? 2 : ncols
     note = n_show < n_ev ? "Showing $(n_show) of $(n_ev) eigenvalues." : ""
     p = _make_plot(panels; title=ft, ncols=ncols_use, note=note)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+# =============================================================================
+# Additional unit-root, correlation, panel, normality & factor-selection tests
+# =============================================================================
+
+"""
+    plot_result(r::DFGLSResult; title="", save_path=nothing, alpha=0.05)
+
+Elliott–Rothenberg–Stock DF-GLS unit-root test: horizontal bar comparing the DF-GLS
+t-statistic to its 1/5/10% critical values (left-tailed), with `P_T`, `MZa`, `MZt`,
+`MSB`, and `MPT` annotated in the panel subtitle.
+"""
+function plot_result(r::DFGLSResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    _unitroot_bar_plot("dfgls", "DF-GLS τ", r.statistic, r.critical_values, true,
+        "DF-GLS Unit-Root Test",
+        "lags=$(r.lags), $(r.regression), PT=$(_fmt(r.pt_statistic; digits=2)), MZt=$(_fmt(r.MZt; digits=2))";
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::EDFTestResult; title="", save_path=nothing, alpha=0.05)
+
+Empirical-distribution-function goodness-of-fit test ([`EDFTestResult`](@ref)):
+horizontal bar comparing the modified statistic against critical values when stored,
+or p-value against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::EDFTestResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    sub = "$(r.test) ($(r.dist), params=$(r.params)), case=$(r.case), n=$(r.nobs)"
+    if !isempty(r.critical_values) && isfinite(r.statistic)
+        _unitroot_bar_plot("edf", "$(r.test) stat", r.statistic, r.critical_values, false,
+            "EDF Goodness-of-Fit Test", sub;
+            title=title, save_path=save_path, alpha=alpha)
+    else
+        _pvalue_bar_plot("edf", [string(r.test)], [Float64(r.pvalue)],
+            "EDF Goodness-of-Fit Test", sub;
+            title=title, save_path=save_path, alpha=alpha)
+    end
+end
+
+"""
+    plot_result(r::CorTestResult; title="", save_path=nothing, conf_level=nothing)
+
+Correlation test ([`CorTestResult`](@ref)): dot-and-whisker displaying the estimated
+correlation coefficient and its confidence interval against a zero reference line.
+"""
+function plot_result(r::CorTestResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     conf_level::Union{Real,Nothing}=nothing) where {T}
+    lv = conf_level === nothing ? Float64(r.conf_level) : _validate_conf_level(conf_level)
+    lo, hi = Float64(r.ci_lower), Float64(r.ci_upper)
+    if !isapprox(lv, Float64(r.conf_level); atol=1e-12) && isfinite(r.estimate) && abs(r.estimate) < 1 && r.n > 3
+        z = _conf_z(lv)
+        fz = atanh(Float64(r.estimate))
+        se_z = 1.0 / sqrt(Float64(r.n - 3))
+        lo = tanh(fz - z * se_z)
+        hi = tanh(fz + z * se_z)
+    end
+    id = _next_plot_id("cortest")
+    data = "[{\"name\":$(_json("$(r.method) r")),\"effect\":$(_json(Float64(r.estimate))),\"ci_lo\":$(_json(lo)),\"ci_hi\":$(_json(hi))}]"
+    js = _render_coef_plot_js(id, data; ref_value=0, xlabel="Correlation", ylabel="")
+    ft = isempty(title) ? "Correlation Test ($(r.method))" : title
+    sub = "r=$(_fmt(r.estimate; digits=3)), stat=$(_fmt(r.statistic; digits=3)), " *
+          "p=$(_format_pvalue(r.pvalue)), n=$(r.n), $(_ci_pct(lv))% CI"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ft, subtitle=sub, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(r::DumitrescuHurlinResult; title="", save_path=nothing, alpha=0.05)
+
+Dumitrescu–Hurlin panel Granger non-causality test: horizontal p-value bars for
+`Z̄`, `Z̃` (and bootstrap when computed) against significance level `alpha` (default `0.05`).
+"""
+function plot_result(r::DumitrescuHurlinResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    labels = String["Z̄ (asymptotic)", "Z̃ (finite-T)"]
+    pvs = Float64[r.Zbar_pvalue, r.Ztilde_pvalue]
+    if r.bootstrap > 0 && isfinite(r.bootstrap_pvalue)
+        push!(labels, "Bootstrap")
+        push!(pvs, Float64(r.bootstrap_pvalue))
+    end
+    sub = "$(r.cause) → $(r.effect): W̄=$(_fmt(r.Wbar; digits=3)), p=$(r.p), N=$(r.N)"
+    _pvalue_bar_plot("dh_panel", labels, pvs, "Dumitrescu–Hurlin Panel Causality", sub;
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::FisherJohansenResult; title="", save_path=nothing, alpha=0.05)
+
+Maddala–Wu / Fisher panel Johansen cointegration test: horizontal p-value bars for
+combined trace and max-eigenvalue tests at each null rank `r ≤ k` against `alpha`.
+"""
+function plot_result(r::FisherJohansenResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    labels = String[]
+    pvs = Float64[]
+    for (i, rk) in enumerate(r.ranks)
+        push!(labels, "Trace r≤$rk")
+        push!(pvs, Float64(r.trace_pvalues[i]))
+        if i <= length(r.max_pvalues)
+            push!(labels, "Max r≤$rk")
+            push!(pvs, Float64(r.max_pvalues[i]))
+        end
+    end
+    sub = "combine=$(r.combine), rank=$(r.rank), lags=$(r.lags), N=$(r.n_units)"
+    _pvalue_bar_plot("fisher_joh", labels, pvs, "Fisher–Johansen Panel Cointegration", sub;
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(s::PanelUnitRootSummary; title="", save_path=nothing, alpha=0.05)
+
+Panel unit-root test battery summary: horizontal p-value bars for every completed
+test (LLC, IPS, Breitung, Fisher, Hadri, PANIC, Pesaran CIPS, Moon–Perron) against
+significance level `alpha` (default `0.05`).
+"""
+function plot_result(s::PanelUnitRootSummary; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05)
+    labels = String[]
+    pvs = Float64[]
+    s.llc !== nothing && (push!(labels, "LLC"); push!(pvs, Float64(s.llc.pvalue)))
+    s.ips !== nothing && (push!(labels, "IPS"); push!(pvs, Float64(s.ips.pvalue)))
+    s.breitung !== nothing && (push!(labels, "Breitung"); push!(pvs, Float64(s.breitung.pvalue)))
+    s.fisher !== nothing && (push!(labels, "Fisher"); push!(pvs, Float64(s.fisher.pvalue)))
+    s.hadri !== nothing && (push!(labels, "Hadri (H₀: stat.)"); push!(pvs, Float64(s.hadri.pvalue)))
+    s.panic !== nothing && (push!(labels, "PANIC (pooled)"); push!(pvs, Float64(s.panic.pooled_pvalue)))
+    s.cips !== nothing && (push!(labels, "Pesaran CIPS"); push!(pvs, Float64(s.cips.pvalue)))
+    if s.moon_perron !== nothing
+        push!(labels, "Moon–Perron t_a*")
+        push!(pvs, Float64(s.moon_perron.pvalue_a))
+        push!(labels, "Moon–Perron t_b*")
+        push!(pvs, Float64(s.moon_perron.pvalue_b))
+    end
+    isempty(labels) && throw(ArgumentError("PanelUnitRootSummary contains no completed tests"))
+    err_str = isempty(s.errors) ? "" : " ($(length(s.errors)) failed)"
+    _pvalue_bar_plot("pur_summary", labels, pvs, "Panel Unit-Root Summary Battery",
+        "$(length(labels)) p-values reported$(err_str)";
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(suite::NormalityTestSuite; title="", save_path=nothing, alpha=0.05)
+
+Multivariate normality test suite: horizontal p-value bars for every included
+normality test against significance level `alpha` (default `0.05`).
+"""
+function plot_result(suite::NormalityTestSuite{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    isempty(suite.results) && throw(ArgumentError("NormalityTestSuite contains no test results"))
+    labels = String[string(r.test_name) for r in suite.results]
+    pvs = Float64[Float64(r.pvalue) for r in suite.results]
+    _pvalue_bar_plot("norm_suite", labels, pvs, "Multivariate Normality Test Suite",
+        "$(length(suite.results)) tests, $(suite.n_vars) vars, n=$(suite.n_obs)";
+        title=title, save_path=save_path, alpha=alpha)
+end
+
+"""
+    plot_result(r::ArellanoBondARTestResult; title="", save_path=nothing, alpha=0.05)
+
+Arellano–Bond serial-correlation test `AR(m)`: horizontal bar comparing the `z`
+statistic against two-sided standard-normal 1/5/10% critical values.
+"""
+function plot_result(r::ArellanoBondARTestResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    a = _validate_plot_alpha(alpha)
+    cv = Dict(k => quantile(Normal(), 1 - k / 200) for k in (1, 5, 10))
+    zabs = abs(Float64(r.statistic))
+    id = _next_plot_id("ab_ar")
+    js = _teststat_bar_panel(id, "|AR($(r.order)) z|", zabs, cv)
+    zcrit = quantile(Normal(), 1 - a / 2)
+    rej = zabs > zcrit ? "reject H₀" : "fail to reject H₀"
+    ft = isempty(title) ? "Arellano–Bond AR($(r.order)) Test" : title
+    sub = "z=$(_fmt(r.statistic; digits=3)), p=$(_format_pvalue(r.pvalue)) — $(_alpha_label(a)): $(rej)"
+    p = _make_plot([_PanelSpec(id, sub, js)]; title=ft)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(r::HallinLiskaResult; title="", save_path=nothing)
+
+Hallin–Liška (2007) dynamic factor selection: two-panel plot of selected `q(c)` and
+subpanel-dispersion `S(c)` over the penalty-constant grid `c_grid`.
+"""
+function plot_result(r::HallinLiskaResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    cg = Float64.(r.c_grid)
+    id1 = _next_plot_id("hl_qc")
+    rows1 = [Pair{String,String}["x" => _json(cg[i]), "q" => _json(r.q_by_c[i])]
+             for i in eachindex(cg)]
+    s1 = _series_json(["q̂(c)"], [_PLOT_SERIES[1]]; keys=["q"])
+    js1 = _render_line_js(id1, _json_array_of_objects(rows1), s1;
+                          xlabel="Penalty constant c", ylabel="Selected q(c)")
+    p1 = _PanelSpec(id1, "Selected Dynamic Factors q(c) (chosen q=$(r.q))", js1)
+
+    id2 = _next_plot_id("hl_sc")
+    rows2 = [Pair{String,String}["x" => _json(cg[i]), "s" => _json(Float64(r.S_c[i]))]
+             for i in eachindex(cg)]
+    s2 = _series_json(["S(c)"], [_PLOT_SERIES[2]]; keys=["s"])
+    js2 = _render_line_js(id2, _json_array_of_objects(rows2), s2;
+                          xlabel="Penalty constant c", ylabel="Subpanel variance S(c)")
+    p2 = _PanelSpec(id2, "Stability Criterion S(c) ($(r.penalty))", js2)
+
+    lo, hi = r.stability_interval
+    ft = isempty(title) ?
+        "Hallin–Liška (2007) Factor Selection (q=$(r.q), stable c∈[$(_fmt(lo; digits=3)), $(_fmt(hi; digits=3))])" :
+        title
+    p = _make_plot([p1, p2]; title=ft, ncols=2)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(r::BaiNgQResult; title="", save_path=nothing)
+
+Bai–Ng (2007) dynamic-factor rank diagnostic: grouped bar plot of normalized
+eigenvalue ratios `D₁(k)` and `D₂(k)` against threshold `r.threshold`.
+"""
+function plot_result(r::BaiNgQResult{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    n = max(length(r.D1), length(r.D2))
+    labels = ["k=$(i)" for i in 1:n]
+    d1 = [i <= length(r.D1) ? Float64(r.D1[i]) : NaN for i in 1:n]
+    d2 = [i <= length(r.D2) ? Float64(r.D2[i]) : NaN for i in 1:n]
+    thr = Float64(r.threshold)
+    rows = [Pair{String,String}["x" => _json(labels[i]), "d1" => _json(d1[i]),
+                                "d2" => _json(d2[i]), "thr" => _json(thr)]
+            for i in 1:n]
+    s_json = _series_json(["D₁(k)", "D₂(k)", "Threshold"],
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_ALERT];
+                          keys=["d1", "d2", "thr"])
+    id = _next_plot_id("baing_q")
+    js = _render_bar_js(id, _json_array_of_objects(rows), s_json;
+                        mode="grouped", orientation="h",
+                        xlabel="Ratio value", ylabel="")
+    ft = isempty(title) ? "Bai–Ng (2007) Dynamic Factor Selection" : title
+    sub = "q_D1=$(r.q_D1), q_D2=$(r.q_D2), static r=$(r.r), threshold=$(_fmt(r.threshold; digits=3))"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ft, subtitle=sub, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+"""
+    plot_result(r::AmengualWatsonResult; title="", save_path=nothing)
+
+Amengual–Watson (2007) dynamic-factor count comparison: horizontal bar chart of
+selected dynamic factor rank `q` alongside static IC selections `IC₁`, `IC₂`, `IC₃`.
+"""
+function plot_result(r::AmengualWatsonResult; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
+    labels = ["Dynamic q", "Static IC₁", "Static IC₂", "Static IC₃"]
+    vals = Float64[r.q, r.r_IC1, r.r_IC2, r.r_IC3]
+    id = _next_plot_id("aw_q")
+    s_json = _series_json(["Factors"], [_PLOT_SERIES[1]]; keys=["v"])
+    js = _render_bar_js(id, _keyed_rows_json(labels, Pair{String,AbstractVector}["v" => vals]), s_json;
+                        mode="grouped", orientation="h",
+                        xlabel="Number of factors", ylabel="")
+    ft = isempty(title) ? "Amengual–Watson (2007) Dynamic Factor Selection" : title
+    sub = "q=$(r.q), factor VAR lag p=$(r.p)"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ft, subtitle=sub, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

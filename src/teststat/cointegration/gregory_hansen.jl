@@ -80,6 +80,7 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
     best_zt_break = start_idx
     best_za_break = start_idx
 
+    y_scale = norm(y .- mean(y))
     for tb in start_idx:end_idx
         DU = T.((1:n_obs) .> tb)
 
@@ -92,13 +93,21 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
             hcat(ones(T, n_obs), DU, X_regs, X_shift)
         end
 
-        beta = _singular_guard(() -> Z \ y, Z, "gregory_hansen_test",
-                               "cointegrating design matrix is singular")
-        resid_vec = y - Z * beta
+        ok_z, Zn, _ = _equilibrate_columns(Z)
+        ok_z || throw(SingularSystemError(
+            "gregory_hansen_test: cointegrating design matrix is singular"; cond=Inf))
+        beta_n = _singular_guard(() -> qr(Zn) \ y, Zn, "gregory_hansen_test",
+                                 "cointegrating design matrix is singular")
+        resid_vec = y - Zn * beta_n
 
-        adf_stat, _ = _gh_adf_on_residuals(resid_vec, n_obs, max_p, lags, T)
-
-        zt_stat, za_stat = _gh_pp_on_residuals(resid_vec, n_obs, T)
+        if y_scale > zero(T) && norm(resid_vec) <= T(100) * eps(T) * y_scale
+            adf_stat = T(-Inf)
+            zt_stat = T(-Inf)
+            za_stat = T(-Inf)
+        else
+            adf_stat, _ = _gh_adf_on_residuals(resid_vec, n_obs, max_p, lags, T)
+            zt_stat, za_stat = _gh_pp_on_residuals(resid_vec, n_obs, T)
+        end
 
         if adf_stat < min_adf
             min_adf = adf_stat
@@ -114,7 +123,7 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
         end
     end
 
-    isinf(min_adf) && throw(SingularSystemError(
+    min_adf == T(Inf) && throw(SingularSystemError(
         "gregory_hansen_test: all candidate break/lag residual regressions are singular";
         cond=Inf))
 
@@ -176,14 +185,8 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
             X_ic = _gh_adf_build_X(resid_vec, dr, n, p, max_p_eff)
             k_params = size(X_ic, 2)
             nobs_ic <= k_params && continue
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B = F \ Y_ic
-            e = Y_ic .- X_ic * B
-            ssr = dot(e, e)
-            ssr > zero(T) || continue
-            log_ssr = log(ssr / T(nobs_ic))
+            log_ssr = _equilibrated_qr_log_sigma2(X_ic, Y_ic)
+            log_ssr === nothing && continue
             ic = if lags_spec === :aic
                 log_ssr + T(2) * T(k_params) / T(nobs_ic)
             elseif lags_spec === :bic
@@ -205,21 +208,7 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
     Y_dep = dr[(best_p+1):end]
     X = _gh_adf_build_X(resid_vec, dr, n, best_p, best_p)
     nobs <= size(X, 2) && return (T(Inf), best_p)
-    F = qr(X)
-    R = UpperTriangular(F.R)
-    r_diag = abs.(diag(R))
-    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
-    B = F \ Y_dep
-    e = Y_dep .- X * B
-    sigma2 = dot(e, e) / T(nobs - size(X, 2))
-    R_inv = try
-        inv(R)
-    catch _err
-        _is_numerical_fallback_error(_err) || rethrow(_err)
-        return (T(Inf), best_p)
-    end
-    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
-    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    stat = _equilibrated_qr_tstat(X, Y_dep, 1; tol=max(T(1e-10), T(100) * eps(T)), fail_val=T(Inf))
     return (stat, best_p)
 end
 
@@ -229,9 +218,11 @@ function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) wh
     nobs = n - 1
 
     Sll = dot(e_lag, e_lag)
+    Sll <= zero(T) && return (T(-Inf), T(-Inf))
     rho = dot(e_lag, e_curr) / Sll
     u = e_curr - rho * e_lag
     sigma2 = dot(u, u) / nobs
+    sigma2 <= zero(T) && return (T(-Inf), T(-Inf))
 
     bw = floor(Int, 4 * (nobs / 100)^0.25)
     gamma0 = sigma2
@@ -241,6 +232,7 @@ function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) wh
         gamma_j = sum(u[j+1:nobs] .* u[1:nobs-j]) / nobs
         lrv += 2 * w * gamma_j
     end
+    lrv = max(lrv, sigma2 * T(1e-6))
 
     se_rho = sqrt(sigma2 / Sll)
     t_rho = (rho - 1) / se_rho

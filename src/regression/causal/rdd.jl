@@ -554,8 +554,8 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     pval = se_rob > zero(T) ?
            2 * (one(T) - Distributions.cdf(Distributions.Normal(), abs(zstat))) : T(NaN)
 
-    nl = count(i -> xv[i] < c && abs(xv[i] - c) <= h_use, 1:n)
-    nr = count(i -> xv[i] >= c && abs(xv[i] - c) <= h_use, 1:n)
+    nl = count(i -> xv[i] < c && _rd_kernel((xv[i] - c) / h_use, kernel) > zero(T), 1:n)
+    nr = count(i -> xv[i] >= c && _rd_kernel((xv[i] - c) / h_use, kernel) > zero(T), 1:n)
 
     return RDDResult{T}(tau_conv, tau_bc, se_conv, se_rob, ci_c, ci_r, pval, zstat,
                         h_use, b_use, nl, nr, c, p, kernel, T(lv),
@@ -589,12 +589,17 @@ function Base.show(io::IO, r::RDDResult{T}) where {T}
 end
 
 """
-    report(r::RDDResult)
+    report(r::RDDResult; conf_level=default_ci_level(r))
+    report(io::IO, r::RDDResult; conf_level=default_ci_level(r))
 
 Print the conventional and robust bias-corrected estimates side by side, with the
 bandwidths and effective sample sizes.
+
+# Keyword Arguments
+- `conf_level::Real=default_ci_level(r)`: confidence level in `(0, 1)` for reported intervals.
 """
-function report(io::IO, r::RDDResult{T}) where {T}
+function report(io::IO, r::RDDResult{T}; conf_level::Real=default_ci_level(r)) where {T}
+    lv = _validate_conf_level(conf_level)
     rows = ["Design" => string(r.design),
             "Cutoff" => _fmt(r.cutoff; digits=4),
             "Polynomial order" => string(r.p),
@@ -610,7 +615,7 @@ function report(io::IO, r::RDDResult{T}) where {T}
                 ["Conventional", "Robust (bias-corrected)"],
                 T[r.tau_conventional, r.tau_bias_corrected],
                 T[r.se_conventional, r.se_robust];
-                dist=:z, level=r.level)
+                dist=:z, level=lv)
     return nothing
 end
-report(r::RDDResult) = report(stdout, r)
+report(r::RDDResult; conf_level::Real=default_ci_level(r)) = report(stdout, r; conf_level=conf_level)

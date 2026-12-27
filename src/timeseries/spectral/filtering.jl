@@ -58,7 +58,8 @@ function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real;
     dts = _coerce_model_dates(dates; len=n)
 
     yv = Vector{T}(y)
-    yd = yv .- mean(yv)
+    # Preserve the DC mean component when f_low == 0 (low-pass / full-band, EMP-034).
+    yd = fl == zero(T) ? yv : (yv .- mean(yv))
     Y = FFTW.fft(yd)
 
     # Zero out frequencies outside the band
@@ -82,8 +83,9 @@ filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real; kwargs...)
     filter_bandpass(Float64.(y), f_low, f_high; kwargs...)
 
 # Keyword convenience wrapper (used by apply_filter(d, :bandpass; f_low=..., f_high=...))
-filter_bandpass(y::AbstractVector; f_low::Real=2π/32, f_high::Real=2π/6) =
-    filter_bandpass(y, f_low, f_high)
+filter_bandpass(y::AbstractVector; f_low::Real=2π/32, f_high::Real=2π/6,
+                dates::Union{Nothing,AbstractVector}=nothing) =
+    filter_bandpass(y, f_low, f_high; dates=dates)
 
 # =============================================================================
 # Transfer Function Analysis
@@ -138,7 +140,7 @@ function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
 
     elseif filter == :baxter_king
         K >= 1 || throw(ArgumentError("K must be ≥ 1, got $K"))
-        (pl > 2 && pu > pl) || throw(ArgumentError("Require 2 < pl < pu, got pl=$pl, pu=$pu"))
+        (pl >= 2 && pu > pl) || throw(ArgumentError("Require 2 ≤ pl < pu, got pl=$pl, pu=$pu"))
         # Baxter-King symmetric MA filter gain (default: 6-32 quarter business cycle band)
         f_low = 2π / pu
         f_high = 2π / pl

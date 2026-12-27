@@ -450,7 +450,7 @@ const _MEM_OM = MacroEconometricModels
         for (oc, rows) in pats
             ybar = vec(mean(X_miss[rows, oc]; dims=1))
             diff_p = ybar .- r_mcar.mu_hat[oc]
-            Sig_oo = r_mcar.sigma_hat[oc, oc]
+            Sig_oo = (250 / 249) .* r_mcar.sigma_hat[oc, oc]
             d2_oracle += length(rows) * dot(diff_p, Sig_oo \ diff_p)
             df_oracle += length(oc)
         end

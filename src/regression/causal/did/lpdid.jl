@@ -133,15 +133,17 @@ function estimate_did_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
 
     spec_type = nonabsorbing !== nothing ? (oneoff ? :oneoff : :nonabsorbing) : :absorbing
 
-    # Validate pooled window specifications
-    if post_pooled !== nothing
-        (post_pooled[1] >= 0 && post_pooled[1] <= post_pooled[2]) ||
-            throw(ArgumentError("post_pooled must satisfy 0 <= start <= end, got $post_pooled"))
+    # Validate pooled window specifications; default post_pooled=(0, horizon) when output=:pooled
+    eff_post_pooled = (only_pooled && post_pooled === nothing && pre_pooled === nothing) ?
+                      (0, post_window) : post_pooled
+    if eff_post_pooled !== nothing
+        (eff_post_pooled[1] >= 0 && eff_post_pooled[1] <= eff_post_pooled[2]) ||
+            throw(ArgumentError("post_pooled must satisfy 0 <= start <= end, got $eff_post_pooled"))
     end
     pre_pooled_lags = pre_pooled === nothing ? nothing : _normalize_pre_pooled(pre_pooled)
 
     # Max horizons needed for CCS
-    post_ccs_max = max(post_window, post_pooled !== nothing ? post_pooled[2] : 0)
+    post_ccs_max = max(post_window, eff_post_pooled !== nothing ? eff_post_pooled[2] : 0)
     pre_ccs_max = max(pre_window, pre_pooled_lags !== nothing ? pre_pooled_lags[2] : 0)
 
     # Build Clean Control Sample indicators
@@ -192,7 +194,7 @@ function estimate_did_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
     pooled_post_result = if !only_event
         _lpdid_pooled_regression(
             pd, outcome_col, cov_cols, switching, ccs_post, panel_idx, all_times,
-            post_pooled, ylags, dylags, pmd, pmd_baseline, reweight, cluster, conf_level, true, T)
+            eff_post_pooled, ylags, dylags, pmd, pmd_baseline, reweight, cluster, conf_level, true, T)
     else
         nothing
     end

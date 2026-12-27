@@ -37,16 +37,17 @@ the recursion π₀ = 1, π_k = π_{k−1}·(k−1−d)/k. For `d == 0` returns 
 
 Reused by EV-14 (FIGARCH) — keep the name and signature stable.
 """
-function _frac_diff_weights(d::T, K::Int) where {T<:AbstractFloat}
+function _frac_diff_weights(d::Real, K::Int)
     K < 0 && throw(ArgumentError("K must be non-negative, got $K"))
+    T = float(typeof(d))
+    dd = T(d)
     w = Vector{T}(undef, K + 1)
     w[1] = one(T)
     @inbounds for k in 1:K
-        w[k+1] = w[k] * (T(k - 1) - d) / T(k)
+        w[k+1] = w[k] * (T(k - 1) - dd) / T(k)
     end
     w
 end
-_frac_diff_weights(d::Real, K::Int) = _frac_diff_weights(float(d), K)
 
 """
     _frac_diff(y, d; method=:auto) -> Vector
@@ -136,8 +137,9 @@ this reduces exactly to `_arfima0_autocov`.
 """
 function _arfima_autocov(d::T, phi::Vector{T}, theta::Vector{T}, sigma2::T,
                          maxlag::Int; trunc::Int=200) where {T<:AbstractFloat}
+    trunc >= 1 || throw(ArgumentError("trunc must be >= 1, got $trunc"))
     (isempty(phi) && isempty(theta)) && return _arfima0_autocov(d, sigma2, maxlag)
-    L = min(trunc, maxlag + 50)
+    L = trunc
     psi = vcat(one(T), _compute_psi_weights(phi, theta, L))   # ψ₀=1, …, ψ_L
     gu = _arfima0_autocov(d, sigma2, maxlag + L)              # γ_u up to maxlag+L
     guf(k::Int) = gu[abs(k)+1]
@@ -208,11 +210,19 @@ end
 # ARFIMA estimation
 # =============================================================================
 
-# logit maps ξ (unconstrained) ↦ d ∈ (−0.5, 0.5)
-_arfima_d(xi::T) where {T} = -T(0.5) + one(T) / (one(T) + exp(-xi))
-_arfima_xi(d::T) where {T} = log((d + T(0.5)) / (T(0.5) - d))
+# logit maps ξ (unconstrained) ↦ d ∈ (−0.5, 0.5); clamped at ±12 so d stays strictly interior
+function _arfima_d(xi::T) where {T}
+    xi_c = clamp(xi, -T(12), T(12))
+    -T(0.5) + one(T) / (one(T) + exp(-xi_c))
+end
+function _arfima_xi(d::T) where {T}
+    pad = max(T(1e-6), T(100) * eps(float(real(T))))
+    dc = clamp(d, -T(0.5) + pad, T(0.5) - pad)
+    log((dc + T(0.5)) / (T(0.5) - dc))
+end
 # dd/dξ = (d+0.5)(0.5−d) for the delta method
 _arfima_ddxi(d::T) where {T} = (d + T(0.5)) * (T(0.5) - d)
+@inline _arfima_at_boundary(d::T) where {T<:AbstractFloat} = abs(d) >= T(0.5) - max(T(1e-5), T(100) * eps(T))
 
 """
     _arfima_components(d, c, phi, theta, y, method; trunc) -> (loglik, sigma2, residuals, fitted)
@@ -372,12 +382,14 @@ estimate_arfima(y::AbstractVector, p::Int, q::Int; kwargs...) =
 """d standard error via the numerical Hessian of the negloglik + logit delta method."""
 function _arfima_dse(pv::Vector{T}, y::Vector{T}, p::Int, q::Int, method::Symbol,
                      d::T, trunc::Int) where {T<:AbstractFloat}
+    _arfima_at_boundary(d) && return T(NaN)
     obj = p2 -> _arfima_negloglik(p2, y, p, q, method; trunc=trunc)
     try
         H = _numerical_hessian(obj, pv)
         H_sym = T(0.5) .* (H .+ H')
         C = isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
-        se_xi = sqrt(max(C[1, 1], zero(T)))
+        (isfinite(C[1, 1]) && C[1, 1] > zero(T)) || return T(NaN)
+        se_xi = sqrt(C[1, 1])
         abs(_arfima_ddxi(d)) * se_xi
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
@@ -413,7 +425,12 @@ function _arfima_vcov(m::ARFIMAModel)
         J[i, i] = one(T)
     end
     V = J * C_pv * J'
-    return T(0.5) .* (V .+ V')
+    V = T(0.5) .* (V .+ V')
+    if _arfima_at_boundary(m.d)
+        V[2, :] .= T(NaN)
+        V[:, 2] .= T(NaN)
+    end
+    return V
 end
 
 """
@@ -426,7 +443,7 @@ logit delta method).
 function _arfima_stderror(m::ARFIMAModel)
     T = eltype(m.y)
     V = _arfima_vcov(m)
-    return sqrt.(max.(diag(V), zero(T)))
+    return T[(isfinite(V[i, i]) && V[i, i] > zero(T)) ? sqrt(V[i, i]) : T(NaN) for i in 1:size(V, 1)]
 end
 
 StatsAPI.vcov(m::ARFIMAModel) = _arfima_vcov(m)

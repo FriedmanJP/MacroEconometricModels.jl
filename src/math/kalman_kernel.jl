@@ -67,6 +67,28 @@ end
     return md
 end
 
+@inline function _riccati_converged(P_curr::AbstractMatrix{T}, P_prev::AbstractMatrix{T},
+                                    eps_T::T) where {T<:AbstractFloat}
+    p_scale = zero(T)
+    @inbounds for i in eachindex(P_curr)
+        a = abs(P_curr[i])
+        isfinite(a) || return false
+        a > p_scale && (p_scale = a)
+    end
+    p_scale == zero(T) && return all(iszero, P_prev)
+    tol = max(T(1e-12), T(100) * eps_T) * p_scale
+    return _max_abs_diff(P_curr, P_prev) < tol
+end
+
+@inline function _all_diag_pos(A::AbstractMatrix)
+    n = size(A, 1)
+    @inbounds for i in 1:n
+        v = _kalman_val(A[i, i])
+        (isfinite(v) && v > zero(v)) || return false
+    end
+    return true
+end
+
 """
     _kalman_init(mode, Tt, RQR, n_state; a0=nothing, P0=nothing, kappa=1e6, stationary_tol=1e-6)
         -> (a0::Vector{T}, P0::Matrix{T})
@@ -158,9 +180,10 @@ function _diffuse_partition(G1::AbstractMatrix{T}, RQR::AbstractMatrix{T};
     n = size(G1, 1)
     n == 0 && return 0, zeros(T, 0, 0), zeros(T, 0, 0)
     V = _kalman_valtype(T)
+    tol_eff = max(V(tol), V(100) * eps(V))
     G1_val = Matrix{V}(_kalman_val.(G1))
     Sch = schur(G1_val)
-    nonstat = abs.(Sch.values) .>= (one(V) - V(tol))
+    nonstat = abs.(Sch.values) .>= (one(V) - tol_eff)
     d = count(nonstat)
     if d == 0
         P_star = T <: AbstractFloat ?
@@ -333,9 +356,14 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
     n_obs, T_obs = size(y)
     n_state = length(a0)
     V = _kalman_valtype(T)
+    eps_V = eps(V)
     log2pi = T(log(2 * pi))
     half_T = T(0.5)
-    tol_inf = V(1e-10)
+    tol_inf = max(V(1e-10), V(500) * eps_V)
+    tol_F_rel = max(V(1e-12), V(500) * eps_V)
+    tol_F_floor = max(V(1e-14), V(100) * eps_V)
+    tol_rem = max(V(1e-10), V(500) * eps_V)
+    tol_rem_abs = max(V(1e-8), V(5000) * eps_V)
 
     x = copy(a0)
     P_star = copy(P_star0)
@@ -412,20 +440,35 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
         x_eta_shift = G === nothing ? Vector{T}(undef, 0) : zeros(T, n_state)
         RQR_rem = G === nothing ? Matrix{T}(undef, 0, 0) : copy(RQRm)
         C_cov = G === nothing ? Matrix{T}(undef, 0, 0) : zeros(T, n_state, n_state)
+        v_raw_store = keep_innov ? zeros(V, k) : Vector{V}(undef, 0)
+        F_store = keep_innov ? zeros(V, k, k) : Matrix{V}(undef, 0, 0)
+        K_eff_store = keep_innov ? zeros(V, n_state, k) : Matrix{V}(undef, 0, 0)
 
         if k > 0
             Z_t = Zm[obs_idx, :]
             y_t = T[T(y[i, t]) - (d_vec === nothing ? zero(T) : d_vec[i]) for i in obs_idx]
             H_t = Hm[obs_idx, obs_idx]
             G_t = G === nothing ? nothing : G[:, obs_idx]
+            if keep_innov
+                v_raw = y_t .- Z_t * x_pred
+                v_raw_store .= _kalman_val.(v_raw)
+                P_comb = Ps_pred .+ T(kappa) .* Pi_pred
+                F_comb = Z_t * P_comb * Z_t' .+ H_t
+                @inbounds for j in 1:k, i in 1:k
+                    F_store[i, j] = _kalman_val(F_comb[i, j])
+                end
+                _symmetrize!(F_store)
+            end
 
             local Z_tilde::Matrix{T}, y_tilde::Vector{T}, h_tilde::Vector{T}
             local G_tilde::Union{Nothing,Matrix{T}}
+            local W_mat::Matrix{V}
             if _is_diag_matrix(H_t)
                 Z_tilde = Z_t
                 y_tilde = y_t
                 h_tilde = T[H_t[i, i] for i in 1:k]
                 G_tilde = G_t
+                W_mat = keep_innov ? Matrix{V}(I, k, k) : Matrix{V}(undef, 0, 0)
             elseif T <: AbstractFloat
                 H_sym = Matrix{T}(half_T .* (H_t .+ H_t'))
                 E_h = eigen(Symmetric(H_sym))
@@ -434,6 +477,7 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                 y_tilde = U_H' * y_t
                 h_tilde = T[max(ev, zero(T)) for ev in E_h.values]
                 G_tilde = G_t === nothing ? nothing : G_t * U_H
+                W_mat = keep_innov ? Matrix{V}(U_H') : Matrix{V}(undef, 0, 0)
             else
                 H_sym = Matrix{T}(half_T .* (H_t .+ H_t'))
                 L_H, ok_h = _diffuse_small_chol(H_sym)
@@ -442,6 +486,7 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                     y_tilde = LowerTriangular(L_H) \ y_t
                     h_tilde = ones(T, k)
                     G_tilde = G_t === nothing ? nothing : Matrix{T}((LowerTriangular(L_H) \ G_t')')
+                    W_mat = keep_innov ? Matrix{V}(LowerTriangular(_kalman_val.(L_H)) \ Matrix{V}(I, k, k)) : Matrix{V}(undef, 0, 0)
                     for i in 1:k
                         ll -= log(L_H[i, i])
                     end
@@ -454,6 +499,7 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                     H_rot = U_H' * H_sym * U_H
                     h_tilde = T[H_rot[i, i] for i in 1:k]
                     G_tilde = G_t === nothing ? nothing : G_t * U_H
+                    W_mat = keep_innov ? Matrix{V}(E_h.vectors') : Matrix{V}(undef, 0, 0)
                 end
             end
 
@@ -467,8 +513,9 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                 M_star = Ps * z_i
                 F_star = dot(z_i, M_star) + h_i
                 z_norm2 = dot(_kalman_val.(z_i), _kalman_val.(z_i))
-                tol_F = max(V(1e-12) * max(pi_scale_period, one(V)) * max(z_norm2, one(V)), V(1e-14))
+                tol_F = max(tol_F_rel * max(pi_scale_period, one(V)) * max(z_norm2, one(V)), tol_F_floor)
 
+                local k_step_v::Vector{V}
                 if _kalman_val(F_inf) > tol_F
                     K0 = M_inf ./ F_inf
                     if G_tilde !== nothing
@@ -481,9 +528,10 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                     Ps = Ps .- K0 * M_star' .- M_star * K0' .+ F_star .* (K0 * K0')
                     _symmetrize!(Ps)
                     ll += -half_T * (log2pi + log(F_inf))
+                    keep_innov && (k_step_v = _kalman_val.(K0))
                 else
                     if _kalman_val(F_star) <= zero(V)
-                        F_star = max(F_star, T(1e-8))
+                        F_star = max(F_star, T(eps_V))
                     end
                     K_r = M_star ./ F_star
                     if G_tilde !== nothing
@@ -500,12 +548,17 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
                     Ps = A_j .- half_T .* (w_j * K_r' .+ K_r * w_j') .+ h_i .* (K_r * K_r')
                     _symmetrize!(Ps)
                     ll += -half_T * (log2pi + log(F_star) + (v_i * v_i) / F_star)
+                    keep_innov && (k_step_v = _kalman_val.(K_r))
+                end
+                if keep_innov
+                    row_i = @view(W_mat[i:i, :]) .- reshape(_kalman_val.(z_i), 1, n_state) * K_eff_store
+                    K_eff_store .+= k_step_v * row_i
                 end
             end
 
             # Zero numerical noise in P_inf once diffuse subspace has collapsed
             rem_inf = maximum(abs, _kalman_val.(Pi); init=zero(V))
-            if rem_inf <= V(1e-10) * max(pi_scale_period, one(V)) && rem_inf <= V(1e-8)
+            if rem_inf <= tol_rem * max(pi_scale_period, one(V)) && rem_inf <= tol_rem_abs
                 fill!(Pi, zero(T))
             end
         end
@@ -516,9 +569,9 @@ function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
             @inbounds store.a_filt[:, t] = _kalman_val.(a)
             @inbounds store.P_filt[:, :, t] = _kalman_val.(Ps .+ T(kappa) .* Pi)
             if keep_innov
-                store.v[t] = zeros(V, k)
-                store.F[t] = zeros(V, k, k)
-                store.K[t] = zeros(V, n_state, k)
+                store.v[t] = v_raw_store
+                store.F[t] = F_store
+                store.K[t] = K_eff_store
             end
         end
 
@@ -856,7 +909,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                             end
                         end
                         if allow_freeze && (predict_first || t > 1)
-                            if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                            if has_prev_pred && _riccati_converged(P_pred, P_prev_pred, eps_T)
                                 freeze_streak += 1
                                 freeze_streak >= 2 && (frozen = true)
                             else
@@ -891,7 +944,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
         # Diagonal-H sequential Koopman–Durbin (2000) fast path: O(N r^2) vs O(N^3),
         # handles arbitrary NaN patterns with zero submatrix allocations, and freezes to O(N r)
         # once steady-state Riccati converges on complete data.
-        if !keep_innov && n_obs > n_state && _is_diag_matrix(Hobs)
+        if !keep_innov && n_obs > n_state && _is_diag_matrix(Hobs) && _all_diag_pos(Hobs)
             h_diag = Vector{T}(undef, n_obs)
             @inbounds for i in 1:n_obs
                 h_diag[i] = T(Hobs[i, i])
@@ -962,7 +1015,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         hi = h_diag[i]
                         fi = dot(zi, u_vec) + hi
                         if fi <= zero(T)
-                            fi = max(fi, T(eps_T))
+                            fi = max(fi, max(hi, T(eps_T)))
                         end
                         inv_fi = one(T) / fi
                         for s in 1:n_state
@@ -1000,7 +1053,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         ll += -T(0.5) * (obs_count * log2pi + logdet_t + quad_t)
                     end
                     if allow_freeze && !col_has_nan && (predict_first || t > 1)
-                        if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                        if has_prev_pred && _riccati_converged(P_pred, P_prev_pred, eps_T)
                             freeze_streak += 1
                             if freeze_streak >= 2
                                 frozen = true
@@ -1110,7 +1163,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         store.K[t] = copy(Kt_full)
                     end
                     if allow_freeze && (predict_first || t > 1)
-                        if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                        if has_prev_pred && _riccati_converged(P_pred, P_prev_pred, eps_T)
                             freeze_streak += 1
                             if freeze_streak >= 2
                                 frozen = true
@@ -1299,7 +1352,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                         end
                         _symmetrize!(P_pred_next)
                         if allow_freeze
-                            if has_prev_pred && _max_abs_diff(P_pred_next, P_pred) < T(1e-12)
+                            if has_prev_pred && _riccati_converged(P_pred_next, P_pred, eps_T)
                                 freeze_streak += 1
                                 freeze_streak >= 2 && (frozen = true)
                             else
@@ -1446,7 +1499,7 @@ function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
                     end
                     _symmetrize!(P_pred_next)
                     if allow_freeze
-                        if has_prev_pred && _max_abs_diff(P_pred_next, P_pred) < T(1e-12)
+                        if has_prev_pred && _riccati_converged(P_pred_next, P_pred, eps_T)
                             freeze_streak += 1
                             if freeze_streak >= 2
                                 frozen = true

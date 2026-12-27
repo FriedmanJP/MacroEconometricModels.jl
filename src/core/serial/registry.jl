@@ -358,6 +358,8 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "PathFloorConstraint"               => PathFloorConstraint,
     "FunctionConstraint"                => FunctionConstraint,
     # ── IO / LP / GMM leftovers (RSER-11 / #784) ─────────────────────────────
+    "LeontiefModel"                     => LeontiefModel,
+    "GhoshModel"                        => GhoshModel,
     "FootprintResult"                   => FootprintResult,
     "IOMultipliers"                     => IOMultipliers,
     "LinkageResult"                     => LinkageResult,
@@ -533,8 +535,6 @@ const _SERIALIZATION_EXCLUDED = Dict{String,String}(
     "WhiteEstimator" => "flattened inline by _cov_to_dict",
     "DriscollKraayEstimator" => "flattened inline by _cov_to_dict",
     "IOSourceTable" => "download registry, not a result",
-    "LeontiefModel" => "internal IO coefficient wrapper",
-    "GhoshModel" => "internal IO coefficient wrapper",
     # `_X13*` internals (unexported, underscore-prefixed) are skipped by the
     # completeness walk and are neither registered nor excluded (RSER-08).
     "NonlinearConstraint" => "callable nested in DSGE solver options, not a top-level save_model target",

@@ -139,11 +139,11 @@ end
 
 has_uncertainty(::ProxySVARResult) = false
 uncertainty_bounds(::ProxySVARResult) = nothing
-has_uncertainty(r::SVARModel) = !isempty(r.se)
+has_uncertainty(r::SVARModel) = r.se !== nothing && !isempty(r.se)
 function uncertainty_bounds(r::SVARModel)
-    isempty(r.se) && return nothing
+    has_uncertainty(r) || return nothing
     pe = point_estimate(r)
-    z = 1.959963984540054
+    z = _conf_z(default_ci_level(r))
     se_mat = length(r.se) == length(pe) ? reshape(r.se, size(pe)) : fill(NaN, size(pe))
     return (pe .- z .* se_mat, pe .+ z .* se_mat)
 end
@@ -173,7 +173,7 @@ point_estimate(r::LPImpulseResponse) = r.values
 has_uncertainty(::LPImpulseResponse) = true
 uncertainty_bounds(r::LPImpulseResponse) = (r.ci_lower, r.ci_upper)
 
-point_estimate(r::LPFEVD) = r.bias_corrected
+point_estimate(r::LPFEVD) = r.bias_correction ? r.bias_corrected : r.proportions
 has_uncertainty(::LPFEVD) = true
 uncertainty_bounds(r::LPFEVD) = (r.ci_lower, r.ci_upper)
 
@@ -201,7 +201,7 @@ point_estimate(r::KernelRegression) = r.fitted
 has_uncertainty(r::KernelRegression) = !isempty(r.se) && any(isfinite, r.se)
 function uncertainty_bounds(r::KernelRegression)
     has_uncertainty(r) || return nothing
-    z = 1.959963984540054
+    z = _conf_z(default_ci_level(r))
     return (r.fitted .- z .* r.se, r.fitted .+ z .* r.se)
 end
 
@@ -218,7 +218,7 @@ function uncertainty_bounds(r::KalmanSmootherResult{T}) where {T}
     @inbounds for t in 1:T_obs, i in 1:ns
         sd[i, t] = sqrt(max(r.smoothed_covariances[i, i, t], zero(T)))
     end
-    z = T(1.959963984540054)
+    z = T(_conf_z(default_ci_level(r)))
     return (r.smoothed_states .- z .* sd, r.smoothed_states .+ z .* sd)
 end
 
@@ -293,10 +293,23 @@ has_uncertainty(r::TVPVARPosterior) = !isempty(r.B_draws)
 uncertainty_bounds(r::TVPVARPosterior) = has_uncertainty(r) ? _posterior_draw_bounds(r.B_draws, 1) : nothing
 
 point_estimate(r::VBQuantileFAVARPosterior) = r.loadings_mean
-has_uncertainty(r::VBQuantileFAVARPosterior) = !isempty(r.loadings_mean)
-function uncertainty_bounds(r::VBQuantileFAVARPosterior)
+has_uncertainty(r::VBQuantileFAVARPosterior) =
+    !isempty(r.loadings_draws) && all(D -> size(D, 1) >= 2, r.loadings_draws)
+function uncertainty_bounds(r::VBQuantileFAVARPosterior{T};
+                            conf_level::Real=default_ci_level(r)) where {T}
     has_uncertainty(r) || return nothing
-    return (r.loadings_mean[1], r.loadings_mean[end])
+    lv = _validate_conf_level(conf_level)
+    q_lo = (1.0 - Float64(lv)) / 2.0
+    q_hi = 1.0 - q_lo
+    n_q = length(r.loadings_draws)
+    lo = Vector{Matrix{T}}(undef, n_q)
+    hi = Vector{Matrix{T}}(undef, n_q)
+    for ti in 1:n_q
+        l_mat, h_mat = _posterior_draw_bounds(r.loadings_draws[ti], 1, q_lo, q_hi)
+        lo[ti] = l_mat
+        hi[ti] = h_mat
+    end
+    return (lo, hi)
 end
 
 # --- AbstractForecastResult generic bridge (API-06 / #1028) ---
@@ -562,8 +575,10 @@ function report(io::IO, model::VARModel{T};
         end
     end
 
+    dof_denom = T_eff > k ? T_eff - k : T_eff
     for j in 1:n
-        se_j = sqrt.(max.(diag(XtX_inv) .* model.Sigma[j, j], zero(T)))
+        sigma2_j = sum(abs2, @view(model.U[:, j])) / T(max(dof_denom, 1))
+        se_j = sqrt.(max.(diag(XtX_inv) .* sigma2_j, zero(T)))
         coef_vals = model.B[:, j]
         _coef_table(io, "Equation: $(model.varnames[j])", coef_names, coef_vals, se_j;
                     dist=:t, dof_r=dof_r, level=lv)
@@ -1099,10 +1114,36 @@ report(m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO, repro::Bool=false) 
 report(io::IO, m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO, repro::Bool=false) = (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)      # EV-40 (#448)
 report(m::CointRegModel) = report(stdout, m)      # EV-10 (#418)
 report(io::IO, m::CointRegModel) = (show(io, m); nothing)  # EV-10 (#418)
-report(m::SURModel) = report(stdout, m)           # EV-35 (#443)
-report(io::IO, m::SURModel) = (show(io, m); nothing)       # EV-35 (#443)
-report(m::ThreeSLSModel) = report(stdout, m)      # EV-35 (#443)
-report(io::IO, m::ThreeSLSModel) = (show(io, m); nothing)  # EV-35 (#443)
+report(m::SURModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)           # EV-35 (#443)
+function report(io::IO, m::SURModel{T}; conf_level::Real=default_ci_level(m)) where {T}
+    lv = _validate_conf_level(conf_level)
+    kind = m.iterated ? "Iterated SUR" : "SUR"
+    m.restricted && (kind *= " (restricted)")
+    extra = Any["Log-lik." _fmt(m.loglik; digits=2); "Iterations" m.iterations]
+    _system_footer(io, m; title = "$kind — $(length(m.eqnames)) equations, Zellner (1962) FGLS",
+        extra = extra)
+    for j in eachindex(m.eqnames)
+        _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
+            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1), level = lv)
+    end
+    _sig_legend(io)
+    return nothing
+end
+report(m::ThreeSLSModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)      # EV-35 (#443)
+function report(io::IO, m::ThreeSLSModel{T}; conf_level::Real=default_ci_level(m)) where {T}
+    lv = _validate_conf_level(conf_level)
+    extra = Any["Instruments/eq" join(m.n_instruments, ", ")]
+    _system_footer(io, m; title = "3SLS — $(length(m.eqnames)) equations, Zellner-Theil (1962)",
+        extra = extra)
+    for j in eachindex(m.eqnames)
+        _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
+            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1), level = lv)
+    end
+    _sig_legend(io)
+    return nothing
+end
 report(m::PanelCointRegModel) = report(stdout, m)      # EV-22 (#430)
 report(io::IO, m::PanelCointRegModel) = (show(io, m); nothing)  # EV-22 (#430)
 
@@ -1117,10 +1158,10 @@ report(io::IO, x::PVARTestResult) = (show(io, x); nothing)
 # DiD
 report(x::DIDResult; conf_level::Real=x.conf_level, repro::Bool=false) = report(stdout, x; conf_level=conf_level, repro=repro)
 report(io::IO, x::DIDResult; conf_level::Real=x.conf_level, repro::Bool=false) = (show(IOContext(io, :repro => repro), x; conf_level=conf_level); nothing)
-report(x::EventStudyLP) = report(stdout, x)
-report(io::IO, x::EventStudyLP) = (show(io, x); nothing)
-report(x::LPDiDResult) = report(stdout, x)
-report(io::IO, x::LPDiDResult) = (show(io, x); nothing)
+report(x::EventStudyLP; conf_level::Real=default_ci_level(x)) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::EventStudyLP; conf_level::Real=default_ci_level(x)) = (show(io, x; conf_level=conf_level); nothing)
+report(x::LPDiDResult; conf_level::Real=default_ci_level(x)) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::LPDiDResult; conf_level::Real=default_ci_level(x)) = (show(io, x; conf_level=conf_level); nothing)
 report(x::BaconDecomposition) = report(stdout, x)
 report(io::IO, x::BaconDecomposition) = (show(io, x); nothing)
 report(x::HonestDiDResult) = report(stdout, x)
@@ -1482,12 +1523,14 @@ function report(io::IO, m1::StatsAPI.StatisticalModel, m2::StatsAPI.StatisticalM
                 ok_side_by_side = false
                 break
             end
-            est = Float64[v isa Real ? Float64(v) : NaN for v in ct.cols[1]]
-            se = length(ct.cols) >= 2 ?
-                Float64[v isa Real ? Float64(v) : NaN for v in ct.cols[2]] :
+            est_col = something(findfirst(x -> lowercase(x) in ("estimate", "coef.", "coef"), ct.colnms), 1)
+            se_col = findfirst(x -> lowercase(x) in ("std_error", "std. error", "std error", "se", "stderr"), ct.colnms)
+            est = Float64[(v isa Real && !(v isa Bool)) ? Float64(v) : NaN for v in ct.cols[est_col]]
+            se = se_col !== nothing ?
+                Float64[(v isa Real && !(v isa Bool)) ? Float64(v) : NaN for v in ct.cols[se_col]] :
                 fill(NaN, length(nms))
             pv = (ct.pvalcol > 0 && ct.pvalcol <= length(ct.cols)) ?
-                Float64[v isa Real ? Float64(v) : NaN for v in ct.cols[ct.pvalcol]] :
+                Float64[(v isa Real && !(v isa Bool)) ? Float64(v) : NaN for v in ct.cols[ct.pvalcol]] :
                 fill(NaN, length(nms))
             extracted[k] = (nms, est, se, pv)
         catch

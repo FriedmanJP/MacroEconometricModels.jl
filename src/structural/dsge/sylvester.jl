@@ -597,6 +597,7 @@ nothing is ever returned silently unconverged ([T145]).
 """
 function _dlyap(A::AbstractMatrix{T}, Qm::AbstractMatrix{T};
                 tol::Real=1e-8, warn_label::AbstractString="") where {T<:AbstractFloat}
+    eff_tol = max(T(tol), T(100) * eps(T))
     qn = norm(Qm)
     relresid(P) = begin
         r = norm(A * P * A' + Qm - P)
@@ -609,10 +610,10 @@ function _dlyap(A::AbstractMatrix{T}, Qm::AbstractMatrix{T};
         _dlyap_doubling(A, Qm)
     end
     rd = all(isfinite, Pd) ? relresid(Pd) : T(Inf)
-    rd <= tol && return Pd
+    rd <= eff_tol && return Pd
 
     P, info = _bartels_stewart_dlyap(A, Qm)
-    (P !== nothing && info.ok && info.residual <= tol) && return P
+    (P !== nothing && info.ok && info.residual <= eff_tol) && return P
 
     # Neither certified: keep the better one and say so. A diverging doubling iteration returns
     # Inf/NaN, so compare on finiteness first — `info.residual < NaN` is false and would
@@ -620,7 +621,7 @@ function _dlyap(A::AbstractMatrix{T}, Qm::AbstractMatrix{T};
     bs_ok = P !== nothing && isfinite(info.residual)
     best_is_bs = bs_ok && !(isfinite(rd) && rd < info.residual)
     lbl = isempty(warn_label) ? "" : " ($warn_label)"
-    @warn "Discrete Lyapunov solve did not reach tol=$tol$lbl: doubling relative residual " *
+    @warn "Discrete Lyapunov solve did not reach tol=$eff_tol$lbl: doubling relative residual " *
           "$rd, Bartels-Stewart relative residual " *
           "$(P === nothing ? "failed ($(info.reason))" : string(info.residual)). " *
           "Returning the more accurate of the two; the unconditional covariance may be " *

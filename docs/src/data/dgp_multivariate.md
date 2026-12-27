@@ -160,13 +160,13 @@ The paired `true_*` helpers compute exact analytical population targets directly
 \qquad
 \Theta_h = \Phi_h B_0,
 \qquad
-\omega_{ij}(H) = \frac{\sum_{h=0}^{H} \Theta_{h, ij}^2}{\sum_{k=1}^{n}\sum_{h=0}^{H} \Theta_{h, ik}^2}
+\omega_{ij}(H) = \frac{\sum_{h=0}^{H-1} \Theta_{h, ij}^2}{\sum_{k=1}^{n}\sum_{h=0}^{H-1} \Theta_{h, ik}^2}
 ```
 
 where:
 - ``\Gamma_0`` (`true_lyapunov_gamma0`) is the stationary unconditional covariance of a stable companion VAR(1)
-- ``\Theta_h`` (`true_var_irf`) are the structural MA(``\infty``) impulse response matrices at horizons ``h = 0, \dots, H``
-- ``\omega_{ij}(H)`` (`true_var_fevd`) are horizon-``H`` forecast error variance shares summing to `1` across every row ``i``
+- ``\Theta_h`` (`true_var_irf`) are the structural MA(``\infty``) impulse response matrices across `H` horizons ``h = 0, \dots, H - 1``
+- ``\omega_{ij}(H)`` (`true_var_fevd`) are `H`-step-ahead forecast error variance shares summing to `1` across every row ``i``
 
 ### Error Diagnostics
 

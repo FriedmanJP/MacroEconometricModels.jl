@@ -517,45 +517,170 @@ end
 # =============================================================================
 
 """
+    _equilibrate_columns(X::AbstractMatrix{T}) -> (ok, Xn, col_norms)
+
+Normalize each column of `X` to unit Euclidean norm so QR rank checks and OLS
+solves are strictly invariant to arbitrary column rescaling.
+"""
+function _equilibrate_columns(X::AbstractMatrix{T}) where {T<:AbstractFloat}
+    m_rows, k = size(X)
+    col_norms = Vector{T}(undef, k)
+    Xn = Matrix{T}(undef, m_rows, k)
+    @inbounds for j in 1:k
+        cn = norm(@view X[:, j])
+        if !(cn > zero(T) && isfinite(cn))
+            return false, Xn, col_norms
+        end
+        col_norms[j] = cn
+        inv_c = one(T) / cn
+        for i in 1:m_rows
+            Xn[i, j] = X[i, j] * inv_c
+        end
+    end
+    return true, Xn, col_norms
+end
+
+"""
     _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) -> (qrX, R_mat)
 
 Verify via column-normalized QR that `X` has full column rank, throwing
 `ArgumentError` if `size(X, 1) < size(X, 2)` and `SingularSystemError` with
-`cond(X)` when any column collapses within `max(1e-12, 100 * eps(T))`.
+`cond(Xn)` when any column collapses within `max(1e-11, 100 * eps(T))`.
 """
 function _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) where {T<:AbstractFloat}
     m_rows, k = size(X)
     m_rows < k && throw(ArgumentError("$caller: insufficient observations ($m_rows) for $k regressors"))
-    qrX = qr(X)
-    R_mat = Matrix(qrX.R)
-    Rdiag = abs.(diag(R_mat))
-    col_norms = T[norm(@view X[:, j]) for j in 1:k]
-    tol_r = max(T(1e-12), T(100) * eps(T))
-    if isempty(Rdiag) || maximum(Rdiag) == zero(T) ||
-       any(j -> col_norms[j] == zero(T) || Rdiag[j] <= tol_r * col_norms[j], 1:k)
+    ok, Xn, _ = _equilibrate_columns(X)
+    tol_r = max(T(1e-11), T(100) * eps(T))
+    if !ok
         c = try Float64(cond(X)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "$caller: design matrix is singular or rank-deficient"; cond=c))
     end
-    return qrX, R_mat
+    qrXn = qr(Xn)
+    Rdiag = abs.(diag(qrXn.R))
+    if isempty(Rdiag) || !all(isfinite, Rdiag) || maximum(Rdiag) == zero(T) ||
+       any(d -> d <= tol_r, Rdiag)
+        c = try Float64(cond(Xn)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
+        throw(SingularSystemError(
+            "$caller: design matrix is singular or rank-deficient"; cond=c))
+    end
+    qrX = qr(X)
+    return qrX, Matrix(qrX.R)
+end
+
+"""
+    _equilibrated_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T}, caller::AbstractString; tol=nothing) -> (B, XtX_inv)
+
+Solve OLS `Y ≈ X * B` via column-equilibrated QR factorization and compute
+`(X'X)⁻¹ = D⁻¹ R_n⁻¹ R_n⁻ᵀ D⁻¹` where `D = Diagonal(col_norms)`, ensuring strict
+invariance to arbitrary column rescaling (`1e-15..1e+15` and beyond).
+"""
+function _equilibrated_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T},
+                              caller::AbstractString;
+                              tol::Union{Nothing,T}=nothing) where {T<:AbstractFloat}
+    m_rows, k = size(X)
+    m_rows < k && throw(ArgumentError("$caller: insufficient observations ($m_rows) for $k regressors"))
+    ok, Xn, col_norms = _equilibrate_columns(X)
+    tol_r = tol === nothing ? max(T(1e-11), T(100) * eps(T)) : tol
+    if !ok
+        c = try Float64(cond(X)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
+        throw(SingularSystemError(
+            "$caller: design matrix is singular or rank-deficient"; cond=c))
+    end
+    qrX = qr(Xn)
+    R_mat = Matrix(qrX.R)
+    Rdiag = abs.(diag(R_mat))
+    if isempty(Rdiag) || !all(isfinite, Rdiag) || maximum(Rdiag) == zero(T) ||
+       any(d -> d <= tol_r, Rdiag)
+        c = try Float64(cond(Xn)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
+        throw(SingularSystemError(
+            "$caller: design matrix is singular or rank-deficient"; cond=c))
+    end
+    B_n = _singular_guard(() -> qrX \ Y, Xn, caller,
+                          "design matrix is singular in QR solve")
+    Rinv = _singular_guard(() -> inv(UpperTriangular(R_mat)), Xn, caller,
+                           "upper triangular QR factor is singular")
+    inv_c = one(T) ./ col_norms
+    B = B_n .* inv_c
+    Rinv_scaled = inv_c .* Rinv
+    XtX_inv = Rinv_scaled * Rinv_scaled'
+    return B, XtX_inv
+end
+
+"""
+    _equilibrated_qr_log_sigma2(X, Y; tol=nothing) -> Union{Nothing,T}
+
+Scale-invariant column-equilibrated QR evaluation of `log(SSR / n)` for lag-selection
+information criteria on a fixed dependent vector `Y`. Returns `nothing` on rank-deficient
+or degenerate regressions.
+"""
+function _equilibrated_qr_log_sigma2(X::AbstractMatrix{T}, Y::AbstractVector{T};
+                                     tol::Union{Nothing,T}=nothing) where {T<:AbstractFloat}
+    n, k = size(X)
+    (n <= k || k < 1) && return nothing
+    ok, Xn, _ = _equilibrate_columns(X)
+    ok || return nothing
+    y_scale = maximum(abs, Y)
+    (y_scale > zero(T) && isfinite(y_scale)) || return nothing
+    Ys = Y ./ y_scale
+    tol_r = tol === nothing ? max(T(1e-12), eps(T) * T(max(n, k))) : tol
+    F = qr(Xn)
+    r_diag = abs.(diag(F.R))
+    (isempty(r_diag) || !all(isfinite, r_diag) || minimum(r_diag) <= tol_r) && return nothing
+    B_n = F \ Ys
+    resid = Ys .- Xn * B_n
+    ssr = dot(resid, resid)
+    (ssr > zero(T) && isfinite(ssr)) ? log(ssr / T(n)) : nothing
+end
+
+"""
+    _equilibrated_qr_tstat(X, Y, target_idx; tol=..., fail_val=T(Inf)) -> T
+
+Compute the OLS t-statistic on column `target_idx` via column-equilibrated QR with
+`Y` rescaled by `maximum(abs, Y)`. Both column norms and `y_scale` cancel analytically,
+guaranteeing scale invariance across the full floating-point range.
+"""
+function _equilibrated_qr_tstat(X::AbstractMatrix{T}, Y::AbstractVector{T},
+                                target_idx::Int;
+                                tol::T=max(T(1e-11), T(100) * eps(T)),
+                                fail_val::T=T(Inf)) where {T<:AbstractFloat}
+    n, k = size(X)
+    (n <= k || k < 1 || !(1 <= target_idx <= k)) && return fail_val
+    ok, Xn, _ = _equilibrate_columns(X)
+    ok || return fail_val
+    y_scale = maximum(abs, Y)
+    (y_scale > zero(T) && isfinite(y_scale)) || return fail_val
+    Ys = Y ./ y_scale
+    F = qr(Xn)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || !all(isfinite, r_diag) || minimum(r_diag) <= tol) && return fail_val
+    B_n = F \ Ys
+    resid = Ys .- Xn * B_n
+    sigma2 = dot(resid, resid) / T(n - k)
+    (sigma2 > zero(T) && isfinite(sigma2)) || return fail_val
+    R_inv = try
+        inv(R)
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
+        return fail_val
+    end
+    v = sigma2 * sum(abs2, @view(R_inv[target_idx, :]))
+    (v > zero(T) && isfinite(v)) || return fail_val
+    return B_n[target_idx] / sqrt(v)
 end
 
 """
     _guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T}, caller::AbstractString) -> (B, XtX_inv)
 
-Solve OLS `Y ≈ X * B` via QR factorization and compute `(X'X)⁻¹ = R⁻¹R⁻ᵀ`, verifying
-full column rank and wrapping solves/inversions in [`_singular_guard`](@ref).
+Solve OLS `Y ≈ X * B` via column-equilibrated QR factorization and compute
+`(X'X)⁻¹ = D⁻¹ R_n⁻¹ R_n⁻ᵀ D⁻¹`, verifying full column rank and wrapping solves/inversions
+in [`_singular_guard`](@ref).
 """
-function _guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T},
-                         caller::AbstractString) where {T<:AbstractFloat}
-    qrX, R_mat = _assert_full_rank_qr(X, caller)
-    B = _singular_guard(() -> qrX \ Y, X, caller,
-                        "design matrix is singular in QR solve")
-    Rinv = _singular_guard(() -> inv(UpperTriangular(R_mat)), X, caller,
-                           "upper triangular QR factor is singular")
-    XtX_inv = Rinv * Rinv'
-    return B, XtX_inv
-end
+_guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T},
+                caller::AbstractString) where {T<:AbstractFloat} =
+    _equilibrated_qr_ols(X, Y, caller)
 
 # =============================================================================
 # Shared GLS-ADF Lag Selection (MAIC/AIC/BIC/HQIC) & AR Spectral Density s²_AR

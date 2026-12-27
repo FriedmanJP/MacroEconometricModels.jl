@@ -427,5 +427,20 @@ using StatsAPI
         @test MacroEconometricModels._regression_name(:trend) == "Constant + Trend"
         @test MacroEconometricModels._regression_name(:both) == "Constant + Trend"
         @test MacroEconometricModels._regression_name(:custom) == "custom"
+
+        # EMP-140 sibling audit: extreme scale invariance (1e-12..1e12) for ADF & PP
+        rng = Random.Xoshiro(14001)
+        y_ur_sc = cumsum(randn(rng, 120))
+        adf_b = test_adf(y_ur_sc; trend=:trend, lags=:aic)
+        pp_b = test_pp(y_ur_sc; trend=:trend)
+        for sc in (1e-12, 1e12)
+            adf_s = test_adf(sc .* y_ur_sc; trend=:trend, lags=:aic)
+            @test adf_s.lags == adf_b.lags
+            @test adf_s.statistic ≈ adf_b.statistic atol=1e-8
+            @test adf_s.pvalue ≈ adf_b.pvalue atol=1e-8
+            pp_s = test_pp(sc .* y_ur_sc; trend=:trend)
+            @test pp_s.statistic ≈ pp_b.statistic atol=1e-8
+            @test pp_s.pvalue ≈ pp_b.pvalue atol=1e-8
+        end
     end
 end

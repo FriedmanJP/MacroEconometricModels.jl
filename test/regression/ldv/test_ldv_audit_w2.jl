@@ -258,4 +258,22 @@ const _M = MacroEconometricModels
         @test mm_steep.loglik ≈ ll_chk atol=1e-10
         @test maximum(abs, sc_chk) < 1e-5
     end
+
+    @testset "EMP-128: StatsAPI.residuals(::RILogitModel)" begin
+        rng = Xoshiro(12801)
+        J, S, K, M = 3, 2, 2, 1
+        attrs = randn(rng, J, S, K, M)
+        n_ri = 60
+        choices = rand(rng, 1:J, n_ri)
+        env_id = ones(Int, n_ri)
+        m_ri = estimate_ri_logit(choices, attrs, env_id; normalize=:omega_one)
+        R = residuals(m_ri)
+        P = fitted(m_ri)
+        @test size(R) == (n_ri, J)
+        @test all(abs.(sum(R; dims=2)) .< 1e-12)
+        for i in 1:n_ri, j in 1:J
+            @test R[i, j] ≈ ((choices[i] == j ? 1.0 : 0.0) - P[i, j]) atol=1e-12
+        end
+        @test_throws ArgumentError residuals(m_ri; kind=:bogus)
+    end
 end

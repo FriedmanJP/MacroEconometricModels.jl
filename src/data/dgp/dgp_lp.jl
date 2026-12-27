@@ -85,7 +85,7 @@ function dgp_state_dependent_var(rng::AbstractRNG=Random.default_rng();
     end
     keep = (burn + 1):N
     return (Y=Y[keep, :], G=G[keep], z=z[keep], A_exp=Ae, A_rec=Ar, B0=B,
-            irf_exp=true_var_irf(Ae, B, H), irf_rec=true_var_irf(Ar, B, H))
+            irf_exp=true_var_irf(Ae, B, H + 1), irf_rec=true_var_irf(Ar, B, H + 1))
 end
 
 """

@@ -291,27 +291,45 @@ function _plot_nowcast_contributions(nr::NowcastResult{T};
     model = nr.model::NowcastDFM{T}
     r = model.r
     n_blocks = size(model.blocks, 2)
-    n_factors = r * n_blocks
+    n_f = min(size(model.F, 2), r * n_blocks)
     state_dim = size(model.A, 1)
+    T_obs = size(model.X_sm, 1)
     ti = nr.target_index
+    p_eff = model.nQ > 0 ? max(model.p, 5) : model.p
+    factor_block_end = min(n_f * p_eff, state_dim)
 
-    # Current state from F (pad with zeros if needed)
-    n_f_cols = size(model.F, 2)
-    current_state = zeros(T, state_dim)
-    current_state[1:n_f_cols] = model.F[end, :]
-
-    # Forecast state (one step)
-    forecast_state = model.A * current_state
-
-    # Compute per-factor contributions for nowcast and forecast
-    # contribution_fi = C[ti, fi] * state[fi] * Wx[ti]
-    n_contrib = min(n_factors, state_dim)
+    # Reconstruct full companion state (including Mariano–Murasawa lags k=0..4
+    # for quarterly series), aligned to quarter-end to match `nowcast(::NowcastDFM)`.
+    rem = mod(T_obs, 3)
+    steps_to_qend = (ti > model.nM && rem != 0) ? (3 - rem) : 0
+    x_last = zeros(T, state_dim)
+    if size(model.data) == size(model.X_sm) && T_obs >= 1
+        y_t = ((model.data .- model.Mx') ./ model.Wx')'
+        x_sm, _, _, _ = _kalman_smoother_missing(y_t, model.A, model.C, model.Q,
+                                                  model.R, model.Z_0, model.V_0)
+        x_last .= @view x_sm[:, T_obs]
+    else
+        n_f_cols = min(size(model.F, 2), n_f)
+        for k in 0:min(p_eff - 1, size(model.F, 1) - 1)
+            base = k * n_f
+            base + n_f_cols <= state_dim || break
+            x_last[(base + 1):(base + n_f_cols)] = @view model.F[end - k, 1:n_f_cols]
+        end
+    end
+    current_state = copy(x_last)
+    for _ in 1:steps_to_qend
+        current_state = model.A * current_state
+    end
+    forecast_state = copy(current_state)
+    for _ in 1:3
+        forecast_state = model.A * forecast_state
+    end
 
     # Group assignment: use blocks if groups not provided
+    n_contrib = min(n_f, state_dim)
     if groups !== nothing
         group_ids = groups
     else
-        # Assign factor fi to block b = div(fi - 1, r) + 1
         group_ids = [div(fi - 1, r) + 1 for fi in 1:n_contrib]
     end
     n_groups = maximum(group_ids)
@@ -322,13 +340,22 @@ function _plot_nowcast_contributions(nr::NowcastResult{T};
         gnames = ["Block $i" for i in 1:n_groups]
     end
 
-    # Aggregate contributions by group
+    # Accumulate across ALL active factor lags k = 0..(p_eff - 1) so quarterly
+    # Mariano–Murasawa [1, 2, 3, 2, 1]/3 loadings include all 5 lags.
     nowcast_contribs = zeros(T, n_groups)
     forecast_contribs = zeros(T, n_groups)
-    for fi in 1:n_contrib
-        g = group_ids[fi]
-        nowcast_contribs[g] += model.C[ti, fi] * current_state[fi] * model.Wx[ti]
-        forecast_contribs[g] += model.C[ti, fi] * forecast_state[fi] * model.Wx[ti]
+    scale_ti = model.Wx[ti]
+    for k in 0:(p_eff - 1)
+        base = k * n_f
+        for fi in 1:n_contrib
+            s_idx = base + fi
+            s_idx <= factor_block_end || continue
+            c_val = model.C[ti, s_idx]
+            c_val == zero(T) && continue
+            g = group_ids[fi]
+            nowcast_contribs[g] += c_val * current_state[s_idx] * scale_ti
+            forecast_contribs[g] += c_val * forecast_state[s_idx] * scale_ti
+        end
     end
 
     # Mean bar
@@ -400,7 +427,7 @@ Plot nowcast news decomposition.
 function plot_result(nn::NowcastNews{T};
                      view::Symbol=:releases,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view == :releases
         p = _plot_news_releases(nn; title=title)
     elseif view == :groups
@@ -552,7 +579,7 @@ uncertainty bands (`nowcast ± z * se`) for selected series.
 - `conf_level::Real=DEFAULT_CI_MACRO`: Confidence level in `(0, 1)` for predictive bands (default `0.68`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{Nothing,AbstractString}=nothing`: Optional HTML output file path
 """
 function plot_result(r::GDFMNowcastResult{T};
                      vars=1:min(6, length(r.nowcast)),
@@ -561,7 +588,7 @@ function plot_result(r::GDFMNowcastResult{T};
                      shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{Nothing,AbstractString}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     pct = _ci_pct(lv)
     T_r, N = size(r.panel_imputed)
@@ -683,4 +710,89 @@ function plot_result(r::GDFMNowcastResult{T};
                    note=_cap_note("variables", length(var_idxs), N, "vars"))
     save_path !== nothing && save_plot(p, save_path)
     p
+end
+
+# =============================================================================
+# NowcastDFM / NowcastBVAR / NowcastBridge — convenience delegates via nowcast()
+# =============================================================================
+
+"""
+    plot_result(model::NowcastDFM; view=:overview, target_var=nothing, ncols=0,
+                title="", save_path=nothing, groups=nothing, group_names=nothing,
+                var_labels=nothing, dates=nothing, shade=nothing, horizon=18)
+
+Plot an estimated [`NowcastDFM`](@ref) by extracting its [`NowcastResult`](@ref) via
+`nowcast` for optional column `target_var` (`nothing` uses the last column).
+Supports `:overview`, `:heatmap`, and `:contributions` views.
+"""
+function plot_result(model::NowcastDFM{T};
+                     view::Symbol=:overview,
+                     target_var::Union{Integer,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     groups::Union{Vector{Int},Nothing}=nothing,
+                     group_names::Union{Vector{String},Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     horizon::Int=18) where {T}
+    tv = target_var === nothing ? nothing : Int(target_var)
+    nr = nowcast(model; target_var=tv)
+    return plot_result(nr; view=view, ncols=ncols, title=title, save_path=save_path,
+                       groups=groups, group_names=group_names, var_labels=var_labels,
+                       dates=dates, shade=shade, horizon=horizon)
+end
+
+"""
+    plot_result(model::NowcastBVAR; view=:overview, target_var=nothing, ncols=0,
+                title="", save_path=nothing, groups=nothing, group_names=nothing,
+                var_labels=nothing, dates=nothing, shade=nothing, horizon=18)
+
+Plot an estimated [`NowcastBVAR`](@ref) by extracting its [`NowcastResult`](@ref) via
+`nowcast` for optional column `target_var` (`nothing` uses the last column).
+Supports `:overview` and `:heatmap` views.
+"""
+function plot_result(model::NowcastBVAR{T};
+                     view::Symbol=:overview,
+                     target_var::Union{Integer,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     groups::Union{Vector{Int},Nothing}=nothing,
+                     group_names::Union{Vector{String},Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     horizon::Int=18) where {T}
+    tv = target_var === nothing ? nothing : Int(target_var)
+    nr = nowcast(model; target_var=tv)
+    return plot_result(nr; view=view, ncols=ncols, title=title, save_path=save_path,
+                       groups=groups, group_names=group_names, var_labels=var_labels,
+                       dates=dates, shade=shade, horizon=horizon)
+end
+
+"""
+    plot_result(model::NowcastBridge; view=:overview, target_var=nothing, ncols=0,
+                title="", save_path=nothing, groups=nothing, group_names=nothing,
+                var_labels=nothing, dates=nothing, shade=nothing, horizon=18)
+
+Plot an estimated [`NowcastBridge`](@ref) by extracting its [`NowcastResult`](@ref) via
+`nowcast` for optional column `target_var` (`nothing` uses the last column).
+Supports `:overview` and `:heatmap` views.
+"""
+function plot_result(model::NowcastBridge{T};
+                     view::Symbol=:overview,
+                     target_var::Union{Integer,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     groups::Union{Vector{Int},Nothing}=nothing,
+                     group_names::Union{Vector{String},Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     horizon::Int=18) where {T}
+    tv = target_var === nothing ? nothing : Int(target_var)
+    nr = nowcast(model; target_var=tv)
+    return plot_result(nr; view=view, ncols=ncols, title=title, save_path=save_path,
+                       groups=groups, group_names=group_names, var_labels=var_labels,
+                       dates=dates, shade=shade, horizon=horizon)
 end

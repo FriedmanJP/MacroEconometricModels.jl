@@ -166,7 +166,7 @@ drives the statistic far above the 99.9% null threshold.
 """
 function _tvv_strength(Z::AbstractMatrix{T}, lags) where {T<:AbstractFloat}
     klags = filter(k -> k >= 1, lags)
-    isempty(klags) && return one(T), false
+    isempty(klags) && return zero(T), true
     Teff, n = size(Z)
     m = n * (n + 1) ÷ 2 - 1
     m >= 1 || return one(T), false
@@ -299,6 +299,8 @@ function identify_lewis_tvv(model::VARModel{T};
     n_starts >= 1 || throw(ArgumentError("n_starts must be ≥ 1"))
     isempty(lags) && throw(ArgumentError("lags must be nonempty"))
     all(l -> l >= 0, lags) || throw(ArgumentError("lags must be ≥ 0"))
+    any(l -> l >= 1, lags) || throw(ArgumentError(
+        "identify_lewis_tvv requires at least one positive autocovariance lag k ≥ 1, got lags=$(collect(lags))"))
     n = nvars(model)
     n >= 2 || throw(ArgumentError("Lewis TVV-ID requires n ≥ 2 variables"))
     n_angles = n * (n - 1) ÷ 2

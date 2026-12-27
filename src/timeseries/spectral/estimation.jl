@@ -90,7 +90,7 @@ Estimate the spectral density of `y`.
 - `var=nothing` — variable name or index to extract when calling on `TimeSeriesData` or `PanelData`
 - `window::Symbol` — data window (`:hann` default for `:welch`, `:rectangular` default for `:smoothed`)
 - `conf_level::Real=DEFAULT_CI_MACRO` — confidence level (default `0.68`)
-- `segment_length::Int=0` — segment length for `:welch` (`0` uses `max(16, n ÷ 4)`)
+- `segment_length::Int=0` — segment length for `:welch` (`0` uses `clamp(round(Int, 2 * n^(2/3)), min(16, n), max(min(16, n), n ÷ 2))`)
 - `overlap::Real=0.5` — fraction overlap in `[0, 1)` for `:welch`
 - `bandwidth::Int=0` — kernel half-width for `:smoothed` (`0` uses `⌊√n⌋`)
 - `order::Int=0` — AR order for `:ar` (`0` uses AIC selection)
@@ -127,13 +127,18 @@ function _spectral_welch(y::AbstractVector{T};
     (zero(T) <= T(overlap) < one(T)) ||
         throw(ArgumentError("overlap must be in [0, 1), got $overlap"))
 
-    seg_len = segment_length > 0 ? segment_length : max(16, n ÷ 4)
+    segment_length < 0 && throw(ArgumentError("segment_length must be non-negative, got $segment_length"))
+    # Consistent sublinear segment length so both bias and variance vanish as n -> ∞ (EMP-030).
+    seg_len = segment_length > 0 ? segment_length :
+              clamp(round(Int, 2 * n^(2 / 3)), min(16, n), max(min(16, n), n ÷ 2))
     seg_len = min(seg_len, n)
     step = max(1, round(Int, seg_len * (1 - overlap)))
 
     # Window
     w = T.(_spectral_window(seg_len, window))
     U = sum(w .^ 2) / seg_len
+    U <= floatmin(T) && throw(ArgumentError(
+        "window :$window has zero energy at segment_length=$seg_len; increase segment_length (≥ 4) or use :rectangular"))
 
     n_freq = div(seg_len, 2) + 1
     freq = T[2π * (k - 1) / seg_len for k in 1:n_freq]
@@ -210,26 +215,38 @@ function _spectral_smoothed(y::AbstractVector{T};
         raw[k] = abs2(Y[k]) / scale
     end
 
-    # Daniell kernel smoothing
+    # Daniell kernel smoothing excluding the demeaned zero DC ordinate raw[1] == 0,
+    # with Satterthwaite exact boundary DOF (accounting for Nyquist d = 1 when n is even, EMP-032).
     m = bandwidth > 0 ? bandwidth : max(1, round(Int, sqrt(n)))
     m = min(m, n_freq - 1)
 
     density = zeros(T, n_freq)
+    nu_vec = zeros(T, n_freq)
+    even_n = iseven(n)
     for k in 1:n_freq
+        lo = max(2, k - m)
+        hi = min(n_freq, k + m)
         s = zero(T)
-        cnt = 0
-        for j in max(1, k - m):min(n_freq, k + m)
+        inv_d_sum = zero(T)
+        cnt = hi - lo + 1
+        for j in lo:hi
             s += raw[j]
-            cnt += 1
+            dj = (even_n && j == n_freq) ? one(T) : T(2)
+            inv_d_sum += inv(dj)
         end
         density[k] = s / cnt
+        nu_vec[k] = T(cnt)^2 / inv_d_sum
     end
 
-    # Equivalent DOF for Daniell kernel
-    nu = T(2 * (2 * m + 1))
+    # Equivalent chi-squared CI using exact per-frequency active-weight DOF
     alpha = T(1 - lv)
-    ci_lower = density .* (nu / T(quantile(Chisq(nu), 1 - alpha / 2)))
-    ci_upper = density .* (nu / T(quantile(Chisq(nu), alpha / 2)))
+    ci_lower = Vector{T}(undef, n_freq)
+    ci_upper = Vector{T}(undef, n_freq)
+    for k in 1:n_freq
+        nu_k = nu_vec[k]
+        ci_lower[k] = density[k] * (nu_k / T(quantile(Chisq(nu_k), 1 - alpha / 2)))
+        ci_upper[k] = density[k] * (nu_k / T(quantile(Chisq(nu_k), alpha / 2)))
+    end
 
     bw = T(2π * (2 * m + 1) / n)
 
@@ -272,7 +289,9 @@ function _burg_coefficients(y::AbstractVector{T}, p::Int) where {T<:AbstractFloa
     ef = copy(y)
     eb = copy(y)
     a = zeros(T, p)
-    sigma2 = sum(y .^ 2) / n
+    sum_y2 = sum(abs2, y)
+    sigma2 = sum_y2 / n
+    den_floor = max(floatmin(T), eps(T)^2 * sum_y2)
 
     for k in 1:p
         # Reflection coefficient
@@ -282,7 +301,7 @@ function _burg_coefficients(y::AbstractVector{T}, p::Int) where {T<:AbstractFloa
             num += ef[t] * eb[t-1]
             den += ef[t]^2 + eb[t-1]^2
         end
-        den < T(1e-30) && break
+        den <= den_floor && break
         rc = -T(2) * num / den
 
         # Update AR coefficients
@@ -313,12 +332,13 @@ function _spectral_ar(y::AbstractVector{T};
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
+    n_freq >= 1 || throw(ArgumentError("n_freq must be ≥ 1, got $n_freq"))
 
     yd = y .- mean(y)
     p = order > 0 ? order : _select_ar_order_aic(yd)
     a, sigma2 = _burg_coefficients(yd, p)
 
-    freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
+    freq = n_freq == 1 ? T[zero(T)] : T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
     density = zeros(T, n_freq)
 
     for k in 1:n_freq

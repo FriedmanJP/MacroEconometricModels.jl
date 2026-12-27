@@ -736,7 +736,12 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
 
     validate_option(slope, "slope", (:homogeneous, :heterogeneous))
     validate_option(cov_type, "cov_type", (:asymptotic, :bootstrap))
-    n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
+    if cov_type === :bootstrap
+        n_boot >= 2 || throw(ArgumentError(
+            "n_boot must be >= 2 when cov_type=:bootstrap, got $n_boot"))
+    else
+        n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
+    end
     r_max >= 1 || throw(ArgumentError("r_max must be >= 1, got $r_max"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be > 0, got $tol"))

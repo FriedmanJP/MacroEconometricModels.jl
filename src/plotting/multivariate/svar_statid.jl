@@ -101,7 +101,7 @@ Unknown `view` throws an `ArgumentError` naming the valid views.
 """
 function plot_result(r::MarkovSwitchingSVARResult{T};
                      view::Symbol=:regimes, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B0, 1)
     K = r.n_regimes
     if view === :regimes
@@ -185,7 +185,7 @@ transition speed `γ` (rounded via `_fmt`) in the panel title (plotrule C9). `G`
 0→1 across the threshold.
 """
 function plot_result(r::SmoothTransitionSVARResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("star_g")
     perm = sortperm(r.transition_var)
     sv = r.transition_var[perm]
@@ -219,7 +219,7 @@ from `regime_indices` (`regime_indices[k]` lists the observations in regime `k`)
 Integer axes on both dimensions.
 """
 function plot_result(r::ExternalVolatilitySVARResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("extvol_reg")
     K = length(r.regime_indices)
     T_total = 0
@@ -265,7 +265,7 @@ Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::ICASVARResult{T};
                      view::Symbol=:mixing, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B0, 1)
     if view === :mixing
         id = _next_plot_id("ica_b0")
@@ -307,7 +307,7 @@ likelihood-ratio statistic `LR = 2·(loglik − loglik_gaussian)` (against the G
 model), rounded via `_fmt` (plotrule C9).
 """
 function plot_result(r::NonGaussianMLResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B0, 1)
     id = _next_plot_id("ml_b0")
     js = _statid_heatmap_panel(id, r.B0, _statid_var_names(r), _statid_shock_names(r);
@@ -335,7 +335,7 @@ panel helper. Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::NonGaussianGMMResult{T};
                      view::Symbol=:mixing, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :mixing || throw(ArgumentError("Unknown view :$view. Valid views: :mixing"))
     id = _next_plot_id("gmm_b0")
     js = _statid_heatmap_panel(id, r.B0, r.varnames, r.shock_names;
@@ -363,7 +363,7 @@ helper. Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::LewisTVVResult{T};
                      view::Symbol=:mixing, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :mixing || throw(ArgumentError("Unknown view :$view. Valid views: :mixing"))
     id = _next_plot_id("lewis_b0")
     js = _statid_heatmap_panel(id, r.B0, r.varnames, r.shock_names;
@@ -419,6 +419,25 @@ end
 # ProxySVARResult
 # =============================================================================
 
+function _proxy_identified_indices(r::ProxySVARResult)
+    n = size(r.B0, 2)
+    k = clamp(r.k, 1, n)
+    if hasproperty(r, :shocks)
+        sh = Int.(getproperty(r, :shocks))
+        !isempty(sh) && return sh
+    end
+    # Under unit-effect normalization, identified columns of Q are rescaled away
+    # from unit Euclidean norm while orthogonal-complement columns have ||q||₂ = 1.
+    scaled = [j for j in 1:size(r.Q, 2) if abs(norm(@view(r.Q[:, j])) - 1) > 1e-6]
+    length(scaled) == k && return scaled
+    by_proxy = [i for (i, s) in enumerate(r.shock_names) if occursin("Proxy", s)]
+    length(by_proxy) == k && return by_proxy
+    by_named = [i for (i, s) in enumerate(r.shock_names) if !startswith(s, "Unidentified")]
+    length(by_named) == k && return by_named
+    !isempty(by_proxy) && return by_proxy
+    return collect(1:k)
+end
+
 """
     plot_result(r::ProxySVARResult; view=:B0, title="", save_path=nothing)
 
@@ -431,7 +450,7 @@ Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::ProxySVARResult{T};
                      view::Symbol=:B0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :B0
         id = _next_plot_id("proxy_b0")
         js = _statid_heatmap_panel(id, r.B0, r.varnames, r.shock_names;
@@ -440,8 +459,7 @@ function plot_result(r::ProxySVARResult{T};
         panel = _PanelSpec(id, "Impact Matrix (B₀)", js)
         ftitle = isempty(title) ? "Proxy SVAR — impact matrix" : title
     elseif view === :impact
-        idx = [i for (i, s) in enumerate(r.shock_names) if occursin("Proxy", s)]
-        isempty(idx) && (idx = collect(1:r.k))
+        idx = _proxy_identified_indices(r)
         cols = r.B0[:, idx]
         id = _next_plot_id("proxy_imp")
         js = _statid_heatmap_panel(id, cols, r.varnames, r.shock_names[idx];
@@ -511,7 +529,7 @@ heatmap. Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::SVARModel{T};
                      view::Symbol=:B0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.A, 1)
     view === :B0 || throw(ArgumentError("Unknown view :$view. Valid views: :B0"))
     B0 = r.A \ r.B
@@ -539,7 +557,7 @@ an `ArgumentError`.
 """
 function plot_result(r::SVECResult{T};
                      view::Symbol=:B0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B0, 1)
     view === :B0 || throw(ArgumentError("Unknown view :$view. Valid views: :B0"))
     id = _next_plot_id("svec_b0")
@@ -558,7 +576,7 @@ end
 # =============================================================================
 
 # Resolve optional shock selector (`nothing` => up to `cap` shocks, else single resolved index)
-function _ngid_select_shocks(shock::Union{Int,String,Nothing},
+function _ngid_select_shocks(shock::Union{Integer,AbstractString,Symbol,Nothing},
                              shock_names::Vector{String}; cap::Int=12)
     n = length(shock_names)
     if shock !== nothing
@@ -793,7 +811,7 @@ function _plot_svarma_regime_map(m::SVARMAModel{T}; title::String="", ncols::Int
 end
 
 function _plot_svarma_shock_densities(m::SVARMAModel{T};
-                                      shock::Union{Int,String,Nothing}=nothing,
+                                      shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                                       title::String="", ncols::Int=0) where {T}
     sel, n, capped = _ngid_select_shocks(shock, m.shock_names)
     panels = _ngid_density_line_panels(m.shocks, m.shock_names, m.distributions,
@@ -896,10 +914,10 @@ Passing `shock` to `:regime_map` or `:roots`, or an unknown `view`, throws
 """
 function plot_result(m::SVARMAModel{T};
                      view::Symbol=:regime_map,
-                     shock::Union{Int,String,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     p = if view === :regime_map
         shock === nothing || throw(ArgumentError("shock applies only to view=:shock_densities"))
         _plot_svarma_regime_map(m; title=title, ncols=ncols)
@@ -920,7 +938,7 @@ end
 # =============================================================================
 
 function _plot_lms_qq(r::LMSSVARResult{T};
-                      shock::Union{Int,String,Nothing}=nothing,
+                      shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                       title::String="", ncols::Int=0) where {T}
     sel, n, _ = _ngid_select_shocks(shock, r.shock_names)
     dlabels = String[_humanize_plot_token(d) for d in r.distributions]
@@ -932,7 +950,7 @@ function _plot_lms_qq(r::LMSSVARResult{T};
 end
 
 function _plot_lms_densities(r::LMSSVARResult{T};
-                             shock::Union{Int,String,Nothing}=nothing,
+                             shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                              title::String="", ncols::Int=0) where {T}
     sel, n, _ = _ngid_select_shocks(shock, r.shock_names)
     panels = _ngid_density_line_panels(r.shocks, r.shock_names, r.distributions,
@@ -952,7 +970,7 @@ non-Gaussian SVAR estimation. `view` selects:
 
 - `:qq` (default) — normal Q–Q scatter plots of standardized structural shocks with a
   45° reference line across shocks.
-- `:densities` — empirical KDE compared with the fitted marginal distribution density
+- `:density` — empirical KDE compared with the fitted marginal distribution density
   and a standard normal ``N(0, 1)`` reference curve.
 
 `shock` selects one shock by `Int` index or `String` name (`nothing` plots up to 12
@@ -960,7 +978,7 @@ shocks). Unknown `view` throws `ArgumentError`.
 """
 function plot_result(r::LMSSVARResult{T};
                      view::Symbol=:qq,
-                     shock::Union{Int,String,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -980,7 +998,7 @@ end
 # =============================================================================
 
 function _plot_llgmm_qq(r::LanneLuotoGMMResult{T};
-                        shock::Union{Int,String,Nothing}=nothing,
+                        shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                         title::String="", ncols::Int=0) where {T}
     sel, n, _ = _ngid_select_shocks(shock, r.shock_names)
     panels = _ngid_qq_panels(r.shocks, r.shock_names, sel; id_prefix="llgmm_qq")
@@ -990,7 +1008,7 @@ function _plot_llgmm_qq(r::LanneLuotoGMMResult{T};
 end
 
 function _plot_llgmm_densities(r::LanneLuotoGMMResult{T};
-                               shock::Union{Int,String,Nothing}=nothing,
+                               shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                                title::String="", ncols::Int=0) where {T}
     sel, n, _ = _ngid_select_shocks(shock, r.shock_names)
     panels = _PanelSpec[]
@@ -1033,7 +1051,7 @@ shocks). Unknown `view` throws `ArgumentError`.
 """
 function plot_result(r::LanneLuotoGMMResult{T};
                      view::Symbol=:qq,
-                     shock::Union{Int,String,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
@@ -1053,16 +1071,16 @@ end
 # =============================================================================
 
 """
-    plot_result(d::NonGaussianDiagnostics; level=5, ncols=0, title="",
+    plot_result(d::NonGaussianDiagnostics; alpha=0.05, ncols=0, title="",
                 save_path=nothing)
 
 Visualize LMS (2017, §5.2) non-Gaussian SVAR residual and identification-strength
 diagnostics as a three-panel figure:
 
 1. Jarque–Bera test statistics (per shock and joint multivariate) against their
-   ``\\chi^2`` critical value at `level`% significance.
+   ``\\chi^2`` critical value at significance level `alpha` (default `0.05`).
 2. Per-shock serial-correlation and independence p-values (Ljung–Box on levels,
-   Ljung–Box on squares, and BDS(2)) against `α = level/100`.
+   Ljung–Box on squares, and BDS(2)) against `alpha` (default `0.05`).
 3. Non-Gaussianity (Holm-adjusted JB) and system-wide independence p-values
    (Multivariate JB, Portmanteau `Q(lags)`, and cross-moment independence) against `α`.
 """
@@ -1242,6 +1260,7 @@ function plot_result(r::SVARHypothesisTest{T};
     res
 end
 
+
 # =============================================================================
 # GMMMomentSelectionResult
 # =============================================================================
@@ -1264,7 +1283,7 @@ function plot_result(r::GMMMomentSelectionResult{T};
                      max_candidates::Int=15,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     max_candidates >= 1 || throw(ArgumentError("max_candidates must be ≥ 1, got $max_candidates"))
     cands = r.candidates
     if isempty(cands)
@@ -1356,14 +1375,14 @@ end
 # =============================================================================
 
 """
-    plot_result(r::FundamentalnessTestResult; level=5, ncols=0, title="",
+    plot_result(r::FundamentalnessTestResult; alpha=0.05, ncols=0, title="",
                 save_path=nothing)
 
 Visualize the Chen, Choi & Escanciano (2017) higher-moment fundamentalness test:
 
 1. Per-lag higher-moment portmanteau statistics across lags ``1\\dots m_{\\max}``.
 2. Per-lag multiplier-bootstrap p-values across lags ``1\\dots m_{\\max}`` with a
-   horizontal reference line at `α = level/100` (default 5%).
+   horizontal reference line at `alpha` (default `0.05`).
 3. Moment-category (`:skew`, `:kurt`) and omnibus bootstrap p-values compared with `α`.
 """
 function plot_result(r::FundamentalnessTestResult{T};
@@ -1431,19 +1450,20 @@ function plot_result(r::FundamentalnessTestResult{T};
     res
 end
 
+
 # =============================================================================
 # SufficientInformationTestResult
 # =============================================================================
 
 """
-    plot_result(r::SufficientInformationTestResult; level=5, ncols=0, title="",
+    plot_result(r::SufficientInformationTestResult; alpha=0.05, ncols=0, title="",
                 save_path=nothing)
 
 Visualize the Forni & Gambetti (2014) informational sufficiency test across factor
 counts ``r \\in 1\\dots r_{\\max}``:
 
 1. System ``F``-test and HAC Wald ``\\chi^2`` p-values across `r_grid`, with horizontal
-   reference lines at `α = level/100` (default 5%) and the overall Holm-adjusted
+   reference lines at `alpha` (default `0.05`) and the overall Holm-adjusted
    `pvalue`.
 2. System ``F``-statistics across `r_grid`.
 3. Newey–West HAC Wald ``\\chi^2`` statistics across `r_grid`.
@@ -1510,4 +1530,26 @@ function plot_result(r::SufficientInformationTestResult{T};
     res
 end
 
+# =============================================================================
+# IdentifiabilityTestResult
+# =============================================================================
 
+"""
+    plot_result(r::IdentifiabilityTestResult; alpha=0.05, title="", save_path=nothing)
+
+Visualize a non-Gaussian SVAR identifiability test ([`IdentifiabilityTestResult`](@ref))
+as a horizontal p-value bar against significance level `alpha` (default `0.05`), with the
+test statistic and identification verdict shown in the subtitle.
+"""
+function plot_result(r::IdentifiabilityTestResult{T};
+                     alpha::Real=0.05,
+                     title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    verdict = r.identified ? "identified" : "not identified"
+    stat_s = isfinite(r.statistic) ? _fmt(r.statistic; digits=3) : "n/a"
+    tname = _humanize_plot_token(r.test_name)
+    _pvalue_bar_plot("identtest", [tname], [Float64(r.pvalue)],
+        "SVAR Identifiability Test",
+        "$(tname): stat=$(stat_s), $(verdict)";
+        title=title, save_path=save_path, alpha=alpha)
+end

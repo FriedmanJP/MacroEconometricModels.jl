@@ -271,7 +271,7 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
 
     # Optimize with exact-gradient LBFGS (and Nelder-Mead fallback + LBFGS polish)
     obj = params -> _css_objective(params, y_unit, p, q; include_intercept=include_intercept)
-    g_tight = min(tol, T(1e-10))
+    g_tight = T === Float64 ? min(tol, T(1e-10)) : max(min(tol, T(1e-10)), sqrt(eps(T)))
     result = try
         _minimize_unconstrained(obj, params_init; method=:lbfgs,
                                 iterations=max_iter, g_tol=g_tight)
@@ -764,7 +764,7 @@ OLS standard errors for AR(p) estimated via OLS, matching `coef(m)`.
 """
 function _arima_ols_stderror(m::ARModel{T}) where {T}
     V = _arima_ols_vcov(m)
-    return sqrt.(max.(diag(V), zero(T)))
+    return T[(isfinite(V[i, i]) && V[i, i] >= zero(T)) ? sqrt(V[i, i]) : T(NaN) for i in 1:size(V, 1)]
 end
 
 """
@@ -843,7 +843,7 @@ from process mean `μ` back to AR intercept `c = μ(1 - Σφᵢ)`.
 function _arima_mle_stderror(m::AbstractARIMAModel)
     T_f = eltype(m.y)
     V = _arima_mle_vcov(m)
-    return sqrt.(max.(diag(V), zero(T_f)))
+    return T_f[(isfinite(V[i, i]) && V[i, i] > zero(T_f)) ? sqrt(V[i, i]) : T_f(NaN) for i in 1:size(V, 1)]
 end
 
 """
@@ -904,7 +904,7 @@ end
 function _arima_css_stderror(m::AbstractARIMAModel)
     T_f = eltype(m.y)
     V = _arima_css_vcov(m)
-    return sqrt.(max.(diag(V), zero(T_f)))
+    return T_f[(isfinite(V[i, i]) && V[i, i] > zero(T_f)) ? sqrt(V[i, i]) : T_f(NaN) for i in 1:size(V, 1)]
 end
 
 """Full covariance matrix for AR, MA, ARMA, and ARIMA model coefficients."""

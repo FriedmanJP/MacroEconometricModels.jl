@@ -149,9 +149,32 @@ function xtset(df::DataFrame, group_col::Union{Symbol,AbstractString},
         tlabels = nothing
     else
         unique_times = sort(unique(raw_times))
-        time_map = Dict(t => i for (i, t) in enumerate(unique_times))
-        time_id = [time_map[t] for t in raw_times]
         et_t = Base.nonmissingtype(eltype(raw_times))
+        # Map regular parseable calendar labels onto an exact calendar-spaced integer
+        # period grid (e.g. 2020Q1, 2020Q2, 2020Q4 -> [1, 2, 4]) so interior gaps are
+        # preserved in time_id and step=:unit matches lag_data/lead_data/diff_data.
+        cal_coords = nothing
+        if !any(ismissing, raw_times) &&
+           (et_t <: Dates.Date || et_t <: Dates.DateTime || et_t <: AbstractString)
+            u_vec = if et_t <: Dates.Date
+                Dates.Date[Dates.Date(t) for t in unique_times]
+            elseif et_t <: Dates.DateTime
+                Dates.DateTime[Dates.DateTime(t) for t in unique_times]
+            else
+                String[String(t) for t in unique_times]
+            end
+            parsed = _gr_parse_dates_to_coords(u_vec, frequency)
+            if parsed !== nothing && allunique(parsed[1])
+                cal_coords = parsed[1]
+            end
+        end
+        if cal_coords !== nothing
+            c0 = minimum(cal_coords)
+            time_map = Dict(unique_times[i] => 1 + (cal_coords[i] - c0) for i in eachindex(unique_times))
+        else
+            time_map = Dict(t => i for (i, t) in enumerate(unique_times))
+        end
+        time_id = [time_map[t] for t in raw_times]
         if et_t <: Dates.Date && !any(ismissing, raw_times)
             tlabels = Dates.Date[Dates.Date(t) for t in raw_times]
         elseif et_t <: Dates.DateTime && !any(ismissing, raw_times)
@@ -315,16 +338,19 @@ g1 = group_data(pd, "1")     # by name
 """
 function group_data(d::PanelData{T}, g::Int) where {T}
     1 <= g <= d.n_groups || throw(ArgumentError("Group index $g out of range 1:$(d.n_groups)"))
-    mask = d.group_id .== g
-    ti = d.time_id[mask]
+    rows = findall(==(g), d.group_id)
+    if length(rows) > 1 && !issorted(rows; by = i -> d.time_id[i])
+        sort!(rows; by = i -> d.time_id[i])
+    end
+    ti = d.time_id[rows]
     dt = if d.time_labels !== nothing
-        d.time_labels[mask]
+        d.time_labels[rows]
     elseif !isempty(ti) && ((all(y -> 1000 <= y <= 3000, ti)) || (d.frequency == Yearly && minimum(ti) >= 100))
         String[string(y) for y in ti]
     else
         nothing
     end
-    TimeSeriesData(d.data[mask, :];
+    TimeSeriesData(d.data[rows, :];
                    varnames=copy(d.varnames),
                    frequency=d.frequency,
                    tcode=copy(d.tcode),

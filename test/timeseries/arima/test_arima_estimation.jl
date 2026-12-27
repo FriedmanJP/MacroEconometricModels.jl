@@ -702,4 +702,26 @@ end
         )
         @test maximum(abs, g_opt) < 1e-6
     end
+
+    @testset "v2.2.2 Regressions (EMP-042, EMP-045): Float32 ARMA MLE/CSS SE & convergence" begin
+        rng = Xoshiro(4245)
+        y64 = dgp_arima(rng; phi=[0.6], theta=[0.3], c=0.5, sigma=1.0, T=300).y
+        y32 = Float32.(y64)
+
+        m64 = estimate_arma(y64, 1, 1; method=:mle)
+        m32 = estimate_arma(y32, 1, 1; method=:mle)
+        @test m32 isa ARMAModel{Float32}
+        @test m32.converged
+        se64 = stderror(m64)
+        se32 = stderror(m32)
+        @test all(isfinite, se32)
+        @test all(se32 .> 0.0f0)
+        @test isapprox(Float64.(se32), se64; rtol=0.15)
+
+        m32_css = estimate_arma(y32, 1, 1; method=:css)
+        @test m32_css isa ARMAModel{Float32}
+        @test m32_css.converged
+        @test all(isfinite, stderror(m32_css))
+        @test all(stderror(m32_css) .> 0.0f0)
+    end
 end

@@ -34,21 +34,22 @@ end
     @testset "OIRF, GIRF, FEVD, stability" begin
         oirf = irf(model, H; method=:oirf)
         @test oirf isa ImpulseResponse
-        @test size(oirf.values) == (H + 1, 3, 3)
+        @test size(oirf.values) == (H, 3, 3)
 
-        oirf0 = irf(model, 0; method=:oirf)
+        oirf1 = irf(model, 1; method=:oirf)
         P = MacroEconometricModels.safe_cholesky(model.Sigma)
-        @test oirf0.values[1, :, :] ≈ Matrix(P) atol=1e-10
+        @test size(oirf1.values) == (1, 3, 3)
+        @test oirf1.values[1, :, :] ≈ Matrix(P) atol=1e-10
 
         girf = irf(model, H; method=:girf)
         @test girf isa ImpulseResponse
-        @test size(girf.values) == (H + 1, 3, 3)
+        @test size(girf.values) == (H, 3, 3)
         @test maximum(abs, oirf.values[:, :, 1] - girf.values[:, :, 1]) < 1e-10
 
         fv = fevd(model, H)
         @test fv isa FEVD
-        @test size(fv.proportions) == (3, 3, H + 1)
-        for h in 1:(H+1), l in 1:3
+        @test size(fv.proportions) == (3, 3, H)
+        for h in 1:H, l in 1:3
             @test isapprox(sum(fv.proportions[l, :, h]), 1.0, atol=0.01)
         end
         @test all(fv.proportions .>= -1e-10)
@@ -65,12 +66,14 @@ end
         @test is_stationary(model_large) == stab_lg.is_stable
         @test maximum(stab_lg.moduli) ≈ 0.84 rtol=0.15
 
+        @test_throws ArgumentError irf(model, 0; method=:oirf)
         @test_throws ArgumentError irf(model, -1; method=:oirf)
         @test_throws ArgumentError irf(model, -1; method=:girf)
+        @test_throws ArgumentError fevd(model, 0)
         @test_throws ArgumentError fevd(model, -1)
 
         model2 = estimate_pvar_feols(dgp.pd, 1)
-        @test size(irf(model2, 5; method=:oirf).values) == (6, 3, 3)
+        @test size(irf(model2, 5; method=:oirf).values) == (5, 3, 3)
         @test check_stability(model2) isa PVARStability
     end
 
@@ -78,11 +81,11 @@ end
         dgp_s = _make_panel_dgp_an(N=25, T_total=20, m=2, p=1, rng=Xoshiro(9140),
                                    A1=[0.35 0.05; 0.05 0.30])
         msys = estimate_pvar(dgp_s.pd, 1; system_instruments=true, steps=:two_step)
-        @test size(irf(msys, 5; method=:oirf).values) == (6, 2, 2)
-        @test size(irf(msys, 5; method=:girf).values) == (6, 2, 2)
+        @test size(irf(msys, 5; method=:oirf).values) == (5, 2, 2)
+        @test size(irf(msys, 5; method=:girf).values) == (5, 2, 2)
         fv = fevd(msys, 5)
-        @test size(fv.proportions) == (2, 2, 6)
-        for h in 1:6, v in 1:2
+        @test size(fv.proportions) == (2, 2, 5)
+        for h in 1:5, v in 1:2
             @test isapprox(sum(fv.proportions[v, :, h]), 1.0, atol=0.01)
         end
         stab = check_stability(msys)
@@ -161,9 +164,9 @@ end
 
     r_oirf = irf(model, 5; ci_method=:bootstrap, n_boot=20, rng=Xoshiro(55))
     @test r_oirf isa ImpulseResponse
-    @test size(r_oirf.values) == (6, 2, 2)
-    @test size(r_oirf.ci_lower) == (6, 2, 2)
-    @test size(r_oirf.ci_upper) == (6, 2, 2)
+    @test size(r_oirf.values) == (5, 2, 2)
+    @test size(r_oirf.ci_lower) == (5, 2, 2)
+    @test size(r_oirf.ci_upper) == (5, 2, 2)
     @test size(r_oirf._draws, 1) == 20
     @test all(isfinite, r_oirf._draws)
     # MED-05: draws vary genuinely across bootstrap replications (not silently substituted with point estimate)
@@ -173,8 +176,9 @@ end
     @test all(r_ord.ci_lower .<= r_ord.values .<= r_ord.ci_upper)
 
     r_girf = irf(model, 3; method=:girf, ci_method=:bootstrap, n_boot=10, rng=Xoshiro(77))
-    @test size(r_girf.values) == (4, 2, 2)
+    @test size(r_girf.values) == (3, 2, 2)
 
+    @test_throws ArgumentError irf(model, 0; ci_method=:bootstrap, n_boot=5)
     @test_throws ArgumentError irf(model, -1; ci_method=:bootstrap, n_boot=5)
     @test_throws ArgumentError irf(model, 3; method=:bad, ci_method=:bootstrap, n_boot=5)
 end

@@ -137,6 +137,7 @@ function _irf_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method::
     _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
     return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
                               :identified_set, draws, T(conf_level);
+                              _weights=copy(s.weights),
                               manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
                                   "method" => String(method), "ci_type" => "identified_set",
                                   "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
@@ -857,7 +858,7 @@ function irf(post::BVARPosterior, horizon::Int;
     ET = eltype(use_data)
 
     # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
-    if method === :arias
+    if method === :arias || (method === :narrative && restrictions !== nothing && check_func === nothing)
         rng_a, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; rng=rng, kwargs...)
         use_data_a = isempty(data) ? nothing : data
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
@@ -890,6 +891,41 @@ function irf(post::BVARPosterior, horizon::Int;
             bir.variables, snames, bir.quantile_levels, bir._draws,
             bir.n_requested, bir.n_effective, bir.n_failed;
             _weights=bir._weights, _draw_indices=bir._draw_indices)
+    end
+
+    # ADRR (2018) importance-weighted identified-set posterior for :sign / :narrative
+    if method === :sign || method === :narrative
+        n_nar_sims = Int(get(kwargs, :n_narrative_sims, 200))
+        extra_kw = Base.structdiff((; kwargs...), NamedTuple{(:n_narrative_sims,)})
+        _validate_compute_Q_kwargs(method, extra_kw; caller="irf(::BVARPosterior)", include_common=true)
+        all_irfs, w_norm, valid_idx = _process_bvar_setid_weighted(
+            post, method, horizon;
+            use_data=use_data, check_func=check_func, narrative_check=narrative_check,
+            max_draws=max_draws, n_narrative_sims=n_nar_sims, threaded=threaded, rng=rng)
+        samples = length(valid_idx)
+        if apply_ue
+            irf_ref = Array{ET,3}(undef, horizon, n, n)
+            @inbounds for h in 1:horizon, i in 1:n, j in 1:n
+                irf_ref[h, i, j] = sum(w_norm .* @view(all_irfs[:, h, i, j]))
+            end
+            specs = _unit_effect_specs_from_irf(irf_ref, post.varnames, shock_size)
+            _scale_irf_draws!(all_irfs, specs)
+        end
+        q_vec = ET.(quantiles)
+        irf_q = zeros(ET, horizon, n, n, length(q_vec))
+        irf_m = zeros(ET, horizon, n, n)
+        @inbounds for h in 1:horizon, i in 1:n, j in 1:n
+            vals = @view all_irfs[:, h, i, j]
+            irf_m[h, i, j] = est_central === :median ? _weighted_quantile(vals, w_norm, ET(0.5)) : sum(w_norm .* vals)
+            for (qi, q) in enumerate(q_vec)
+                irf_q[h, i, j, qi] = _weighted_quantile(vals, w_norm, q)
+            end
+        end
+        snames = isnothing(shock_names) ? post.varnames : shock_names
+        n_req = post.n_draws
+        return BayesianImpulseResponse{ET}(irf_q, irf_m, horizon, post.varnames, snames, q_vec, all_irfs,
+                                          n_req, samples, n_req - samples;
+                                          _weights=w_norm, _draw_indices=valid_idx)
     end
 
     _validate_compute_Q_kwargs(method, kwargs; caller="irf(::BVARPosterior)", include_common=true)

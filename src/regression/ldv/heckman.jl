@@ -180,7 +180,9 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     # ---- Step 1: probit selection ----
     is_mle_cov = (cov_type === :mle || cov_type === :ols)
     probit_cov = is_mle_cov ? :ols : cov_type
-    probit = estimate_probit(dv, Zm; cov_type=probit_cov, clusters=clusters, varnames=sn)
+    probit_max_iter = method_norm === :two_step ? max_iter : max(max_iter, 100)
+    probit = estimate_probit(dv, Zm; cov_type=probit_cov, clusters=clusters,
+                             varnames=sn, max_iter=probit_max_iter)
     γ = probit.beta
     Vγ = Matrix{T}(probit.vcov_mat)
 
@@ -269,7 +271,8 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
         # leave likelihood-based diagnostics (loglik, AIC, BIC) as NaN.
         return HeckmanModel{T}(β, vcov_beta, on, γ, Vγ, sn, ρ, σ, λ,
                                T(NaN), T(NaN), λ_se, mills_s, :two_step,
-                               T(NaN), T(NaN), T(NaN), n1, n, ys, Xs, true, depvar)
+                               T(NaN), T(NaN), T(NaN), n1, n, ys, Xs,
+                               probit.converged, depvar, cov_type)
     end
 
     # ---- Full-information ML, started at the two-step estimates ----
@@ -331,7 +334,8 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     bic = -2 * loglik + log(T(n)) * T(npar)
     return HeckmanModel{T}(β̂, vcov_beta_ml, on, γ̂, vcov_gamma_ml, sn, ρ̂, σ̂, λ̂,
                            ρ_se, σ_se, λ_se_ml, mills_ml, :mle,
-                           loglik, aic, bic, n1, n, ys, Xs, converged, depvar)
+                           loglik, aic, bic, n1, n, ys, Xs,
+                           converged, depvar, cov_type)
 end
 
 # Float fallback
@@ -403,7 +407,12 @@ _selection_stderror(m::HeckmanModel{T}) where {T} =
 function Base.show(io::IO, m::HeckmanModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
     meth = m.method === :two_step ? "Two-step (Heckit)" : "Maximum likelihood"
-    cov_str = m.method === :two_step ? "Greene two-step" : _label(:mle)
+    cov_str = if m.method === :two_step
+        m.cov_type in (:mle, :ols) ? "Greene two-step" :
+            "Greene two-step ($(_label(m.cov_type)))"
+    else
+        _label(m.cov_type)
+    end
     banner = m.converged ? nothing : "Warning: Optimization did not converge."
     df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
 

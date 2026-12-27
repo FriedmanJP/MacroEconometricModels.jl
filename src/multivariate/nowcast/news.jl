@@ -264,7 +264,7 @@ function nowcast_news(
     groups::Union{Vector{Int},Nothing}=nothing,
     group_names::Union{Vector{String},Nothing}=nothing,
     dates::Union{Nothing,AbstractVector}=nothing,
-    varnames::Union{Nothing,Vector{String}}=nothing,
+    varnames::Union{Nothing,AbstractVector{<:Union{AbstractString,Symbol}}}=nothing,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
@@ -272,7 +272,7 @@ function nowcast_news(
         "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
     dts_eff = dates !== nothing ? _coerce_model_dates(dates; len=T_obs) :
               (model.dates !== nothing && length(model.dates) == T_obs ? model.dates : nothing)
-    vns_eff = varnames !== nothing ? varnames :
+    vns_eff = varnames !== nothing ? String.(collect(varnames)) :
               (model.varnames !== nothing && length(model.varnames) == N ? model.varnames : nothing)
     tp_idx = _resolve_news_target_period(target_period, dts_eff, T_obs)
     1 <= tp_idx <= T_obs || throw(ArgumentError("target_period out of range"))
@@ -345,7 +345,7 @@ function nowcast_news(
     groups::Union{Vector{Int},Nothing}=nothing,
     group_names::Union{Vector{String},Nothing}=nothing,
     dates::Union{Nothing,AbstractVector}=nothing,
-    varnames::Union{Nothing,Vector{String}}=nothing,
+    varnames::Union{Nothing,AbstractVector{<:Union{AbstractString,Symbol}}}=nothing,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
@@ -353,7 +353,7 @@ function nowcast_news(
         "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
     dts_eff = dates !== nothing ? _coerce_model_dates(dates; len=T_obs) :
               (model.dates !== nothing && length(model.dates) == T_obs ? model.dates : nothing)
-    vns_eff = varnames !== nothing ? varnames :
+    vns_eff = varnames !== nothing ? String.(collect(varnames)) :
               (model.varnames !== nothing && length(model.varnames) == N ? model.varnames : nothing)
     tp_idx = _resolve_news_target_period(target_period, dts_eff, T_obs)
     1 <= tp_idx <= T_obs || throw(ArgumentError("target_period out of range"))

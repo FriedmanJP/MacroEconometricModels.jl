@@ -19,7 +19,7 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=3, lags=2, cluster=:unit)
         @test eslp isa EventStudyLP{Float64}
-        @test eslp.clean_controls == false && eslp.outcome_var == "outcome"
+        @test eslp.clean_controls == true && eslp.outcome_var == "outcome"
         @test eslp.treatment_var == "treat_time" && eslp.leads == 3 && eslp.lags == 2
         @test eslp.horizon == 5 && eslp.n_groups == 60 && eslp.cluster == :unit
         @test eslp.reference_period == -1 && eslp.event_times == collect(-3:5)
@@ -663,7 +663,7 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         s_es = sprint(show, eslp)
         @test occursin("Dependent variable", s_es)
         @test occursin("Clean controls", s_es)
-        @test occursin("No", s_es)
+        @test occursin("Yes", s_es)
 
         lpd = estimate_did_lp(pd, "outcome", "treat_time"; horizon=3, leads=2, y_lags=1)
         s_lp = sprint(show, lpd)

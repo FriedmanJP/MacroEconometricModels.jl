@@ -698,6 +698,24 @@ leading posterior draws processed (`1:min(n_draws, size(post.B_draws, 1))`).
 irf(post::MFVARPosterior, horizon::Int; kwargs...) = irf(_mf_as_bvar(post), horizon; kwargs...)
 
 """
+    fevd(post::MFVARPosterior, horizon; n_draws=nothing, kwargs...)
+
+Forecast error variance decomposition at the **high** frequency, forwarding the
+high-frequency [`BVARPosterior`](@ref) parameter draws of `post` to `fevd(::BVARPosterior, ...)`.
+"""
+fevd(post::MFVARPosterior, horizon::Int; kwargs...) = fevd(_mf_as_bvar(post), horizon; kwargs...)
+
+"""
+    historical_decomposition(post::MFVARPosterior, horizon=0; n_draws=nothing, kwargs...)
+
+Historical shock decomposition at the **high** frequency, forwarding the parameter draws
+and posterior-mean latent path of `post` as a [`BVARPosterior`](@ref) to
+`historical_decomposition(::BVARPosterior, ...)`.
+"""
+historical_decomposition(post::MFVARPosterior, horizon::Int=0; kwargs...) =
+    historical_decomposition(_mf_as_bvar(post), horizon; kwargs...)
+
+"""
     forecast(post::MFVARPosterior, h; n_draws=nothing, conf_level=DEFAULT_CI_MACRO,
              point_estimate=:mean, central=nothing, store_draws=false,
              rng=Random.default_rng(), seed=nothing) -> BVARForecast

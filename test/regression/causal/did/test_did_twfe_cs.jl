@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-using Test, Random, Statistics, LinearAlgebra, DataFrames
+using Test, Random, Statistics, LinearAlgebra, DataFrames, Distributions
 using MacroEconometricModels
 
 include(joinpath(@__DIR__, "did_helpers.jl"))
@@ -409,7 +409,8 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         p_did = plot_result(did)
         @test p_did isa PlotOutput && occursin("DiD Event Study", p_did.html) && occursin("d3", p_did.html)
         eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5, leads=3, lags=2)
-        @test occursin("Event Study LP", plot_result(eslp).html)
+        @test occursin("Dynamic Treatment Effects", plot_result(eslp).html) &&
+              (occursin("LP-DiD", plot_result(eslp).html) || occursin("Event Study LP", plot_result(eslp).html))
         lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5, leads=3, y_lags=2)
         @test occursin("LP-DiD", plot_result(lpdid).html)
         bd = bacon_decomposition(pd, "outcome", "treat_time")
@@ -705,6 +706,35 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         for m in (:callaway_santanna, :sun_abraham, :bjs, :did_multiplegt)
             @test_throws ArgumentError estimate_did(pd_none, "y", "d"; method=m)
         end
+    end
+
+    @testset "EMP-132 & EMP-139: CS uniform band rescaling & biennial TWFE grid" begin
+        mp = load_example(:mpdta)
+        did_cs = estimate_did(mp, :lemp, :first_treat; method=:callaway_santanna, conf_level=0.90)
+        ci90 = confint(did_cs; level=0.90)
+        ci95 = confint(did_cs; level=0.95)
+        @test ci90 == hcat(did_cs.ci_lower, did_cs.ci_upper)
+        w90 = ci90[:, 2] .- ci90[:, 1]
+        w95 = ci95[:, 2] .- ci95[:, 1]
+        pos = w90 .> 0
+        @test all(w95[pos] .> w90[pos])
+        z95 = quantile(Normal(), 0.975)
+        @test all(w95[pos] .>= 2.0 .* z95 .* did_cs.se[pos] .- 1e-12)
+        # show(..., conf_level=0.95) also renders simultaneous uniform bands
+        @test occursin("simultaneous uniform", sprint(io -> show(io, did_cs; conf_level=0.95)))
+
+        # EMP-139: biennial panel (t = 2000:2:2010, dt = 2) TWFE uses observed grid [-4,-2,0,2,4], ref = -2
+        rng = Random.Xoshiro(1390)
+        rows_bi = [(id=i, t=t,
+                    y=0.1 * i + 0.05 * t + (i <= 15 && t >= 2006 ? 2.0 : 0.0) + 0.2 * randn(rng),
+                    g=(i <= 15 ? 2006.0 : 0.0))
+                   for i in 1:30 for t in 2000:2:2010]
+        pd_bi = xtset(DataFrame(rows_bi), :id, :t)
+        r_bi = estimate_did(pd_bi, :y, :g; method=:twfe, leads=2, horizon=2)
+        @test r_bi.reference_period == -2
+        @test r_bi.event_times == [-4, -2, 0, 2, 4]
+        @test !any(r_bi.omitted)
+        @test isapprox(r_bi.overall_att, 2.0; atol=0.2)
     end
 
 

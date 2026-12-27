@@ -26,6 +26,9 @@ function _mgarch_validate(Y::AbstractMatrix{T}) where {T<:AbstractFloat}
     Tn > n || throw(ArgumentError(
         "multivariate GARCH requires T > n so sample covariance is full rank (got T=$Tn, n=$n)"))
     all(isfinite, Ymat) || throw(ArgumentError("Y contains non-finite values"))
+    for j in 1:n
+        _validate_nonconstant_volatility_series(@view(Ymat[:, j]), "Y[:, $j]")
+    end
     Ymat, Tn, n
 end
 

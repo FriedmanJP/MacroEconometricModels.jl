@@ -32,25 +32,18 @@ function _x13_eval_cos_poly(coef::Vector{Float64}, ω::Float64)
 end
 
 """
-    _x13_canonical_decomposition(ma_poly, denom_trend, denom_seasonal, sigma2, freqs)
-        -> (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk)
+    _x13_canonical_decomposition_checked(ma_poly, denom_trend, denom_seasonal, sigma2, freqs)
+        -> (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk, admissible)
 
-Canonical ARIMA-model-based spectral decomposition (Burman 1980; Hillmer & Tiao 1982;
-Gómez & Maravall 1996). Solves the exact partial-fraction identity in `x = cos(ω)`:
-
-    |M(e^{-iω})|² / (|A(e^{-iω})|² |C(e^{-iω})|²) = Q(x) + R_T(x)/D_T(x) + R_S(x)/D_S(x)
-
-via orthogonal Chebyshev collocation, then maximizes the white-noise irregular variance by
-transferring `min_ω g̃_T(ω)` and `min_ω g̃_S(ω)` into the irregular spectrum so that
-`min_ω g_T(ω) = min_ω g_S(ω) = 0`. Handles poles at DC (`ω = 0`) and seasonal frequencies
-(`ω = 2πk/s`, including Nyquist `ω = π`) analytically (`W_T = 1` at trend poles, `W_S = 1`
-at seasonal poles).
+Same canonical Hillmer–Tiao decomposition as [`_x13_canonical_decomposition`](@ref),
+additionally returning `admissible::Bool` (`false` when the canonical irregular
+spectrum is strictly negative beyond numerical tolerance, EMP-027).
 """
-function _x13_canonical_decomposition(ma_poly::Vector{Float64},
-                                      denom_trend::Vector{Float64},
-                                      denom_seasonal::Vector{Float64},
-                                      sigma2::Float64,
-                                      freqs::AbstractRange{Float64})
+function _x13_canonical_decomposition_checked(ma_poly::Vector{Float64},
+                                              denom_trend::Vector{Float64},
+                                              denom_seasonal::Vector{Float64},
+                                              sigma2::Float64,
+                                              freqs::AbstractRange{Float64})
     nf = length(freqs)
     scale = max(sigma2, 0.0) / (2π)
     p_T = max(length(denom_trend) - 1, 0)
@@ -64,12 +57,12 @@ function _x13_canonical_decomposition(ma_poly::Vector{Float64},
     trend_wk = zeros(nf)
     seas_wk = zeros(nf)
 
-    # Pure MA / white noise: entire spectrum is irregular
+    # Pure MA / white noise: entire spectrum is irregular (always admissible)
     if p_tot == 0
         @inbounds for k in 1:nf
             irr_spec[k] = scale * _x13_poly_mod2(ma_poly, freqs[k])
         end
-        return (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk)
+        return (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk, true)
     end
 
     # Chebyshev collocation for exact partial fractions:
@@ -143,10 +136,13 @@ function _x13_canonical_decomposition(ma_poly::Vector{Float64},
     end
 
     tol_pole = 1e-12
+    min_i = Inf
     @inbounds for k in 1:nf
         is_t_pole = p_T > 0 && dt2[k] <= tol_pole
         is_s_pole = p_S > 0 && ds2[k] <= tol_pole
-        gi = max(qv[k] + min_t + min_s, 0.0)
+        gi_raw = qv[k] + min_t + min_s
+        gi_raw < min_i && (min_i = gi_raw)
+        gi = max(gi_raw, 0.0)
         if is_t_pole && !is_s_pole
             # Exact pole limit at trend unit roots (e.g., DC ω = 0): W_T = 1, W_S = 0
             trend_wk[k] = 1.0
@@ -174,7 +170,34 @@ function _x13_canonical_decomposition(ma_poly::Vector{Float64},
             end
         end
     end
-    return (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk)
+    spec_scale = max(isempty(qv) ? 0.0 : maximum(abs, qv), abs(min_t), abs(min_s), 1.0)
+    admissible = isfinite(min_i) && (min_i >= -1e-8 * spec_scale)
+    return (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk, admissible)
+end
+
+"""
+    _x13_canonical_decomposition(ma_poly, denom_trend, denom_seasonal, sigma2, freqs)
+        -> (trend_spec, seas_spec, irr_spec, trend_wk, seas_wk)
+
+Canonical ARIMA-model-based spectral decomposition (Burman 1980; Hillmer & Tiao 1982;
+Gómez & Maravall 1996). Solves the exact partial-fraction identity in `x = cos(ω)`:
+
+    |M(e^{-iω})|² / (|A(e^{-iω})|² |C(e^{-iω})|²) = Q(x) + R_T(x)/D_T(x) + R_S(x)/D_S(x)
+
+via orthogonal Chebyshev collocation, then maximizes the white-noise irregular variance by
+transferring `min_ω g̃_T(ω)` and `min_ω g̃_S(ω)` into the irregular spectrum so that
+`min_ω g_T(ω) = min_ω g_S(ω) = 0`. Handles poles at DC (`ω = 0`) and seasonal frequencies
+(`ω = 2πk/s`, including Nyquist `ω = π`) analytically (`W_T = 1` at trend poles, `W_S = 1`
+at seasonal poles).
+"""
+function _x13_canonical_decomposition(ma_poly::Vector{Float64},
+                                      denom_trend::Vector{Float64},
+                                      denom_seasonal::Vector{Float64},
+                                      sigma2::Float64,
+                                      freqs::AbstractRange{Float64})
+    ts, ss, is, tw, sw, _ = _x13_canonical_decomposition_checked(
+        ma_poly, denom_trend, denom_seasonal, sigma2, freqs)
+    return (ts, ss, is, tw, sw)
 end
 
 function _x13_partial_fractions(num_spectrum::Vector{Float64},

@@ -366,4 +366,14 @@ end
         @test abs(V_full[1, 2]) > 0.0
     end
 
+    @testset "v2.2.2 regression: EMP-067 SETAR Sample (adjusted) span for d range" begin
+        y_span = _sim_setar(; n=135, seed=67)
+        m_rng = estimate_setar(y_span, 2; d=1:6, linearity=false)
+        @test m_rng.n == 129
+        @test length(m_rng.y_history) == 6
+        s_rng = sprint(show, m_rng)
+        @test occursin("7 – 135", s_rng)
+        @test !occursin("3 – 131", s_rng)
+    end
+
 end

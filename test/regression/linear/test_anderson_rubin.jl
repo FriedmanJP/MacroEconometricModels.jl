@@ -422,4 +422,40 @@ end
     @test isfinite(ar_tw.statistic) && ar_tw.p_value > 0.05
 end
 
+@testset "EMP-113: CGM PSD projection & rank-adjusted Moore-Penrose AR Wald" begin
+    # Direct unit test: indefinite small-scale matrix (λ_max < 0.4, λ_min < 0)
+    # Previously floored λ_min to +1e-12 and inverted it to 1e+12!
+    g_test = [0.05, 0.05, 0.05, 0.05]
+    U_indef = Matrix(qr([1.0 2.0 3.0 4.0; 2.0 -1.0 1.0 -2.0; 0.5 1.5 -2.5 0.5; -1.0 0.2 0.8 1.5]).Q)
+    V_indef = U_indef * Diagonal([0.2, 0.1, 0.05, -0.04]) * U_indef'
+    w_psd, df_eff = _M._ar_psd_wald(g_test, Matrix(V_indef); psd_project=true)
+    @test df_eff == 3
+    @test isfinite(w_psd)
+    @test w_psd < 1.0
+    # Independent analytical check: sum_{j=1}^3 (u_j' g)^2 / λ_j
+    w_ref = sum(dot(U_indef[:, j], g_test)^2 / [0.2, 0.1, 0.05][j] for j in 1:3)
+    @test w_psd ≈ w_ref rtol=1e-10
+
+    # End-to-end PanelIVModel with q=4 overidentified instruments, small σ=0.05, :twoway & :driscoll_kraay
+    rng = Random.Xoshiro(913)
+    N_p, T_p = 15, 6
+    n_p = N_p * T_p
+    ids = repeat(1:N_p, inner=T_p); ts = repeat(1:T_p, N_p)
+    Z4 = randn(rng, n_p, 4)
+    u_ent = repeat(randn(rng, N_p), inner=T_p)
+    u_tim = repeat(randn(rng, T_p), N_p)
+    v_e = 0.05 .* (0.5 .* u_ent .+ 0.5 .* u_tim .+ randn(rng, n_p))
+    x_e = 0.6 .* Z4[:, 1] .+ 0.5 .* Z4[:, 2] .+ 0.4 .* Z4[:, 3] .+ 0.3 .* Z4[:, 4] .+ 0.3 .* v_e .+ 0.5 .* randn(rng, n_p)
+    y_e = u_ent .+ 1.0 .* x_e .+ v_e
+    df_e = DataFrame(id=ids, t=ts, y=y_e, x=x_e, z1=Z4[:, 1], z2=Z4[:, 2], z3=Z4[:, 3], z4=Z4[:, 4])
+    pd_e = xtset(df_e, :id, :t)
+    pm_e = estimate_panel_iv(pd_e, :y, Symbol[], [:x], [:z1, :z2, :z3, :z4]; model=:fe, cov_type=:twoway)
+    ar_tw_e = test_anderson_rubin(pm_e, 1.0; cov_type=:twoway)
+    ar_dk_e = test_anderson_rubin(pm_e, 1.0; cov_type=:driscoll_kraay)
+    @test isfinite(ar_tw_e.statistic) && ar_tw_e.statistic < 100.0
+    @test ar_tw_e.p_value ≈ ccdf(Chisq(ar_tw_e.df1), ar_tw_e.statistic * ar_tw_e.df1) rtol=1e-10
+    @test isfinite(ar_dk_e.statistic) && ar_dk_e.statistic < 100.0
+    @test ar_dk_e.p_value ≈ ccdf(Chisq(ar_dk_e.df1), ar_dk_e.statistic * ar_dk_e.df1) rtol=1e-10
+end
+
 end  # @testset "Anderson-Rubin weak-IV inference"

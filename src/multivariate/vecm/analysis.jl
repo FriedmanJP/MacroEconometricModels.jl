@@ -464,6 +464,22 @@ function _split_shortrun(Bsr::AbstractMatrix{T}, n::Int, p::Int, has_const::Bool
     (Gamma, mu)
 end
 
+function _validate_vecm_restr_matrix(M::AbstractMatrix{T}, name::AbstractString,
+                                     n::Int, r::Int) where {T<:AbstractFloat}
+    size(M, 1) == n || throw(DimensionMismatch(
+        "$name must have $n rows (nvars), got $(size(M, 1))"
+    ))
+    s = size(M, 2)
+    s >= r || throw(ArgumentError("$name must have at least r=$r columns, got $s"))
+    s <= n || throw(ArgumentError("$name must have at most n=$n columns, got $s"))
+    svals = svdvals(M)
+    tol = max(T(n), T(s)) * eps(T) * (isempty(svals) ? one(T) : max(svals[1], one(T)))
+    rk = count(>(tol), svals)
+    rk == s || throw(ArgumentError(
+        "$name must have full column rank $s (got rank $rk)"))
+    return s
+end
+
 """
     test_beta_restriction(m::VECMModel, H) -> VECMRestrictionTest
 
@@ -485,11 +501,7 @@ function test_beta_restriction(m::VECMModel{T}, H::AbstractMatrix) where {T<:Abs
         "β restriction test requires cointegrating rank ≥ 1 (got r=$r)"
     ))
     Hc = Matrix{T}(H)
-    size(Hc, 1) == n || throw(DimensionMismatch(
-        "H must have $n rows (nvars), got $(size(Hc, 1))"
-    ))
-    s = size(Hc, 2)
-    s >= r || throw(ArgumentError("H must have at least r=$r columns, got s=$s"))
+    s = _validate_vecm_restr_matrix(Hc, "H", n, r)
     lam, _, mom = _vecm_unrestricted_eigen(m)
     S10 = Matrix{T}(mom.S01')
 
@@ -536,11 +548,7 @@ function test_alpha_restriction(m::VECMModel{T}, A::AbstractMatrix) where {T<:Ab
         "α restriction test requires cointegrating rank ≥ 1 (got r=$r)"
     ))
     Ac = Matrix{T}(A)
-    size(Ac, 1) == n || throw(DimensionMismatch(
-        "A must have $n rows (nvars), got $(size(Ac, 1))"
-    ))
-    a = size(Ac, 2)
-    a >= r || throw(ArgumentError("A must have at least r=$r columns, got a=$a"))
+    a = _validate_vecm_restr_matrix(Ac, "A", n, r)
     lam, _, mom = _vecm_unrestricted_eigen(m)
     lamstar, beta_star_r, alpha_mle = _alpha_restricted_mle(mom, Ac, r, n)
     df = r * (n - a)
@@ -605,6 +613,7 @@ function test_known_beta(m::VECMModel{T}, b::AbstractMatrix) where {T<:AbstractF
     size(bc, 2) == r || throw(DimensionMismatch(
         "b must have exactly r=$r columns, got $(size(bc, 2))"
     ))
+    _validate_vecm_restr_matrix(bc, "b", n, r)
     lam, _, mom = _vecm_unrestricted_eigen(m)
     S10 = Matrix{T}(mom.S01')
 
@@ -670,17 +679,8 @@ function test_joint_restriction(
     ))
     Hc = Matrix{T}(H)
     Ac = Matrix{T}(A)
-    size(Hc, 1) == n || throw(DimensionMismatch(
-        "H must have $n rows, got $(size(Hc, 1))"
-    ))
-    size(Ac, 1) == n || throw(DimensionMismatch(
-        "A must have $n rows, got $(size(Ac, 1))"
-    ))
-    s = size(Hc, 2)
-    a = size(Ac, 2)
-    (s >= r && a >= r) || throw(ArgumentError(
-        "need s ≥ r and a ≥ r (got s=$s, a=$a, r=$r)"
-    ))
+    s = _validate_vecm_restr_matrix(Hc, "H", n, r)
+    a = _validate_vecm_restr_matrix(Ac, "A", n, r)
 
     lam, betavecs, mom = _vecm_unrestricted_eigen(m)
     S00 = mom.S00

@@ -9,15 +9,20 @@
 function _x13_seats(model::_X13ARIMAModel, y::Vector{Float64}, frequency::Int,
                     spec::_X13SEATSSpec;
                     forecasts::Union{Nothing,Vector{Float64}}=nothing,
-                    backcasts::Union{Nothing,Vector{Float64}}=nothing)
+                    backcasts::Union{Nothing,Vector{Float64}}=nothing,
+                    strict_admissible::Bool=false)
     n = length(y); s = frequency
     _, ma_poly = _x13_build_full_polynomials(model, s)
     trend_denom, seas_denom = _x13_build_component_denominators(model, s)
     # Grid of 2401 nodes (2400 intervals, divisible by 4 and 12) hits DC, Nyquist, and all seasonal harmonics exactly
     nfreq = 2401; freqs = range(0.0, π, length=nfreq)
     sigma2_eff = (isfinite(model.sigma2) && model.sigma2 > 0.0) ? model.sigma2 : max(var(y), 1.0)
-    _, _, _, trend_wk, seas_wk = _x13_canonical_decomposition(
+    _, _, _, trend_wk, seas_wk, admissible = _x13_canonical_decomposition_checked(
         ma_poly, trend_denom, seas_denom, sigma2_eff, freqs)
+    if strict_admissible && !admissible
+        throw(SpecificationError(
+            "SEATS canonical decomposition is not admissible (negative canonical irregular spectrum)"))
+    end
 
     nweights = clamp(max(4 * s, 36), s, 72)
     trend_tw = _x13_freq_to_time_weights(trend_wk, freqs, nweights)
@@ -33,23 +38,29 @@ function _x13_seats(model::_X13ARIMAModel, y::Vector{Float64}, frequency::Int,
         seas_tw .-= mean(seas_tw)
     end
 
+    # For stationary (d == 0, D == 0) models, center y around its sample mean and assign
+    # the mean level to trend so it never leaks into irregular (EMP-028).
+    is_stationary = (model.spec.d == 0 && model.spec.D == 0)
+    y_level = (is_stationary && n > 0) ? mean(y) : 0.0
+    y_work = y_level == 0.0 ? y : (y .- y_level)
+
     # Extend series at both boundaries using ARIMA forecasts and backcasts (not mirror reflection)
     fc = if forecasts !== nothing && length(forecasts) >= nweights
-        forecasts[1:nweights]
+        y_level == 0.0 ? forecasts[1:nweights] : (forecasts[1:nweights] .- y_level)
     else
-        try _x13_forecast(model, y, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y[end], nweights) end
+        try _x13_forecast(model, y_work, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y_work[end], nweights) end
     end
     bc = if backcasts !== nothing && length(backcasts) >= nweights
-        backcasts[(end - nweights + 1):end]
+        y_level == 0.0 ? backcasts[(end - nweights + 1):end] : (backcasts[(end - nweights + 1):end] .- y_level)
     else
-        try _x13_backcast(model, y, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y[1], nweights) end
+        try _x13_backcast(model, y_work, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y_work[1], nweights) end
     end
     # Guard against non-finite forecasts on degenerate manual specs
-    all(isfinite, fc) || (fc = fill(y[end], nweights))
-    all(isfinite, bc) || (bc = fill(y[1], nweights))
+    all(isfinite, fc) || (fc = fill(y_work[end], nweights))
+    all(isfinite, bc) || (bc = fill(y_work[1], nweights))
 
-    trend_comp = _x13_apply_symmetric_filter(y, trend_tw, nweights; forecasts=fc, backcasts=bc)
-    seas_comp = _x13_apply_symmetric_filter(y, seas_tw, nweights; forecasts=fc, backcasts=bc)
+    trend_comp = _x13_apply_symmetric_filter(y_work, trend_tw, nweights; forecasts=fc, backcasts=bc) .+ y_level
+    seas_comp = _x13_apply_symmetric_filter(y_work, seas_tw, nweights; forecasts=fc, backcasts=bc)
     irr_comp = y .- trend_comp .- seas_comp
     return _X13SEATSResult(trend_comp, seas_comp, irr_comp, trend_tw, seas_tw)
 end

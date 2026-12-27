@@ -51,7 +51,7 @@ Generate 2-panel binary choice model diagnostic plot:
 """
 function _plot_binary_choice(y::AbstractVector{T}, fitted_probs::AbstractVector{T},
                               model_name::String; title::String="",
-                              save_path::Union{String,Nothing}=nothing) where {T}
+                              save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = length(y)
 
     # Panel 1: Sorted predicted probabilities colored by outcome
@@ -163,7 +163,7 @@ end
 """Classification diagnostics: threshold sweep + confusion counts at `threshold` (default 0.5)."""
 function _plot_binary_classification(y::AbstractVector, fitted::AbstractVector,
                                      model_name::String;
-                                     title::String="", save_path::Union{String,Nothing}=nothing,
+                                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                                      threshold::Real=0.5, thresholds=nothing)
     yb = [yi > 0.5 for yi in y]
     p_hat = collect(fitted)
@@ -230,7 +230,7 @@ end
 Plot marginal effects as a horizontal coefficient plot with CI error bars.
 """
 function plot_result(me::MarginalEffects{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("me_coef")
 
     # Build data JSON (skip the intercept, whose marginal effect is NaN)
@@ -273,7 +273,7 @@ Plot a recursive-residual stability test: the CUSUM (`:cusum`) or CUSUM-of-squar
 straying outside the dashed bounds signals coefficient instability.
 """
 function plot_result(r::StabilityResult{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id(r.kind == :cusum ? "cusum" : "cusumsq")
     rows = Vector{Pair{String,String}}[]
     for i in eachindex(r.tindex)
@@ -315,7 +315,7 @@ Plot observation-level influence diagnostics: a leverage scatter (`h_ii` vs
 observation, with the `2k/n` reference line) and a Cook's distance bar panel.
 """
 function plot_result(s::InfluenceStats{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = s.n
     # Panel 1: leverage scatter with 2k/n reference line.
     id1 = _next_plot_id("infl_lev")
@@ -366,7 +366,7 @@ Poisson regression coefficients as a horizontal dot-and-whisker plot
 pseudo-R² are stated in the panel subtitle.
 """
 function plot_result(m::PoissonModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pois_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
@@ -386,7 +386,7 @@ Negative-binomial regression coefficients as a horizontal dot-and-whisker plot
 parameter and pseudo-R² are stated in the panel subtitle.
 """
 function plot_result(m::NegBinModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     K = length(m.beta)
@@ -409,7 +409,7 @@ There is no single whisker level on a multi-τ figure, so no `conf_level`
 keyword applies (use per-τ `stderr` for inference).
 """
 function plot_result(m::QuantileRegModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("qreg_path")
     taus = collect(m.taus)
     K = length(m.varnames)
@@ -442,7 +442,7 @@ matching `report()`/`confint()`) plus the estimation-weight profile over observa
 stated in the coefficient subtitle.
 """
 function plot_result(m::RobustRegModel{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _plot_t_crit(conf_level, dof_residual(m))
     p1 = _coef_panel("rob_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
@@ -495,7 +495,7 @@ function plot_result(r::RDDResult{T}; title::String="",
 end
 
 """
-    plot_result(r::RegDiagnosticResult; title="", save_path=nothing, level=5)
+    plot_result(r::RegDiagnosticResult; title="", save_path=nothing, alpha=0.05)
 
 Regression diagnostic (RESET/White/Breusch–Godfrey/…): χ² and (when available)
 F p-values as bars against `α` (default 5%). Member diagnostics span
@@ -506,9 +506,10 @@ and sample size are stated in the subtitle.
 function plot_result(r::RegDiagnosticResult{T}; title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
-    labels = ["χ²"]
+    primary_label = r.df isa Tuple ? "F" : "χ²"
+    labels = [primary_label]
     pvs = [r.pvalue]
-    if r.f_pvalue !== nothing
+    if r.f_pvalue !== nothing && primary_label != "F"
         push!(labels, "F")
         push!(pvs, r.f_pvalue)
     end
@@ -539,15 +540,31 @@ function plot_result(r::SelectionResult{T}; view::Symbol=:paths,
         return plot_result(r.final; title=ft, save_path=save_path)
     end
 
-    rows = Vector{Pair{String,String}}[
-        Pair{String,String}["x" => _json(i), "crit" => _json(Float64(r.path[i][3]))]
-        for i in eachindex(r.path)
-    ]
-    crit_str = uppercase(string(r.criterion))
+    crit_labels = Dict{Symbol,String}(
+        :bic => "BIC", :aic => "AIC", :aicc => "AICc",
+        :hqic => "HQIC", :pvalue => "p-value",
+    )
+    crit_str = get(crit_labels, r.criterion, uppercase(string(r.criterion)))
+    is_subset = r.method === :best_subset
+    xs = is_subset ? Int[r.path[i][2] for i in eachindex(r.path)] : collect(1:length(r.path))
+    ys = Float64[Float64(r.path[i][3]) for i in eachindex(r.path)]
+    xlab = is_subset ? "Subset size" : "Step"
     id = _next_plot_id("sel_path")
-    js = _render_line_js(id, _json_array_of_objects(rows),
-                         _series_json([crit_str], [_PLOT_SERIES[1]]; keys=["crit"]);
-                         integer_x=true, frame=:open, xlabel="Step", ylabel=crit_str)
+    js = if length(r.path) == 1
+        rows = [Pair{String,String}["x" => _json(string(xs[1])), "crit" => _json(ys[1])]]
+        _render_bar_js(id, _json_array_of_objects(rows),
+                       _series_json([crit_str], [_PLOT_SERIES[1]]; keys=["crit"]);
+                       mode="grouped", orientation="v",
+                       xlabel=xlab, ylabel=crit_str)
+    else
+        rows = Vector{Pair{String,String}}[
+            Pair{String,String}["x" => _json(xs[i]), "crit" => _json(ys[i])]
+            for i in eachindex(r.path)
+        ]
+        _render_line_js(id, _json_array_of_objects(rows),
+                        _series_json([crit_str], [_PLOT_SERIES[1]]; keys=["crit"]);
+                        integer_x=true, frame=:open, xlabel=xlab, ylabel=crit_str)
+    end
     enc = r.encompassing_pval === nothing ? "" :
           ", enc. F p = $(_fmt(float(r.encompassing_pval); digits=3))"
     ftitle = isempty(title) ? "Variable Selection Search Path ($(r.method))" : title
@@ -595,7 +612,7 @@ showing connected/disconnected/unbounded intervals alongside the conventional Wa
 point estimate, and zero reference line.
 """
 function plot_result(ci::AndersonRubinCI{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     pts_x = Float64[float(ci.grid_lo), float(ci.grid_hi), float(ci.wald_lower),
                     float(ci.wald_upper), float(ci.estimate), 0.0]
     for (a, b) in ci.intervals

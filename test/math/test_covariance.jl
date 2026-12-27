@@ -20,7 +20,7 @@ using Random
         # Bartlett kernel
         @test MacroEconometricModels.kernel_weight(0, 5, :bartlett) == 1.0
         @test MacroEconometricModels.kernel_weight(5, 5, :bartlett) ≈ 1 - 5/6  # x = 5/6
-        @test MacroEconometricModels.kernel_weight(0, 0, :bartlett) == 0.0  # bandwidth=0 returns 0
+        @test MacroEconometricModels.kernel_weight(0, 0, :bartlett) == 1.0  # j=0 always returns 1
 
         # All kernels return 1 at j=0 (except bandwidth=0)
         for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
@@ -179,9 +179,9 @@ using Random
 
     @testset "QS kernel infinite support (T053)" begin
         # (A) analytic pin: QS weight is nonzero for lags beyond the bandwidth.
-        #     x = 10/(3+1) = 2.5, z = 6π·2.5/5 = 3π ⇒ sin(3π)=0, cos(3π)=−1
-        #     ⇒ w = 25/(12π²·6.25)·1 = 1/(3π²).
-        w_qs = MacroEconometricModels.kernel_weight(10, 3, :quadratic_spectral)
+        #     Under Andrews (1991) x = j / bw: x = 10 / 4 = 2.5, z = 6π·2.5/5 = 3π
+        #     ⇒ sin(3π)=0, cos(3π)=−1 ⇒ w = 25/(12π²·6.25)·1 = 1/(3π²).
+        w_qs = MacroEconometricModels.kernel_weight(10, 4, :quadratic_spectral)
         @test w_qs ≈ 1 / (3π^2) atol = 1e-12
         @test w_qs > 0
         # Compact-support kernels still truncate to exactly 0 at |x|>1.
@@ -204,7 +204,7 @@ using Random
         trunc_qs = S0 + sum(2 * wqs(j) * γ(j) for j in 1:bw)
         tail = sum(2 * wqs(j) * γ(j) for j in (bw+1):(n-1))
         @test !isapprox(lrv_qs, trunc_qs; rtol=1e-6)   # summation range genuinely changed
-        @test lrv_qs > trunc_qs                         # positive serial corr ⇒ positive tail mass
+        @test abs(tail) > 1e-3                          # nonzero QS tail contribution (lobes may be negative)
         @test abs(tail) > 0
         @test lrv_qs ≈ trunc_qs + tail atol = 1e-10     # exact reconstruction
 

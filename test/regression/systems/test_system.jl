@@ -345,4 +345,25 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
         Z_nan = hcat(ones(_T), _GE.data[:, 3], _WH.data[:, 3]); Z_nan[2, 2] = NaN
         @test_throws DataValidationError estimate_3sls(grunfeld_eqs(), Z_nan)
     end
+
+    @testset "EMP-118: 1-arg and 2-arg predict for SURModel and ThreeSLSModel" begin
+        eqs = grunfeld_eqs()
+        m_sur = estimate_sur(eqs)
+        @test predict(m_sur) == m_sur.fitted
+        Xs_sur = [X1[1:5, :], X2[1:5, :]]
+        p_sur = predict(m_sur, Xs_sur)
+        @test length(p_sur) == 2
+        @test p_sur[1] ≈ X1[1:5, :] * m_sur.betas[1] atol=1e-12
+        @test p_sur[2] ≈ X2[1:5, :] * m_sur.betas[2] atol=1e-12
+        @test_throws ArgumentError predict(m_sur, [X1[1:5, :]])
+        @test_throws ArgumentError predict(m_sur, [ones(5, 9), X2[1:5, :]])
+
+        Z_sys = hcat(ones(_T), _GE.data[:, 2], _GE.data[:, 3], _WH.data[:, 2], _WH.data[:, 3])
+        m_3s = estimate_3sls(eqs, Z_sys)
+        @test predict(m_3s) == m_3s.fitted
+        p_3s = predict(m_3s, Xs_sur)
+        @test p_3s[1] ≈ X1[1:5, :] * m_3s.betas[1] atol=1e-12
+        @test p_3s[2] ≈ X2[1:5, :] * m_3s.betas[2] atol=1e-12
+        @test_throws ArgumentError predict(m_3s, [X1[1:5, :]])
+    end
 end

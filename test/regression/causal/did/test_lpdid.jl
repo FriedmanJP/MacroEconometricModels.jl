@@ -586,6 +586,13 @@ end
                                horizon=3, post_pooled=(0, 3))
         @test r_ub.pooled_post.nobs < r_bal.pooled_post.nobs
         @test isapprox(r_ub.pooled_post.coef, 4.0; atol=1e-8)  # (2+2+2+10)/4; partial rows excluded!
+
+        # EMP-139: output=:pooled without explicit post_pooled defaults to (0, horizon)
+        r_def_pool = estimate_did_lp(xtset(DataFrame(rows_bal), :id, :t), :y, :d;
+                                     horizon=3, output=:pooled)
+        @test r_def_pool.pooled_post !== nothing
+        @test r_def_pool.pooled_post.nobs > 0
+        @test isapprox(r_def_pool.pooled_post.coef, 4.0; atol=1e-8)
     end
 
 end

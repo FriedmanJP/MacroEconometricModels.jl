@@ -99,9 +99,9 @@ drawn, with any cap surfaced in a figure note (plotrule C7). Unknown `view` thro
 `ArgumentError`.
 """
 function plot_result(pf::PerfectForesightPath{T};
-                     view::Symbol=:levels, var::Union{Int,String,Nothing}=nothing,
+                     view::Symbol=:levels, var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      max_panels::Int=12, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:levels, :deviations) ||
         throw(ArgumentError("Unknown view :$view. Valid views: :levels, :deviations"))
     names = pf.spec.varnames
@@ -149,7 +149,7 @@ by `Int`, `Symbol`, or name; otherwise up to `max_panels` states are drawn (cap 
 function plot_result(r::KalmanSmootherResult{T};
                      var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      data::Union{Nothing,AbstractMatrix}=nothing,
-                     var::Union{Int,String,Symbol,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO,
@@ -221,7 +221,7 @@ This is a **parameter** plot — the struct stores no empirical/model moments, s
 moment-fit exhibit is drawn (plotrule C6; moment fit lives in the GMM/SMM plot).
 """
 function plot_result(est::DSGEEstimation{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T}
     id = _next_plot_id("dsge_est")
     z = _conf_z(conf_level)
@@ -259,7 +259,7 @@ absent information, not a fourth region.
 A one-parameter sweep is drawn as a single row.
 """
 function plot_result(m::DeterminacyMap{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n1, n2 = size(m.verdict)
     id = _next_plot_id("dsge_determinacy")
 
@@ -493,7 +493,7 @@ Unknown `view` throws an `ArgumentError`.
 function plot_result(sys::ABCDSystem{T};
                      view::Symbol=:eigenvalues,
                      title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = nstates(sys)
     k = nobservables(sys)
     m = nshocks(sys)
@@ -558,7 +558,7 @@ Unknown `view` throws an `ArgumentError`.
 function plot_result(r::InvertibilityResult{T};
                      view::Symbol=:eigenvalues,
                      title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :eigenvalues ||
         throw(ArgumentError("Unknown view :$view. Valid views: :eigenvalues"))
     verdict = r.invertible ? "INVERTIBLE" : "NON-INVERTIBLE"
@@ -610,7 +610,7 @@ Unknown `view` throws an `ArgumentError`.
 function plot_result(innov::InnovationsRepresentation{T};
                      view::Symbol=:eigenvalues,
                      title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(innov.A, 1)
     k = size(innov.C, 1)
     inv_str = innov.invertible ? "invertible" : "non-invertible"
@@ -684,10 +684,10 @@ Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::ShockRecoverabilityResult{T};
                      view::Symbol=:leads,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      max_shocks::Int=8,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:leads, :contemp) ||
         throw(ArgumentError("Unknown view :$view. Valid views: :leads, :contemp"))
     m = length(r.shock_names)
@@ -776,7 +776,7 @@ function plot_result(res::ObservableSearchResult{T};
                      metric::Symbol=:min_R2,
                      max_candidates::Int=15,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     metric in (:min_R2, :mean_R2, :rho) ||
         throw(ArgumentError("Unknown metric :$metric. Valid metrics: :min_R2, :mean_R2, :rho"))
     max_candidates >= 1 || throw(ArgumentError("max_candidates must be >= 1; got $max_candidates"))
@@ -838,11 +838,11 @@ Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(audit::DSGEVARIRFAudit{T};
                      view::Symbol=:irf_comparison,
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      max_panels::Int=12,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     inv_str = audit.is_invertible ? "invertible" : "non-invertible"
     xs = collect(0:(audit.horizon - 1))
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
@@ -947,7 +947,7 @@ Unknown `view` throws an `ArgumentError`.
 function plot_result(prior::DSGEVARPrior{T};
                      view::Symbol=:phi,
                      title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:phi, :sigma, :both) ||
         throw(ArgumentError("Unknown view :$view. Valid views: :phi, :sigma, :both"))
     n = length(prior.obs_names)
@@ -1003,7 +1003,7 @@ dogmatic DSGE limit `λ = ∞` (`prof.logml_inf`) with a dashed horizontal line.
 """
 function plot_result(prof::DSGEVARLambdaProfile{T};
                      title::String="", ncols::Int=0,
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panel, note = _dsgevar_lambda_panel(
         "dsgevar_lam", prof.lambdas, prof.log_marginal_likelihoods,
         prof.lambda_hat, prof.logml_hat, prof.logml_inf, prof.lambda_min,
@@ -1044,8 +1044,8 @@ Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(post::DSGEVARPosterior{T};
                      view::Symbol=:irf,
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Integer,AbstractString,Symbol,AbstractVector,Nothing}=nothing,
                      horizon::Int=20,
                      method::Symbol=:dsge_qr,
                      quantiles::AbstractVector{<:Real}=DEFAULT_QUANTILES_MACRO,
@@ -1054,7 +1054,7 @@ function plot_result(post::DSGEVARPosterior{T};
                      thin::Int=1,
                      max_panels::Int=12,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lam_str = isinf(post.lambda) ? "∞" : _abcd_fmt_num(post.lambda)
 
     if view === :irf

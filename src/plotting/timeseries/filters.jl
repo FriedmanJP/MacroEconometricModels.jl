@@ -129,7 +129,7 @@ Plot HP filter: original+trend and cycle.
 function plot_result(r::HPFilterResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "HP Filter";
                                  original=r.trend .+ r.cycle, dates=dates,
                                  stored_dates=r.dates, shade=shade)
@@ -157,7 +157,7 @@ function plot_result(r::HamiltonFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "Hamilton Filter";
                                  original=original, offset=offset,
@@ -182,7 +182,7 @@ Plot BN decomposition: trend+original and cycle.
 function plot_result(r::BeveridgeNelsonFilterResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "BN Decomposition";
                                  original=r.trend .+ r.cycle, dates=dates,
                                  stored_dates=r.dates, shade=shade)
@@ -208,7 +208,7 @@ function plot_result(r::BaxterKingFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "BK Filter";
                                  original=original, offset=offset,
@@ -233,7 +233,7 @@ Plot boosted HP filter.
 function plot_result(r::BoostedHPFilterResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "Boosted HP";
                                  original=r.trend .+ r.cycle, dates=dates,
                                  stored_dates=r.dates, shade=shade)
@@ -257,7 +257,7 @@ Plot frequency-domain ideal band-pass filter decomposition.
 function plot_result(r::BandpassFilterResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "Ideal Band-Pass";
                                  original=r.trend .+ r.cycle, dates=dates,
                                  stored_dates=r.dates, shade=shade)
@@ -281,7 +281,7 @@ Plot X-13 seasonal adjustment: (1) Original + Trend + SA, (2) Seasonal, (3) Irre
 function plot_result(r::X13FilterResult{T};
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = r.T_obs
     eff_dates = _slice_plot_dates(dates, n; stored_dates=r.dates, tail=false)
     xs = collect(1:n)
@@ -375,7 +375,7 @@ flagging roots with `|λ| ≥ 1` in the alert color.
 """
 function plot_result(ssk::SteadyStateKalman{T};
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     data_json, used, all_inside = _ri_eigs_scatter_json(ssk.closed_loop_eigs)
     order = ["Inside unit circle" => _PLOT_SERIES[1],
              "On/outside unit circle" => _PLOT_ALERT]

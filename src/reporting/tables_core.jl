@@ -106,13 +106,14 @@ function _coef_nt(me::MarginalEffects; level::Real=default_ci_level(me))
 end
 
 # DIDResult — event-study coefficients keyed by event time; CI bounds are stored,
-# and rescaled analytically when a different `level` is requested.
+# and rescaled analytically (or via CS simultaneous sup-t bands) when a different
+# `level` is requested.
 function _coef_nt(r::DIDResult; level::Real=default_ci_level(r))
     lv = _validate_conf_level(level)
     est = Float64.(collect(r.att))
     s = Float64.(collect(r.se))
-    stat = est ./ s
-    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    stat = Float64[(s[i] == 0.0 || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in eachindex(est)]
+    pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
     if isapprox(lv, Float64(r.conf_level); atol=1e-12)
         lo = Float64.(collect(r.ci_lower))
         hi = Float64.(collect(r.ci_upper))
@@ -170,28 +171,27 @@ function _coef_nt(m::MultinomialLogitModel; level::Real=default_ci_level(m))
     return merge((alternative=alt,), base)
 end
 
-# VARModel — one row per (equation, term); SEs from the equation-by-equation OLS vcov,
-# mirroring `report(::VARModel)`.
+# VARModel — one row per (equation, term); SEs delegate to StatsAPI.stderror(model)
+# (dof-adjusted Σ_dof = U'U / (T_eff - k)), matching `report(::VARModel)` exactly.
 function _coef_nt(model::VARModel; level::Real=default_ci_level(model))
     n = nvars(model)
     p = model.p
+    k = ncoefs(model)
     coef_names = vcat(
         _INTERCEPT_LABEL,
         ["L$l.$(model.varnames[v])" for l in 1:p for v in 1:n],
     )
-    _, X = construct_var_matrices(model.Y, p)
-    XtX_inv = robust_inv(Matrix(X' * X))
-    dof_r = effective_nobs(model) - ncoefs(model)
+    dof_r = effective_nobs(model) - k
+    se_mat = reshape(Float64.(stderror(model)), k, n)
     eqs = String[]
     terms = String[]
     est = Float64[]
     s = Float64[]
     for j in 1:n
-        se_j = sqrt.(max.(diag(XtX_inv) .* model.Sigma[j, j], 0))
         append!(eqs, fill(model.varnames[j], length(coef_names)))
         append!(terms, coef_names)
         append!(est, Float64.(model.B[:, j]))
-        append!(s, Float64.(se_j))
+        append!(s, se_mat[:, j])
     end
     base = _coef_nt_simple(terms, est, s, :t, dof_r; level=level)
     return merge((equation=eqs,), base)
@@ -424,10 +424,11 @@ function _marginal_effects_long(
     )
 end
 
-# Multinomial AME skips the base category (column 1), mirroring `show()`.
+# Multinomial/ordered AME keeps all J categories (including category 1) so
+# DataFrame(me) and coef_table(me) match long_table(me) and sum_j AME_j == 0.
 function _coef_nt(me::MultinomialMarginalEffects; level::Real=default_ci_level(me))
     return _marginal_effects_long(
-        me.effects, me.se, me.varnames, me.categories; skip_first=true, level=level,
+        me.effects, me.se, me.varnames, me.categories; skip_first=false, level=level,
     )
 end
 

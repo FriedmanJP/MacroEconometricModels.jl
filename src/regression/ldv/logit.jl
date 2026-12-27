@@ -165,7 +165,7 @@ Avoids false positives on well-identified strong-signal models with normal tail 
 function _detect_separation(y::Vector{T}, eta::Vector{T}, mu::Vector{T},
                             beta::Vector{T}) where {T<:AbstractFloat}
     is1 = y .== one(T)
-    (all(is1) || !any(is1)) && return false
+    (all(is1) || !any(is1)) && return true
     eta1 = view(eta, is1)
     eta0 = view(eta, .!is1)
     # (a) complete / boundary quasi-complete separation of linear predictor
@@ -267,6 +267,7 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     # ---- Separation check (Albert & Anderson 1984) ----
     if _detect_separation(yv, Xm * beta, mu, beta)
+        converged = false
         @warn "perfect (quasi-)separation detected in logit estimation; the MLE does not exist or lies on the boundary — coefficients and standard errors are unreliable"
     end
 

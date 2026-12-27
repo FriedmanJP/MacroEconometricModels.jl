@@ -14,7 +14,7 @@ Smooth LP: B-spline parameterization (Barnichon & Brownlees 2019).
 
 Evaluate B-spline basis function using Cox-de Boor recursion.
 """
-function bspline_basis_value(x::T, i::Int, degree::Int, knots::Vector{T}) where {T<:AbstractFloat}
+function bspline_basis_value(x::T, i::Int, degree::Int, knots::AbstractVector{T}) where {T<:AbstractFloat}
     if degree == 0
         in_half_open = knots[i] <= x < knots[i + 1]
         at_right_edge = x == knots[end] && (knots[1] == knots[end] ? i == 1 :
@@ -154,15 +154,18 @@ overlapping LP horizons.
 - `SmoothLPModel{T}`: Smoothed local projection model with spline basis, coefficients, smoothed IRFs, and standard errors.
 """
 function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
-                            degree::Int=3, n_knots::Int=4, lambda::T=T(0.0),
-                            lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                            degree::Int=3, n_knots::Int=4, lambda::Real=zero(T),
+                            lags::Int=4, response_vars::AbstractVector{<:Integer}=collect(1:size(Y, 2)),
                             cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                            varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                            varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
                             dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
-    lambda >= 0 || throw(ArgumentError(
-        "estimate_smooth_lp: smoothing penalty lambda must be non-negative, got lambda=$lambda — set lambda ≥ 0."))
+    (isfinite(lambda) && lambda >= 0) || throw(ArgumentError(
+        "estimate_smooth_lp: smoothing penalty lambda must be finite and non-negative, got lambda=$lambda — set lambda ≥ 0."))
+    lam = T(lambda)
+    resp_vec = collect(Int, response_vars)
+    vnames_vec = String.(collect(varnames))
     T_obs, n = size(Y)
-    n_response = length(response_vars)
+    n_response = length(resp_vec)
     horizons = collect(0:horizon)
 
     basis = bspline_basis(horizons, degree, n_knots; T=T)
@@ -173,7 +176,7 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
 
     # Step 1: Standard LP estimates
-    lp_model = estimate_lp(Y, shock_var, horizon; lags=lags, response_vars=response_vars,
+    lp_model = estimate_lp(Y, shock_var, horizon; lags=lags, response_vars=resp_vec,
                            cov_type=cov_type, bandwidth=bandwidth)
     lp_result = irf(lp_model)
 
@@ -187,13 +190,13 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     for j in 1:n_response
         w = _smooth_lp_gls_weights(@view beta_se[:, j])
         W = Diagonal(w)
-        reg_mat = B_mat' * W * B_mat + lambda * R
+        reg_mat = B_mat' * W * B_mat + lam * R
         reg_mat = (reg_mat + reg_mat') / 2
         reg_inv = robust_inv(Symmetric(reg_mat))
         theta[:, j] = reg_inv * (B_mat' * W * beta_hat[:, j])
 
         # Full cross-horizon covariance of the LP point IRF honoring `cov_estimator` (PSD)
-        Sigma_beta = _lp_shock_irf_covariance(Y, shock_var, horizon, lags, response_vars,
+        Sigma_beta = _lp_shock_irf_covariance(Y, shock_var, horizon, lags, resp_vec,
                                               cov_estimator, j)
         V_j = reg_inv * (B_mat' * W * Sigma_beta * W * B_mat) * reg_inv
         vcov_theta_blocks[j] = (V_j + V_j') / 2
@@ -213,9 +216,9 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     T_total = sum(T_obs - h - lags for h in horizons)
     dts = _coerce_model_dates(dates; len=T_obs)
 
-    SmoothLPModel{T}(Matrix{T}(Y), shock_var, response_vars, horizon, lags, basis,
-                     theta, vcov_theta, lambda, irf_values, Matrix{T}(irf_se),
-                     residuals, T_total, cov_estimator, varnames, dts)
+    SmoothLPModel{T}(Matrix{T}(Y), shock_var, resp_vec, horizon, lags, basis,
+                     theta, vcov_theta, lam, irf_values, Matrix{T}(irf_se),
+                     residuals, T_total, cov_estimator, vnames_vec, dts)
 end
 
 estimate_smooth_lp(Y::AbstractMatrix, shock_var::Int, horizon::Int; kwargs...) =
@@ -412,7 +415,7 @@ function _smooth_lp_cv_errors(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int
                 "cross_validate_lambda: unknown keyword argument :$key — supported keywords are :lags, :response_vars, :cov_type, :bandwidth, :degree, :n_knots."))
     end
     lags = get(kwargs, :lags, 4)
-    resp = get(kwargs, :response_vars, collect(1:n))
+    resp = collect(Int, get(kwargs, :response_vars, collect(1:n)))
     cvt = get(kwargs, :cov_type, :newey_west)
     bw = get(kwargs, :bandwidth, 0)
     degree = get(kwargs, :degree, 3)
@@ -512,11 +515,12 @@ minimizing out-of-sample prediction error across candidate penalties in `lambda_
 - `T`: Penalty value from `lambda_grid` achieving minimum cross-validation error.
 """
 function cross_validate_lambda(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
-                               lambda_grid::Vector{T}=T.(10.0 .^ (-4:0.5:2)),
+                               lambda_grid::AbstractVector{<:Real}=T.(10.0 .^ (-4:0.5:2)),
                                k_folds::Int=5, kwargs...) where {T<:AbstractFloat}
+    grid_T = T.(lambda_grid)
     cv_errors = _smooth_lp_cv_errors(Y, shock_var, horizon;
-                                     lambda_grid=lambda_grid, k_folds=k_folds, kwargs...)
-    lambda_grid[argmin(cv_errors)]
+                                     lambda_grid=grid_T, k_folds=k_folds, kwargs...)
+    grid_T[argmin(cv_errors)]
 end
 
 """
@@ -571,9 +575,12 @@ Projections on `Y` and report their impulse responses and variance reduction rat
 - `NamedTuple`: `(standard_irf, smooth_irf, variance_reduction)` comparing point estimates and mean squared standard errors.
 """
 function compare_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
-                           lambda::T=T(1.0), kwargs...) where {T<:AbstractFloat}
-    std_irf = irf(estimate_lp(Y, shock_var, horizon; kwargs...))
-    sm_irf = irf(estimate_smooth_lp(Y, shock_var, horizon; lambda=lambda, kwargs...))
+                           lambda::Real=one(T), kwargs...) where {T<:AbstractFloat}
+    smooth_only = (:degree, :n_knots)
+    lp_kw = (; (k => v for (k, v) in kwargs if !(k in smooth_only))...)
+    sm_kw = (; (k => v for (k, v) in kwargs if k !== :conf_level && k !== :control_vars)...)
+    std_irf = irf(estimate_lp(Y, shock_var, horizon; lp_kw...))
+    sm_irf = irf(estimate_smooth_lp(Y, shock_var, horizon; lambda=lambda, sm_kw...))
     (standard_irf=std_irf, smooth_irf=sm_irf,
      variance_reduction=mean(sm_irf.se.^2) / mean(std_irf.se.^2))
 end

@@ -397,16 +397,27 @@ function _em_mvn_fit(X::AbstractMatrix{<:Real};
     for j in 1:K
         cnt = 0
         s = 0.0
+        first_v = NaN
+        all_same = true
         @inbounds for i in 1:N_eff
             if obs_mask[i, j]
+                v = Xf[i, j]
+                if cnt == 0
+                    first_v = v
+                elseif v != first_v
+                    all_same = false
+                end
                 cnt += 1
-                s += Xf[i, j]
+                s += v
             end
         end
         cnt == 0 && throw(DataValidationError(
             "Column $j has no observed values; Gaussian EM cannot be identified"))
-        m0[j] = s / cnt
-        if cnt > 1
+        if all_same
+            m0[j] = first_v
+            s0[j] = 1.0
+        else
+            m0[j] = s / cnt
             ss = 0.0
             @inbounds for i in 1:N_eff
                 if obs_mask[i, j]
@@ -627,13 +638,43 @@ function test_mcar(d::Union{CrossSectionData,TimeSeriesData,PanelData};
     sig_z = fit.sigma_z
     patterns = fit.patterns
 
+    # Exclude globally zero-variance (constant) columns from df and quadratic forms.
+    # Compare against the first finite entry so non-dyadic IEEE-754 constants (e.g. fill(0.1, n))
+    # are detected accurately without scale-dependent tolerances.
+    is_const = falses(K)
+    for j in 1:K
+        cnt = 0
+        first_v = NaN
+        all_same = true
+        @inbounds for i in 1:size(d.data, 1)
+            v = Float64(d.data[i, j])
+            if isfinite(v)
+                if cnt == 0
+                    first_v = v
+                    cnt = 1
+                else
+                    cnt += 1
+                    if v != first_v
+                        all_same = false
+                        break
+                    end
+                end
+            end
+        end
+        is_const[j] = (cnt <= 1 || all_same)
+    end
+    K_eff = count(!, is_const)
+
     d2 = 0.0
     sum_kp = 0
     for pat in patterns
-        O = pat.obs_cols
-        sum_kp += length(O)
-        diff = pat.ybar_obs .- @view(mu_z[O])
-        SOO = sig_z[O, O]
+        O_eff = Int[j for j in pat.obs_cols if !is_const[j]]
+        isempty(O_eff) && continue
+        sum_kp += length(O_eff)
+        # Align pattern means onto the active non-constant column subset.
+        local_pos = Int[findfirst(==(j), pat.obs_cols) for j in O_eff]
+        diff = pat.ybar_obs[local_pos] .- @view(mu_z[O_eff])
+        SOO = sig_z[O_eff, O_eff]
         F = cholesky(Symmetric(SOO); check=false)
         if issuccess(F)
             d2 += pat.m * dot(diff, F \ diff)
@@ -642,8 +683,11 @@ function test_mcar(d::Union{CrossSectionData,TimeSeriesData,PanelData};
             d2 += pat.m * dot(diff, inv_SOO * diff)
         end
     end
-    d2 = max(0.0, d2)
-    df = sum_kp - K
+    # Little (1988) unbiased covariance scaling: Sigma_tilde = (n / (n - 1)) * Sigma_hat
+    # multiplies the quadratic form by (n - 1) / n.
+    unbiased_scale = fit.n_obs > 1 ? (fit.n_obs - 1) / fit.n_obs : 1.0
+    d2 = max(0.0, d2 * unbiased_scale)
+    df = max(sum_kp - K_eff, 0)
     pval = df <= 0 ? 1.0 : Distributions.ccdf(Distributions.Chisq(df), d2)
 
     return MCARTestResult{T}(

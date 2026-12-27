@@ -44,26 +44,27 @@ function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true,
     Y_eff, X = construct_var_matrices(Y, p)
     T_eff, k = size(Y_eff, 1), size(X, 2)
 
-    # OLS: B = (X'X)⁻¹X'Y
-    B = robust_inv(X'X) * (X' * Y_eff)
+    # OLS: B = (X'X)⁻¹X'Y (preserve element precision T, e.g. Float32)
+    T_eff_T = T(T_eff)
+    B = Matrix{T}(robust_inv(X'X) * (X' * Y_eff))
     U = Y_eff - X * B
 
     # Residual covariance, ML estimate (denominator T_eff). This is the right choice for the
     # information criteria and the Gaussian log-likelihood. Coefficient standard errors instead
     # use the small-sample dof-adjusted covariance U'U/(T_eff−k) inside `vcov` (audit F-01:
     # the previous `max(T_eff-k, T_eff)` could never select T_eff−k, so SEs were too small).
-    Sigma = (U'U) / T_eff
+    Sigma = Matrix{T}((U'U) ./ T_eff_T)
 
     # Information criteria (ML estimate). Penalty uses the *system* parameter
     # count n·k = n(1 + n p) (Lütkepohl 2005 eq. 4.3.2),
     # not the per-equation regressor count k = 1+n p. The latter under-penalizes
     # by a factor ~n and makes select_lag_order return max_p on short samples (#522).
-    Sigma_ml = (U'U) / T_eff
-    log_det = logdet_safe(Sigma_ml)
-    k_sys = n * k
-    aic = log_det + 2k_sys / T_eff
-    bic = log_det + k_sys * log(T_eff) / T_eff
-    hqic = log_det + 2k_sys * log(log(T_eff)) / T_eff
+    Sigma_ml = Sigma
+    log_det = T(logdet_safe(Sigma_ml))
+    k_sys = T(n * k)
+    aic = T(log_det + T(2) * k_sys / T_eff_T)
+    bic = T(log_det + k_sys * log(T_eff_T) / T_eff_T)
+    hqic = T(log_det + T(2) * k_sys * log(log(T_eff_T)) / T_eff_T)
 
     vn = something(varnames, ["y$i" for i in 1:n])
     dts = dates === nothing ? nothing : copy(dates)

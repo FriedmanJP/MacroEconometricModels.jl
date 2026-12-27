@@ -30,6 +30,18 @@ coupled to the state-dependent LP code.
 # Transition functions G(s; γ, c) with the 1/σ̂_s slope scaling
 # =============================================================================
 
+# Overflow-safe logistic σ(z) = 1 / (1 + exp(-z)) that avoids 0 * Inf = NaN in
+# ForwardDiff.Dual partials when |z| is large (EMP-063).
+@inline function _safe_logistic(z)
+    if z >= zero(z)
+        ez = exp(-z)
+        return one(z) / (one(z) + ez)
+    else
+        ez = exp(z)
+        return ez / (one(z) + ez)
+    end
+end
+
 """
     _star_transition(s, gamma, c, sigma_s, ttype) -> Vector
 
@@ -45,10 +57,10 @@ Written generically in the element type so it is ForwardDiff-differentiable.
 function _star_transition(s::AbstractVector, gamma, c::AbstractVector, sigma_s, ttype::Symbol)
     if ttype === :lstr1
         a = gamma / sigma_s
-        return @. one(a) / (one(a) + exp(-a * (s - c[1])))
+        return _safe_logistic.(a .* (s .- c[1]))
     elseif ttype === :lstr2
         a = gamma / sigma_s^2
-        return @. one(a) / (one(a) + exp(-a * (s - c[1]) * (s - c[2])))
+        return _safe_logistic.(a .* (s .- c[1]) .* (s .- c[2]))
     elseif ttype === :estr
         a = gamma / sigma_s^2
         return @. one(a) - exp(-a * (s - c[1])^2)
