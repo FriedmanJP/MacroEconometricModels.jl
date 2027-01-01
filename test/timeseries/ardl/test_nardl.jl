@@ -412,4 +412,71 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
         @test_throws ArgumentError test_bounds(m; cv_source=:bogus)
         @test_throws ArgumentError test_bounds(m; cv_source=:narayan, alpha=0.025)
     end
+
+    @testset "Issue #1169: Stine DoF-rescaled dynamic-multiplier bootstrap" begin
+        # Pillar 1: exact pool variance identity (k_eff includes lag 0 for both partial sums)
+        y_p, x_p = _nardl_dgp(116901, 40; θp=1.2, θn=-0.6)
+        m_p = estimate_nardl(y_p, x_p; p=2, q=2, case=3)
+        a_p = m_p.ardl
+        k_eff = isempty(a_p.omitted) ? a_p.K : count(.!a_p.omitted)
+        @test k_eff == 9  # intercept + 2 AR + 3 pos lags (0:2) + 3 neg lags (0:2)
+        pool = MacroEconometricModels._bootstrap_residual_pool(a_p.residuals, k_eff;
+                                                               center=true, dof_adjust=true)
+        @test abs(mean(pool)) < 1e-12
+        @test mean(abs2, pool) ≈ a_p.ssr / (a_p.n - k_eff) rtol=1e-12
+        @test mean(abs2, pool) ≈ a_p.sigma2 rtol=1e-12
+
+        # Pillar 2: scale equivariance (y -> 100y scales multiplier band widths by 100x)
+        m_s = estimate_nardl(100.0 .* y_p, x_p; p=2, q=2, case=3)
+        mm_1 = dynamic_multipliers(m_p, 4; bootstrap=true, n_boot=250, conf_level=0.68, rng=Xoshiro(116902))
+        mm_s = dynamic_multipliers(m_s, 4; bootstrap=true, n_boot=250, conf_level=0.68, rng=Xoshiro(116902))
+        w_1 = mm_1.m_pos_hi .- mm_1.m_pos_lo
+        w_s = mm_s.m_pos_hi .- mm_s.m_pos_lo
+        @test w_s ≈ 100.0 .* w_1 rtol=1e-6
+
+        # Pillar 3: collinear regressor uses k_eff = count(.!a.omitted) < a.K without crashing
+        X_col = hcat(x_p, fill(3.0, length(x_p)))
+        m_col = estimate_nardl(y_p, X_col; asymmetric=[1], p=2, q=1, case=3)
+        @test any(m_col.ardl.omitted)
+        k_col = count(.!m_col.ardl.omitted)
+        @test k_col == m_col.ardl.K - count(m_col.ardl.omitted)
+        mm_col = dynamic_multipliers(m_col, 3; bootstrap=true, n_boot=120, conf_level=0.68, rng=Xoshiro(116903))
+        @test all(isfinite, mm_col.m_pos_lo) && all(isfinite, mm_col.m_pos_hi)
+        @test all(mm_col.m_pos_hi .> mm_col.m_pos_lo)
+
+        # Pillar 4: small-T (T=40, n=38, k_eff=9, Stine sqrt(38/29)=1.1447) MC h=0 width & coverage
+        R_mc = 120
+        z68 = 0.994457883209753
+        cov68_0 = 0
+        cov90_0 = 0
+        width_ratios = Float64[]
+        φ_true = (0.5, 0.2)
+        βp_true = (0.8, 0.3, 0.2)
+        βn_true = (-0.5, -0.1, -0.1)
+        for r in 1:R_mc
+            rng = Xoshiro(1169100 + r)
+            T_mc = 40
+            x_mc = cumsum(randn(rng, T_mc))
+            xp, xn = MacroEconometricModels._partial_sums(x_mc)
+            y_mc = zeros(T_mc)
+            for t in 3:T_mc
+                y_mc[t] = 0.5 + φ_true[1] * y_mc[t - 1] + φ_true[2] * y_mc[t - 2] +
+                          βp_true[1] * xp[t] + βp_true[2] * xp[t - 1] + βp_true[3] * xp[t - 2] +
+                          βn_true[1] * xn[t] + βn_true[2] * xn[t - 1] + βn_true[3] * xn[t - 2] +
+                          randn(rng)
+            end
+            m_mc = estimate_nardl(y_mc, x_mc; p=2, q=2, case=3)
+            c_b0p = m_mc.ardl.x_idx[1][1]
+            ols_se0 = sqrt(m_mc.ardl.vcov[c_b0p, c_b0p])
+            mm68 = dynamic_multipliers(m_mc, 2; bootstrap=true, n_boot=200, conf_level=0.68, rng=Xoshiro(1169500 + r))
+            mm90 = dynamic_multipliers(m_mc, 2; bootstrap=true, n_boot=200, conf_level=0.90, rng=Xoshiro(1169500 + r))
+            push!(width_ratios, (mm68.m_pos_hi[1, 1] - mm68.m_pos_lo[1, 1]) / (2.0 * z68 * ols_se0))
+            (mm68.m_pos_lo[1, 1] <= βp_true[1] <= mm68.m_pos_hi[1, 1]) && (cov68_0 += 1)
+            (mm90.m_pos_lo[1, 1] <= βp_true[1] <= mm90.m_pos_hi[1, 1]) && (cov90_0 += 1)
+        end
+        # Pre-fix unscaled ratio was 0.8616 (cov68=0.550, cov90=0.842); post-fix tracks ~1.00
+        @test 0.94 <= mean(width_ratios) <= 1.07
+        @test 0.56 <= cov68_0 / R_mc <= 0.80
+        @test 0.82 <= cov90_0 / R_mc <= 0.97
+    end
 end

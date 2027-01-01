@@ -457,4 +457,69 @@ end
             [1000.0, 0.0])
         @test all(isfinite, g_es)
     end
+
+    @testset "Issue #1169: STAR forecast centering & Stine DoF rescaling" begin
+        # Pillar 1: LSTR1(p=2, k=3, nc=1, npar=8) pool variance matches centered SSR/(n-npar)
+        rng = Xoshiro(116931)
+        y_st = zeros(60)
+        for t in 3:60
+            G = 1.0 / (1.0 + exp(-6.0 * y_st[t - 1]))
+            y_st[t] = (0.4 + 0.5 * y_st[t - 1] - 0.1 * y_st[t - 2]) * (1 - G) +
+                      (-0.4 - 0.2 * y_st[t - 1] + 0.1 * y_st[t - 2]) * G + 0.5 * randn(rng)
+        end
+        m_l1 = estimate_star(y_st, 2; d=1, type=:lstr1, n_gamma=10, n_c=10, max_iter=300)
+        npar1 = 2 * m_l1.k + 1 + length(m_l1.c)
+        @test npar1 == 8
+        pool1 = MacroEconometricModels._bootstrap_residual_pool(m_l1.residuals, npar1;
+                                                                center=true, dof_adjust=true)
+        rc1 = m_l1.residuals .- mean(m_l1.residuals)
+        @test abs(mean(pool1)) < 1e-12
+        @test mean(abs2, pool1) ≈ sum(abs2, rc1) / (m_l1.n - npar1) rtol=1e-12
+
+        # 1-step simulated forecast SE tracks DoF-corrected pool SD (pre-fix was sqrt(50/58)=0.9285)
+        f_l1 = forecast(m_l1, 1; n_sim=8000, conf_level=0.90, rng=Xoshiro(116932))
+        @test f_l1.se[1] ≈ sqrt(mean(abs2, pool1)) rtol=0.04
+        # Centering check: 1-step forecast mean matches zero-shock conditional expectation
+        G_last = MacroEconometricModels._star_transition([m_l1.y_history[end]], m_l1.gamma, m_l1.c,
+                                                         m_l1.sigma_s, m_l1.trans_type)[1]
+        z_last = [1.0, m_l1.y_history[end], m_l1.y_history[end - 1]]
+        yhat_0 = dot(z_last, m_l1.phi1) * (1.0 - G_last) + dot(z_last, m_l1.phi2) * G_last
+        @test f_l1.forecast[1] ≈ yhat_0 atol=0.06 * f_l1.se[1]
+
+        # Pillar 3: LSTR2 uses nc = 2 (npar = 2k + 3, not hardcoded 2k + 2)
+        m_l2 = estimate_star(y_st, 2; d=1, type=:lstr2, n_gamma=8, n_c=8, max_iter=200)
+        npar2 = 2 * m_l2.k + 1 + length(m_l2.c)
+        @test npar2 == 9
+        pool2 = MacroEconometricModels._bootstrap_residual_pool(m_l2.residuals, npar2;
+                                                                center=true, dof_adjust=true)
+        f_l2 = forecast(m_l2, 1; n_sim=6000, conf_level=0.90, rng=Xoshiro(116933))
+        @test f_l2.se[1] ≈ sqrt(mean(abs2, pool2)) rtol=0.04
+
+        # Pillar 3: explicit centering test on uncentered shifted vector via shared helper
+        pool_shift = MacroEconometricModels._bootstrap_residual_pool(m_l1.residuals .+ 5.0, npar1;
+                                                                     center=true, dof_adjust=true)
+        @test abs(mean(pool_shift)) < 1e-12
+        @test pool_shift ≈ pool1 rtol=1e-12
+
+        # Pillar 4: compact MC (T=50, p=2, n=48, npar=8, unscaled sqrt(40/48)=0.9129)
+        R_mc = 60
+        se_ratios = Float64[]
+        cov68 = 0
+        for r in 1:R_mc
+            rng = Xoshiro(1169600 + r)
+            yy = zeros(51)
+            for t in 3:51
+                G = 1.0 / (1.0 + exp(-6.0 * yy[t - 1]))
+                yy[t] = (0.4 + 0.5 * yy[t - 1] - 0.1 * yy[t - 2]) * (1 - G) +
+                        (-0.4 - 0.2 * yy[t - 1] + 0.1 * yy[t - 2]) * G + 0.5 * randn(rng)
+            end
+            m_mc = estimate_star(yy[1:50], 2; d=1, type=:lstr1, n_gamma=8, n_c=8, max_iter=200)
+            f68 = forecast(m_mc, 1; n_sim=500, conf_level=0.68, rng=Xoshiro(1169800 + r))
+            push!(se_ratios, f68.se[1] / sqrt(m_mc.sigma2))
+            (f68.ci_lower[1] <= yy[51] <= f68.ci_upper[1]) && (cov68 += 1)
+        end
+        # Pre-fix mean ratio was ~0.913; post-fix tracks ~1.00
+        @test 0.95 <= mean(se_ratios) <= 1.05
+        @test 0.50 <= cov68 / R_mc <= 0.86
+    end
 end

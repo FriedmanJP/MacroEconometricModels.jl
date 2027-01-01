@@ -320,7 +320,8 @@ function _r2_residual_variance(f_hat::Vector{T}, shock::Vector{T},
     β = ZtZ_inv * (Z' * f_hat)
     vtilde = f_hat - Z * β
 
-    return var(vtilde)
+    denom_dof = max(T_lp - n_regressors, 1)
+    return sum(abs2, vtilde) / T(denom_dof)
 end
 
 # =============================================================================
@@ -432,8 +433,11 @@ function _simulate_from_var(model::VARModel{T}, T_sim::Int;
     p = model.p
     B = model.B       # (1+n*p) × n
     Σ = model.Sigma
+    k_var = size(B, 1)
+    T_eff_v = size(model.U, 1)
+    dof_factor = T_eff_v > k_var ? T(T_eff_v) / T(T_eff_v - k_var) : one(T)
 
-    L = cholesky(Symmetric(Σ) + T(1e-10) * I(n)).L
+    L = cholesky(Symmetric(dof_factor .* Σ) + T(1e-10) * I(n)).L
 
     T_total = T_sim + burn + p
     Y = zeros(T, T_total, n)

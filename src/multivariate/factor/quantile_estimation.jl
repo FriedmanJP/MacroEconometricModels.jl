@@ -171,7 +171,8 @@ function _qfm_se_bootstrap(X_proc::Matrix{T}, F_hat::Matrix{T}, Λ_hat::Matrix{T
     T_obs, N = size(X_proc)
     r = size(F_hat, 2)
     fit_proc = F_hat * Λ_hat'
-    abs_resid = abs.(X_proc - fit_proc)
+    dof_scale = T_obs > r ? sqrt(T(T_obs) / T(T_obs - r)) : one(T)
+    abs_resid = abs.(X_proc - fit_proc) .* dof_scale
     ztol_base = max(T(1e-7), sqrt(eps(T)))
 
     # Precompute per-column non-zero |residual| pools so LP-interpolated zeros are not pinned across draws

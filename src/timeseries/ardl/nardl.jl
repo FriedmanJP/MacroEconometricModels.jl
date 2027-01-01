@@ -314,10 +314,11 @@ end
     _bootstrap_multipliers(m, H, nreps, level, rng) -> bands...
 
 Recursive-design (condition-on-`x`) residual bootstrap for the dynamic-multiplier
-bands. Centered residuals are resampled, `y*` is rebuilt recursively from the
-fitted dynamics **holding the (split) regressors fixed**, the ARDL is re-estimated
-at the **selected** lag orders (`p`, `q` fixed — no re-selection), and the
-multipliers are recomputed. Wrapped in `_suppress_warnings`.
+bands. Centered, Stine (1987) degrees-of-freedom-rescaled residuals (`√(n/(n-k_eff))`)
+are resampled, `y*` is rebuilt recursively from the fitted dynamics **holding the
+(split) regressors fixed**, the ARDL is re-estimated at the **selected** lag orders
+(`p`, `q` fixed — no re-selection), and the multipliers are recomputed. Wrapped in
+`_suppress_warnings`.
 """
 function _bootstrap_multipliers(m::NARDLModel{T}, H::Int, nreps::Int,
                                 level::Real, rng::AbstractRNG) where {T<:AbstractFloat}
@@ -341,7 +342,8 @@ function _bootstrap_multipliers(m::NARDLModel{T}, H::Int, nreps::Int,
         base[r] = acc
     end
     phi = T[coef[c] for c in a.ar_idx]
-    resid_c = a.residuals .- mean(a.residuals)
+    k_eff = isempty(a.omitted) ? a.K : count(.!a.omitted)
+    resid_c = _bootstrap_residual_pool(a.residuals, k_eff; center=true, dof_adjust=true)
 
     Hp1 = H + 1
     boot_pos = [Matrix{T}(undef, nreps, Hp1) for _ in 1:na]

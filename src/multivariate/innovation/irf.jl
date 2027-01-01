@@ -177,6 +177,7 @@ Compute impulse response functions (IRFs) with optional confidence intervals.
 - `bootstrap::Symbol=:iid`: Residual resampling scheme (`:iid`, `:wild` Gonçalves & Kilian 2004, or `:block` Brüggemann et al. 2016).
 - `block_length::Int=0`: Moving-block length for `bootstrap=:block` (`0` selects `⌈T^{1/3}⌉`).
 - `wild_dist::Symbol=:rademacher`: Wild bootstrap weight distribution (`:rademacher` or `:mammen`).
+- `dof_adjust::Bool=true`: Center residuals and apply Stine (1987) `sqrt(T_fin / (T_fin - k))` finite-sample degrees-of-freedom rescaling when resampling residuals (never applied to proxy instruments).
 - `bias_correct::Bool=false`: Enable Kilian (1998) bootstrap-after-bootstrap small-sample bias correction.
 - `bias_reps::Int=0`: Inner bootstrap replications for bias correction (`0` defaults to `n_boot`).
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for the structural shocks.
@@ -200,6 +201,7 @@ function irf(model::VARModel{T}, horizon::Int;
     ci_method::Symbol=:none, n_boot::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
     stationary_only::Bool=false,
     bootstrap::Symbol=:iid, block_length::Int=0, wild_dist::Symbol=:rademacher,
+    dof_adjust::Bool=true,
     bias_correct::Bool=false, bias_reps::Int=0,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     transition_var::Union{Nothing,AbstractVector}=nothing,
@@ -296,7 +298,8 @@ function irf(model::VARModel{T}, horizon::Int;
     if bias_correct && ci_method == :bootstrap
         nb = bias_reps > 0 ? bias_reps : n_boot
         Psi_point = _estimate_var_bias(model, nb, bootstrap, rng;
-                                       block_length=block_length, wild_dist=wild_dist)
+                                       block_length=block_length, wild_dist=wild_dist,
+                                       dof_adjust=dof_adjust)
         B_bc, _ = _kilian_bias_correction(model.B, Psi_point, n, p)
         model_point = VARModel(model.Y, p, B_bc, model.U, model.Sigma,
                                model.aic, model.bic, model.hqic, model.varnames)
@@ -335,7 +338,8 @@ function irf(model::VARModel{T}, horizon::Int;
                                   transition_var=transition_var, regime_indicator=regime_indicator,
                                   restrictions=restrictions,
                                   rng=rng, bootstrap=bootstrap, block_length=block_length,
-                                  wild_dist=wild_dist, bias_correct=bias_correct,
+                                  wild_dist=wild_dist, dof_adjust=dof_adjust,
+                                  bias_correct=bias_correct,
                                   bias_reps=bias_reps, Psi_precomputed=Psi_point, Q_ref=Q_match,
                                   max_draws=max_draws, irf_scale=scale_specs, kwargs...)
         alpha = (1 - T(conf_level)) / 2
@@ -528,6 +532,7 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
     restrictions=nothing,
     rng::AbstractRNG=Random.default_rng(),
     bootstrap::Symbol=:iid, block_length::Int=0, wild_dist::Symbol=:rademacher,
+    dof_adjust::Bool=true,
     bias_correct::Bool=false, bias_reps::Int=0,
     Psi_precomputed::Union{Nothing,AbstractMatrix}=nothing,
     Q_ref::Union{Nothing,AbstractMatrix}=nothing,
@@ -543,6 +548,7 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
 
     if ci_type == :bootstrap
         U, T_eff = model.U, size(model.U, 1)
+        U_pool = _bootstrap_residual_pool(U, ncoefs(model); center=true, dof_adjust=dof_adjust)
         Y_init = model.Y[1:p, :]
         Z_eff = nothing
         if method === :proxy
@@ -551,7 +557,7 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
             Z_eff = inst isa AbstractVector ?
                 reshape(collect(_align_instrument(inst, size(model.Y, 1), p, T_eff)), :, 1) :
                 Matrix{T}(_align_instrument(inst, size(model.Y, 1), p, T_eff))
-            Z_eff = Matrix{T}(Z_eff)
+            Z_eff = _bootstrap_residual_pool(Matrix{T}(Z_eff), 0; center=true, dof_adjust=false)
             bootstrap === :iid && (bootstrap = :block)
         end
 
@@ -565,7 +571,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
             else
                 nb = bias_reps > 0 ? bias_reps : reps
                 Psi = _estimate_var_bias(model, nb, bootstrap, rng;
-                                         block_length=block_length, wild_dist=wild_dist)
+                                         block_length=block_length, wild_dist=wild_dist,
+                                         dof_adjust=dof_adjust)
             end
             B_dgp, _ = _kilian_bias_correction(model.B, Psi, n, p)
         end
@@ -594,8 +601,9 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                         it = start_idx + bi - 1
                         local_rng = Random.Xoshiro(seeds[it])
                         _suppress_warnings() do
-                            U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
-                                                                   block_length=block_length, wild_dist=wild_dist)
+                            U_boot, kw_boot = _resample_for_method(U_pool, Z_eff, bootstrap, local_rng, kwargs;
+                                                                   block_length=block_length, wild_dist=wild_dist,
+                                                                   k=0, center=false, dof_adjust=false)
                             Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
                             m = estimate_var(Y_boot, p; check_stability=false)
                             m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
@@ -648,8 +656,9 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
             _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
                 _suppress_warnings() do
-                    U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
-                                                           block_length=block_length, wild_dist=wild_dist)
+                    U_boot, kw_boot = _resample_for_method(U_pool, Z_eff, bootstrap, local_rng, kwargs;
+                                                           block_length=block_length, wild_dist=wild_dist,
+                                                           k=0, center=false, dof_adjust=false)
                     Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
                     m = estimate_var(Y_boot, p; check_stability=false)
                     m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
@@ -1061,6 +1070,7 @@ Extract impulse response functions with confidence intervals from an LP model.
   serially correlated *and* often heteroskedastic), `:block`, or `:iid`.
 - `block_length::Int=0` — moving-block length; `0` selects `⌈T^{1/3}⌉`.
 - `wild_dist::Symbol=:rademacher` — or `:mammen`.
+- `dof_adjust::Bool=true` — center horizon residuals and apply Stine (1987) `sqrt(T_h / (T_h - k_h))` rescaling before resampling.
 - `n_boot::Int=500`, `rng`/`seed` for reproducibility.
 
 The point estimates and standard errors are the analytical ones in both cases; only the
@@ -1069,6 +1079,7 @@ bands change, so switching `ci_method` never moves the reported IRF.
 function irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
              ci_method::Symbol=:analytical, bootstrap::Symbol=:wild,
              block_length::Int=0, wild_dist::Symbol=:rademacher,
+             dof_adjust::Bool=true,
              n_boot::Int=500, seed::Union{Integer,Nothing}=nothing,
              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
@@ -1087,7 +1098,8 @@ function irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
     if ci_method == :bootstrap
         rng = _resolve_repro_rng(rng, seed)
         ci_lower, ci_upper = _lp_irf_bootstrap_bands(model, T(conf_level), n_boot, bootstrap,
-                                                     block_length, wild_dist, rng)
+                                                     block_length, wild_dist, rng;
+                                                     dof_adjust=dof_adjust)
     end
 
     response_names = model.varnames[model.response_vars]
@@ -1121,7 +1133,7 @@ result written to its own slot, making the bands invariant to thread scheduling 
 """
 function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
                                  scheme::Symbol, block_length::Int, wild_dist::Symbol,
-                                 rng::AbstractRNG) where {T<:AbstractFloat}
+                                 rng::AbstractRNG; dof_adjust::Bool=true) where {T<:AbstractFloat}
     H = model.horizon
     nr = length(model.response_vars)
     ci_lower = Matrix{T}(undef, H + 1, nr)
@@ -1134,7 +1146,8 @@ function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
                                           response_vars=model.response_vars,
                                           control_vars=ctrl)
         B_h = model.B[h+1]
-        U_h = model.residuals[h+1]
+        U_h = _bootstrap_residual_pool(model.residuals[h+1], size(X_h, 2);
+                                       center=true, dof_adjust=dof_adjust)
         fitted = X_h * B_h
         XtX_inv = _equilibrated_gram_inv(X_h' * X_h)
         eff_bl = block_length > 0 ? block_length : max(_default_block_length(size(U_h, 1)), h + 1)
@@ -1146,7 +1159,8 @@ function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
                 U_star = scheme === :wild ?
                     _lp_block_wild_resample(U_h, h, eff_bl, wild_dist, local_rng) :
                     _resample_residuals(U_h, scheme, local_rng;
-                                        block_length=eff_bl, wild_dist=wild_dist)
+                                        block_length=eff_bl, wild_dist=wild_dist,
+                                        k=0, center=false, dof_adjust=false)
                 B_star = XtX_inv * (X_h' * (fitted + U_star))
                 @inbounds for j in 1:nr
                     draws[r, j] = B_star[2, j]     # row 2 is the shock coefficient

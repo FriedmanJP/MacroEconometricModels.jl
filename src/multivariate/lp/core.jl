@@ -774,7 +774,8 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
 
     Y_init = Matrix{T}(@view Y[1:p, :])
     B_base = Matrix{T}(var_model.B)
-    U_cent = Matrix{T}(var_model.residuals .- mean(var_model.residuals; dims=1))
+    U_cent = _bootstrap_residual_pool(Matrix{T}(var_model.residuals), 1 + n * p;
+                                      center=true, dof_adjust=true)
     T_eff = size(U_cent, 1)
     use_wild = method in (:markov_switching, :garch, :smooth_transition, :external_volatility)
     P_ref = _should_match_columns(method) ? Matrix{T}(safe_cholesky(var_model.Sigma) * Q_ref) : nothing

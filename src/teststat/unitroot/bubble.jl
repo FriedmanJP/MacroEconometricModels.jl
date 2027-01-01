@@ -137,7 +137,11 @@ function _simulate_bubble_null(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
             if all(isfinite, phi_hat) && maximum(abs, eigvals(comp)) < 0.98
                 phi_null = phi_hat
                 wb_resid = copy(dy_d)
-                wb_resid[(p+1):end] .= Y_ar .- X_ar * phi_hat
+                # Center and apply Stine DoF rescaling (k = p + 1: grand mean + p AR lags)
+                # to the fitted AR(p) residual tail so its variance matches wb_resid[1:p].
+                tail_resid = Y_ar .- X_ar * phi_hat
+                wb_resid[(p+1):end] .= _bootstrap_residual_pool(tail_resid, p + 1;
+                                                                center=true, dof_adjust=true)
             else
                 phi_null = zeros(Float64, p)
                 wb_resid = dy_d

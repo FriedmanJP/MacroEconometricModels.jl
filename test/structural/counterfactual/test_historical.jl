@@ -10,6 +10,7 @@
 using Test
 using LinearAlgebra
 using Random
+using Statistics
 using MacroEconometricModels
 
 const MEM = MacroEconometricModels
@@ -247,5 +248,126 @@ end
         # H mismatch with the container
         @test_throws ArgumentError counterfactual_forecast(m, Y[1:4, :], ce, rule;
                                                            outcomes=maps.outcomes, H=5)
+    end
+
+    @testset "bootstrap VAR residual DoF scaling (#1169)" begin
+        rng = Xoshiro(1169)
+
+        # Pillar 1: Exact centered pool & DoF variance ratio on Denmark VAR(2)
+        den = load_example(:denmark)
+        Y_den = Matrix{Float64}(den.data)
+        p_den = 2
+        m_den = estimate_var(Y_den, p_den)
+        T_eff = size(m_den.U, 1)
+        n_den = size(Y_den, 2)
+        k_eq = size(m_den.B, 1)
+        @test k_eq == 1 + n_den * p_den
+        @test T_eff == size(Y_den, 1) - p_den
+
+        U_adj = MEM._bootstrap_residual_pool(m_den.U, k_eq; center=true, dof_adjust=true)
+        U_raw = MEM._bootstrap_residual_pool(m_den.U, k_eq; center=true, dof_adjust=false)
+        ratio_exact = sqrt(T_eff / (T_eff - k_eq))
+        @test maximum(abs, mean(U_adj; dims=1)) < 1e-12
+        for j in 1:n_den
+            uj_cent = m_den.U[:, j] .- mean(m_den.U[:, j])
+            @test isapprox(std(U_adj[:, j]; corrected=false),
+                           std(U_raw[:, j]; corrected=false) * ratio_exact; rtol=1e-12)
+            @test isapprox(var(U_adj[:, j]; corrected=false),
+                           sum(abs2, uj_cent) / (T_eff - k_eq); rtol=1e-12)
+        end
+
+        # Pillar 2: dof_adjust sensitivity, U_pool parity, scale equivariance & level-shift invariance
+        B_adj = MEM._cf18_bootstrap_var_B(m_den, Y_den, Xoshiro(11691); dof_adjust=true)
+        B_raw = MEM._cf18_bootstrap_var_B(m_den, Y_den, Xoshiro(11691); dof_adjust=false)
+        B_pre = MEM._cf18_bootstrap_var_B(m_den, Y_den, Xoshiro(11691); U_pool=U_adj)
+        @test !(B_adj ≈ B_raw)
+        @test B_pre ≈ B_adj atol = 1e-12
+
+        Y_100 = 100.0 .* Y_den
+        m_100 = estimate_var(Y_100, p_den)
+        B_100 = MEM._cf18_bootstrap_var_B(m_100, Y_100, Xoshiro(11691))
+        @test B_100[1, :] ≈ 100.0 .* B_adj[1, :] rtol = 1e-7
+        @test B_100[2:end, :] ≈ B_adj[2:end, :] rtol = 1e-7
+
+        Y_sh = Y_den .+ 25.0
+        m_sh = estimate_var(Y_sh, p_den)
+        B_sh = MEM._cf18_bootstrap_var_B(m_sh, Y_sh, Xoshiro(11691))
+        @test B_sh[2:end, :] ≈ B_adj[2:end, :] atol = 1e-4
+
+        # Pillar 3: Empty m.U reconstruction, zero residuals, and short-sample guard
+        m_empty_u = VARModel(Y_den, p_den, m_den.B, zeros(0, n_den), m_den.Sigma,
+                             m_den.aic, m_den.bic, m_den.hqic, m_den.varnames)
+        @test MEM._cf18_bootstrap_var_B(m_empty_u, Y_den, Xoshiro(11691)) ≈ B_adj atol = 1e-12
+
+        m_zero_u = VARModel(Y_den, p_den, m_den.B, zeros(size(m_den.U)), m_den.Sigma,
+                            m_den.aic, m_den.bic, m_den.hqic, m_den.varnames)
+        @test MEM._cf18_bootstrap_var_B(m_zero_u, Y_den, Xoshiro(11691)) == m_den.B
+
+        T_short = n_den * p_den + 1 + p_den
+        Y_short = Y_den[1:T_short, :]
+        m_short = VARModel(Y_short, p_den, m_den.B, m_den.U[1:(T_short - p_den), :],
+                           m_den.Sigma, m_den.aic, m_den.bic, m_den.hqic, m_den.varnames)
+        @test MEM._cf18_bootstrap_var_B(m_short, Y_short, Xoshiro(11691)) == m_den.B
+
+        # Pillar 4: Compact deterministic MC dispersion calibration (VAR(2), n=3, T=30, k=7)
+        # Note: AR slopes X_b \ Y_b are nearly scale-invariant in innovation scaling c on a
+        # zero-mean VAR, whereas the intercept B[1, :] scales linearly with c = √(T_eff/(T_eff-k)).
+        A1 = [0.4 0.1 0.0; 0.0 0.35 0.1; -0.05 0.0 0.3]
+        A2 = [-0.15 0.0 0.0; 0.0 -0.1 0.0; 0.0 0.0 -0.1]
+        T_mc, n_mc, p_mc = 30, 3, 2
+        T_eff_mc = T_mc - p_mc
+        k_mc = 1 + n_mc * p_mc
+        burn = 40
+        sim_var2 = (local_s) -> begin
+            rng = Xoshiro(local_s)
+            Y_all = zeros(T_mc + burn, n_mc)
+            for t in 3:(T_mc + burn)
+                Y_all[t, :] = A1 * Y_all[t - 1, :] + A2 * Y_all[t - 2, :] + 0.5 .* randn(rng, n_mc)
+            end
+            Y_all[(burn + 1):end, :]
+        end
+
+        R_mc = 100
+        mc_seeds = rand(rng, UInt64, R_mc)
+        B_hats = Matrix{Float64}(undef, R_mc, n_mc * p_mc * n_mc)
+        B_hats_int = Matrix{Float64}(undef, R_mc, n_mc)
+        for r in 1:R_mc
+            Y_r = sim_var2(mc_seeds[r])
+            m_r = estimate_var(Y_r, p_mc)
+            B_hats[r, :] = vec(m_r.B[2:end, :])
+            B_hats_int[r, :] = m_r.B[1, :]
+        end
+        mc_sd = sqrt(sum(var(B_hats; dims=1)))
+        mc_int_sd = sqrt(sum(var(B_hats_int; dims=1)))
+
+        R_outer, n_boot_mc = 40, 60
+        adj_sds = zeros(R_outer)
+        adj_int_sds = zeros(R_outer)
+        raw_int_sds = zeros(R_outer)
+        for r in 1:R_outer
+            Y_r = sim_var2(mc_seeds[r])
+            m_r = estimate_var(Y_r, p_mc)
+            b_seeds = rand(rng, UInt64, n_boot_mc)
+            draws_adj = Matrix{Float64}(undef, n_boot_mc, n_mc * p_mc * n_mc)
+            draws_adj_int = Matrix{Float64}(undef, n_boot_mc, n_mc)
+            draws_raw_int = Matrix{Float64}(undef, n_boot_mc, n_mc)
+            U_p_adj = MEM._bootstrap_residual_pool(m_r.U, k_mc; center=true, dof_adjust=true)
+            U_p_raw = MEM._bootstrap_residual_pool(m_r.U, k_mc; center=true, dof_adjust=false)
+            for b in 1:n_boot_mc
+                Ba = MEM._cf18_bootstrap_var_B(m_r, Y_r, Xoshiro(b_seeds[b]); U_pool=U_p_adj)
+                Br = MEM._cf18_bootstrap_var_B(m_r, Y_r, Xoshiro(b_seeds[b]); U_pool=U_p_raw)
+                draws_adj[b, :] = vec(Ba[2:end, :])
+                draws_adj_int[b, :] = Ba[1, :]
+                draws_raw_int[b, :] = Br[1, :]
+            end
+            adj_sds[r] = sqrt(sum(var(draws_adj; dims=1)))
+            adj_int_sds[r] = sqrt(sum(var(draws_adj_int; dims=1)))
+            raw_int_sds[r] = sqrt(sum(var(draws_raw_int; dims=1)))
+        end
+        ratio_int_adj_raw = mean(adj_int_sds) / mean(raw_int_sds)
+        ratio_exp_mc = sqrt(T_eff_mc / (T_eff_mc - k_mc))
+        @test 0.80 <= mean(adj_sds) / mc_sd <= 1.20
+        @test 0.80 <= mean(adj_int_sds) / mc_int_sd <= 1.20
+        @test 0.90 * ratio_exp_mc <= ratio_int_adj_raw <= 1.10 * ratio_exp_mc
     end
 end

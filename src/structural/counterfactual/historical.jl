@@ -134,20 +134,29 @@ function _cf18_resolve_targets(::Type{T}, targets, out_syms::Vector{Symbol},
 end
 
 # Residual bootstrap of VAR coefficient matrix B ((1+np) × n) using a pre-drawn local RNG.
-function _cf18_bootstrap_var_B(m::VARModel{T}, dat::Matrix{T}, local_rng::AbstractRNG) where {T<:AbstractFloat}
+function _cf18_bootstrap_var_B(m::VARModel{T}, dat::Matrix{T}, local_rng::AbstractRNG;
+                               dof_adjust::Bool=true,
+                               U_pool::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
     T_obs, n = size(dat)
     p = m.p
     T_eff = T_obs - p
     T_eff > n * p + 1 || return Matrix{T}(m.B)
     A = extract_ar_coefficients(m.B, n, p)
     c = Vector{T}(m.B[1, :])
-    U = size(m.U, 1) > 0 ? m.U : begin
-        Y_dep, X_reg = construct_var_matrices(dat, p)
-        Y_dep - X_reg * m.B
+    U_cent = if U_pool !== nothing
+        U_pool
+    else
+        U = size(m.U, 1) > 0 ? m.U : begin
+            Y_dep, X_reg = construct_var_matrices(dat, p)
+            Y_dep - X_reg * m.B
+        end
+        all(iszero, U) && return Matrix{T}(m.B)
+        k_eq = size(m.B, 1)
+        _bootstrap_residual_pool(U, k_eq; center=true, dof_adjust=dof_adjust)
     end
-    n_u = size(U, 1)
-    all(iszero, U) && return Matrix{T}(m.B)
-    U_cent = U .- mean(U; dims=1)
+    n_u = size(U_cent, 1)
+    n_u == 0 && return Matrix{T}(m.B)
+    all(iszero, U_cent) && return Matrix{T}(m.B)
     Y_sim = Matrix{T}(undef, T_obs, n)
     Y_sim[1:p, :] .= @view dat[1:p, :]
     buf = Vector{T}(undef, n)
@@ -590,8 +599,19 @@ function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
         B_boot_draws = if nd_boot > 0
             Bs = Vector{Matrix{T}}(undef, nd_boot)
             b_seeds = rand(rng, UInt64, nd_boot)
+            U_pool = if size(dat, 1) - p > size(dat, 2) * p + 1
+                U_raw = size(m.U, 1) > 0 ? m.U : begin
+                    Y_dep, X_reg = construct_var_matrices(dat, p)
+                    Y_dep - X_reg * m.B
+                end
+                all(iszero, U_raw) ? Matrix{T}(undef, 0, size(dat, 2)) :
+                    _bootstrap_residual_pool(U_raw, size(m.B, 1); center=true, dof_adjust=true)
+            else
+                Matrix{T}(undef, 0, size(dat, 2))
+            end
             _parallel_for(nd_boot) do b
-                Bs[b] = _cf18_bootstrap_var_B(m::VARModel{T}, dat, Random.Xoshiro(b_seeds[b]))
+                Bs[b] = _cf18_bootstrap_var_B(m::VARModel{T}, dat, Random.Xoshiro(b_seeds[b]);
+                                               U_pool=U_pool)
             end
             Bs
         else

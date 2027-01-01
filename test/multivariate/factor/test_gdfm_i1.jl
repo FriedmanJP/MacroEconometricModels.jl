@@ -414,4 +414,24 @@ using MacroEconometricModels
         @test err_lr isa SingularSystemError
         @test err_lr.cond !== nothing
     end
+
+    @testset "#1169 CointegratedGDFM bootstrap pooling (k=0 shocks, k=q idio)" begin
+        rng = Xoshiro(116902)
+        d_i1_s = dgp_infinite_gdfm(rng; T=36, N=12, q=2, n_permanent=1,
+                                   a_coef=0.35, b_coef=0.35, signal_share=0.6)
+        m_s = estimate_gdfm_i1(d_i1_s.X, 2; n_permanent=1, p_max=2, n_perm=5,
+                               irf_horizon=6, trend=:constant, seed=116902)
+        fc_b = forecast(m_s, 3; ci_method=:bootstrap, n_boot=2500, seed=116903)
+        sh_pool = MacroEconometricModels._bootstrap_residual_pool(m_s.shocks, 0; center=true, dof_adjust=false)
+        id_pool = MacroEconometricModels._bootstrap_residual_pool(m_s.idiosyncratic, 2; center=true, dof_adjust=true)
+        C0 = MacroEconometricModels._gdfmi1_irf_values(m_s, 1)[1, :, :]
+        cov_sh = (sh_pool' * sh_pool) / size(sh_pool, 1)
+        for j in 1:2
+            @test isapprox(fc_b.factors_se[1, j], sqrt(mean(abs2, @view sh_pool[:, j])); rtol=0.05)
+        end
+        for i in 1:6
+            var_i = dot(@view(C0[i, :]), cov_sh * @view(C0[i, :])) + mean(abs2, @view id_pool[:, i])
+            @test isapprox(fc_b.observables_se[1, i], sqrt(var_i); rtol=0.06)
+        end
+    end
 end

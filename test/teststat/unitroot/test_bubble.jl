@@ -317,6 +317,39 @@ end
         @test plot_result(s) isa PlotOutput
     end
 
+    @testset "#1169: wildboot AR(p) tail Stine rescaling & p=0 scale invariance" begin
+        rng = Xoshiro(116902)
+        # Exact identity for AR(p) residual tail pooling (k = p + 1)
+        m_tail, p_ar = 35, 4
+        r_raw = randn(rng, m_tail)
+        r_c = r_raw .- mean(r_raw)
+        r_pool = MacroEconometricModels._bootstrap_residual_pool(r_raw, p_ar + 1;
+                                                                 center=true, dof_adjust=true)
+        @test abs(mean(r_pool)) < 1e-12
+        @test isapprox(var(r_pool) / var(r_c), m_tail / (m_tail - (p_ar + 1)); rtol=1e-12)
+
+        # p = 0 wildboot is strictly scale-invariant (y vs 100y)
+        g_w1 = test_gsadf(y_rw; lags=0, cv=:wildboot, n_sim=60, seed=1169)
+        g_w100 = test_gsadf(100.0 .* y_rw; lags=0, cv=:wildboot, n_sim=60, seed=1169)
+        @test isapprox(g_w1.critical_values[5], g_w100.critical_values[5]; atol=1e-10)
+        @test isapprox(g_w1.pvalue, g_w100.pvalue; atol=1e-12)
+
+        # p = 4 wildboot on persistent-difference I(1) series runs reproducibly & stays scale-invariant
+        T_wb = 60
+        dy_wb = zeros(T_wb - 1)
+        for t in 2:(T_wb - 1)
+            dy_wb[t] = 0.5 * dy_wb[t - 1] + randn(rng)
+        end
+        y_wb = vcat(0.0, cumsum(dy_wb))
+        s_wb1 = test_sadf(y_wb; lags=4, cv=:wildboot, n_sim=49, seed=1169)
+        s_wb2 = test_sadf(y_wb; lags=4, cv=:wildboot, n_sim=49, seed=1169)
+        @test s_wb1.critical_values[5] == s_wb2.critical_values[5]
+        @test isfinite(s_wb1.statistic)
+        @test 0.0 < s_wb1.pvalue <= 1.0
+        s_wb100 = test_sadf(100.0 .* y_wb; lags=4, cv=:wildboot, n_sim=49, seed=1169)
+        @test isapprox(s_wb1.critical_values[5], s_wb100.critical_values[5]; atol=1e-10)
+    end
+
     @testset "argument validation" begin
         @test_throws ArgumentError test_sadf(randn(Random.Xoshiro(91), 10))  # T too small
         @test_throws ArgumentError test_gsadf(y_rw; cv=:bogus)

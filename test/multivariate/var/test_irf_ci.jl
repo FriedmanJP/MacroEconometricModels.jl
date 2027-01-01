@@ -469,3 +469,107 @@ end
     # Long-horizon LP CI bands should not collapse toward zero relative to h=1
     @test lp_widths[end, 1] > 0.25 * lp_widths[2, 1]
 end
+
+@testset "#1169 _bootstrap_residual_pool & VAR/LP/SVAR residual DoF rescaling" begin
+    # 1. Core helper contract: non-mutating, centering, scalar/vector k, NaN-safety, guards
+    U_raw = [1.0 2.0; 3.0 4.0; 5.0 6.0; 7.0 8.0; 9.0 NaN]
+    U_copy = copy(U_raw)
+    Up_s = MacroEconometricModels._bootstrap_residual_pool(U_raw, 2)
+    @test isequal(U_raw, U_copy)
+    @test abs(mean(Up_s[:, 1])) < 1e-12
+    @test isnan(Up_s[5, 2])
+    @test abs(mean(Up_s[1:4, 2])) < 1e-12
+    # Col 1: T_fin=5, k=2 => scale sqrt(5/3); Col 2: T_fin=4, k=2 => scale sqrt(4/2)
+    @test Up_s[:, 1] ≈ (U_raw[:, 1] .- 5.0) .* sqrt(5.0 / 3.0) atol = 1e-12
+    @test Up_s[1:4, 2] ≈ (U_raw[1:4, 2] .- 5.0) .* sqrt(4.0 / 2.0) atol = 1e-12
+
+    # Per-column k: scale col 1 only (k=2), leave col 2 unscaled (k=0)
+    Up_v = MacroEconometricModels._bootstrap_residual_pool(U_raw, [2, 0])
+    @test Up_v[:, 1] ≈ Up_s[:, 1] atol = 1e-12
+    @test Up_v[1:4, 2] ≈ U_raw[1:4, 2] .- 5.0 atol = 1e-12
+    @test isnan(Up_v[5, 2])
+
+    # Vector overload, center=false, dof_adjust=false, T_eff <= k safe guard
+    u_vec = [2.0, 4.0, 6.0, 8.0]
+    @test MacroEconometricModels._bootstrap_residual_pool(u_vec, 1) ≈ [-3.0, -1.0, 1.0, 3.0] .* sqrt(4.0 / 3.0) atol = 1e-12
+    @test MacroEconometricModels._bootstrap_residual_pool(u_vec, 1; center=false, dof_adjust=false) == u_vec
+    @test MacroEconometricModels._bootstrap_residual_pool(u_vec, 4) ≈ [-3.0, -1.0, 1.0, 3.0] atol = 1e-12
+    @test MacroEconometricModels._bootstrap_residual_pool(u_vec, 10) ≈ [-3.0, -1.0, 1.0, 3.0] atol = 1e-12
+    @test_throws ArgumentError MacroEconometricModels._bootstrap_residual_pool(U_raw, -1)
+    @test_throws ArgumentError MacroEconometricModels._bootstrap_residual_pool(U_raw, [1, 2, 3])
+    @test_throws ArgumentError MacroEconometricModels._bootstrap_residual_pool(U_raw, [1, -1])
+
+    # Proxy z/Z centering without DoF inflation
+    rng = Xoshiro(11691)
+    U_p = randn(rng, 40, 2) .+ [2.0 -1.0]
+    z_p = randn(rng, 40) .+ 3.0
+    Ub_z, zb_z = MacroEconometricModels._resample_residuals_with_z(U_p, z_p, :wild, Xoshiro(11692); k=7)
+    _, zb_raw = MacroEconometricModels._resample_residuals_with_z(U_p, z_p, :wild, Xoshiro(11692); k=0, dof_adjust=false)
+    @test zb_z ≈ zb_raw atol = 1e-12
+    @test !(Ub_z ≈ MacroEconometricModels._resample_residuals_with_z(U_p, z_p, :wild, Xoshiro(11692); k=0, dof_adjust=false)[1])
+
+    # 2. Deterministic :denmark VAR(2) (T_eff=53, k=11, sqrt(42/53)=0.890)
+    dk = load_example(:denmark)
+    Y_dk = Matrix(dk[:, ["LRM", "LRY", "LPY", "IBO", "IDE"]])
+    m_dk = estimate_var(Y_dk, 2)
+    @test effective_nobs(m_dk) == 53
+    @test ncoefs(m_dk) == 11
+
+    for (scheme, wdist) in ((:iid, :rademacher), (:wild, :rademacher), (:wild, :mammen), (:block, :rademacher))
+        ir_dk = irf(m_dk, 4; method=:cholesky, ci_method=:bootstrap,
+                    bootstrap=scheme, wild_dist=wdist, conf_level=0.68,
+                    n_boot=500, seed=1169)
+        for i in 1:5
+            @test ir_dk.ci_lower[1, i, i] <= ir_dk.values[1, i, i] <= ir_dk.ci_upper[1, i, i]
+            med_i = median(@view ir_dk._draws[:, 1, i, i])
+            # Account for Bartlett Wishart loss sqrt((df - i + 1) / df) ≈ 0.951 at i=5, df=42
+            tol_i = (i == 1 && (scheme === :iid || (scheme === :wild && wdist === :rademacher))) ? 0.04 : 0.12
+            @test abs(med_i / ir_dk.values[1, i, i] - 1.0) < tol_i
+        end
+    end
+
+    # Kwarg sensitivity: dof_adjust=false reproduces the old sqrt((T_eff-k)/T_eff) shrinkage
+    ir_on = irf(m_dk, 4; method=:cholesky, ci_method=:bootstrap, bootstrap=:iid,
+                conf_level=0.68, n_boot=400, dof_adjust=true, seed=1169)
+    ir_off = irf(m_dk, 4; method=:cholesky, ci_method=:bootstrap, bootstrap=:iid,
+                 conf_level=0.68, n_boot=400, dof_adjust=false, seed=1169)
+    ratios_on = [median(@view ir_on._draws[:, 1, i, i]) / ir_on.values[1, i, i] for i in 1:5]
+    ratios_off = [median(@view ir_off._draws[:, 1, i, i]) / ir_off.values[1, i, i] for i in 1:5]
+    @test mean(ratios_on) > 0.94
+    @test mean(ratios_off) < 0.88
+    @test all(ratios_off .< ratios_on)
+
+    # Kilian bias_correct=true also keeps impact diagonals calibrated (Bartlett-aware)
+    ir_bc = irf(m_dk, 4; method=:cholesky, ci_method=:bootstrap, bootstrap=:iid,
+                bias_correct=true, bias_reps=150, conf_level=0.68, n_boot=300, seed=1169)
+    for i in 1:5
+        @test ir_bc.ci_lower[1, i, i] <= ir_bc.values[1, i, i] <= ir_bc.ci_upper[1, i, i]
+        @test abs(median(@view ir_bc._draws[:, 1, i, i]) / ir_bc.values[1, i, i] - 1.0) < 0.10
+    end
+
+    # 3. LP IRF bootstrap pre-pooling across :iid, :wild, :block (horizon-specific k = size(X_h, 2))
+    lp_dk = estimate_lp(Y_dk, 1, 6; lags=2, response_vars=[1, 2])
+    for scheme in (:iid, :wild, :block)
+        lr_on = irf(lp_dk; ci_method=:bootstrap, bootstrap=scheme, n_boot=250,
+                    conf_level=0.68, dof_adjust=true, seed=1169)
+        lr_off = irf(lp_dk; ci_method=:bootstrap, bootstrap=scheme, n_boot=250,
+                     conf_level=0.68, dof_adjust=false, seed=1169)
+        w_on = lr_on.ci_upper[end, 1] - lr_on.ci_lower[end, 1]
+        w_off = lr_off.ci_upper[end, 1] - lr_off.ci_lower[end, 1]
+        # At h=6, T_eff=47, k=12 => exact pool scale sqrt(47/35) ≈ 1.159
+        @test w_on > w_off * 1.05
+    end
+
+    # 4. SVARModel historical_decomposition bootstrap uses dof_adjust cleanly
+    pat_dk = recursive_pattern(5)
+    svar_dk = estimate_svar(m_dk, pat_dk)
+    hd_pt = historical_decomposition(svar_dk, 20)
+    hd_on = historical_decomposition(svar_dk, 20; ci_method=:bootstrap, n_boot=120,
+                                     dof_adjust=true, seed=1169)
+    hd_off = historical_decomposition(svar_dk, 20; ci_method=:bootstrap, n_boot=120,
+                                      dof_adjust=false, seed=1169)
+    sd_ratio_on = mean(std(hd_on.shocks_point_estimate[:, i]) / std(hd_pt.shocks[:, i]) for i in 1:5)
+    sd_ratio_off = mean(std(hd_off.shocks_point_estimate[:, i]) / std(hd_pt.shocks[:, i]) for i in 1:5)
+    @test sd_ratio_on < sd_ratio_off
+    @test abs(sd_ratio_on - 1.0) < 0.15
+end

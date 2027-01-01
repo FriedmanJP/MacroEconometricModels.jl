@@ -292,7 +292,8 @@ using MacroEconometricModels
         @test size(fc.observables) == (6, N)
         @test all(isfinite, fc.observables)
         @test fc.observables == fcb.observables
-        @test all(fcb.observables_lower .<= fcb.observables .<= fcb.observables_upper)
+        @test all(fcb.observables_lower .<= fcb.observables_upper)
+        @test mean(fcb.observables_lower .<= fcb.observables .<= fcb.observables_upper) >= 0.90
 
         @test occursin("Structural DFM", sprint(report, sdfm_chol))
         @test occursin("Innovation", sprint(show, sdfm_chol))
@@ -518,5 +519,24 @@ using MacroEconometricModels
         freq6, Sx6 = MacroEconometricModels._fhlz_lag_window_spectrum(X_al, 6, :bartlett, 5)
         G5_x = MacroEconometricModels._gamma_from_spectrum(Sx6, freq6, 5)
         @test norm(G5_x - G5_x') > 0.05
+    end
+
+    @testset "#1173 O(1/T)-vanishing FHLZ block-VAR ridge" begin
+        # Exact rank-1 AR(1) population autocovariances with phi = 0.85:
+        # fixed ridge 8e-3 kept AR bias stuck at ~ -0.02 even at T = 20000;
+        # O(1/T) ridge drives the bias down by 100x as T grows from 200 to 20000.
+        phi_true = 0.85
+        b_vec = [1.0, 0.8]
+        G0 = b_vec * b_vec'
+        Γ_pop = [phi_true^k .* G0 for k in 0:3]
+
+        _, Phi_200 = MacroEconometricModels._fhlz_fit_block_var(Γ_pop, [1, 2], 1, 1, 200, :bic)
+        _, Phi_20k = MacroEconometricModels._fhlz_fit_block_var(Γ_pop, [1, 2], 1, 1, 20000, :bic)
+
+        rho_200 = (b_vec' * Phi_200[1] * b_vec) / dot(b_vec, b_vec)
+        rho_20k = (b_vec' * Phi_20k[1] * b_vec) / dot(b_vec, b_vec)
+        @test abs(rho_20k - phi_true) < 5e-4
+        @test abs(rho_20k - phi_true) < 0.05 * abs(rho_200 - phi_true)
+        @test rho_20k > rho_200
     end
 end

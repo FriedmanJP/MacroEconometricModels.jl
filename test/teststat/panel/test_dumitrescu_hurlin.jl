@@ -260,6 +260,32 @@ end
         @test_throws ArgumentError test_dh_causality(xtset(df_nan, :id, :time), :x, :y; lags = 1)
     end
 
+    @testset "#1176: Biennial panel cadence invariance (dt = 2)" begin
+        df_u = make_dh_panel()
+        df_b = copy(df_u)
+        df_b.time = 2000 .+ 2 .* (df_b.time .- 1)
+        ru = test_dh_causality(xtset(df_u, :id, :time), :x, :y; lags = 1, n_boot = 40, seed = 1176)
+        rb = test_dh_causality(xtset(df_b, :id, :time), :x, :y; lags = 1, n_boot = 40, seed = 1176)
+        @test rb.N == ru.N
+        @test rb.nobs == ru.nobs
+        @test isapprox(rb.Wbar, ru.Wbar; atol = 1e-12)
+        @test isapprox(rb.Ztilde, ru.Ztilde; atol = 1e-12)
+        @test isapprox(rb.Ztilde_pvalue, ru.Ztilde_pvalue; atol = 1e-12)
+        @test rb.bootstrap_pvalue == ru.bootstrap_pvalue
+
+        # Gap on biennial grid (drop t=2014) removes 2014 and invalidates 2016's lag-1 (m drops by 2)
+        df_bg = df_b[df_b.time .!= 2014, :]
+        r_bg = test_dh_causality(xtset(df_bg, :id, :time), :x, :y; lags = 1)
+        @test r_bg.nobs == rb.nobs - 2
+        @test r_bg.N == rb.N
+        @test isfinite(r_bg.Ztilde)
+
+        # Higher lag order p=2 on biennial grid matches unit-step panel identically
+        ru2 = test_dh_causality(xtset(df_u, :id, :time), :x, :y; lags = 2)
+        rb2 = test_dh_causality(xtset(df_b, :id, :time), :x, :y; lags = 2)
+        @test isapprox(rb2.Wbar, ru2.Wbar; atol = 1e-12)
+    end
+
     @testset "String names, show, report, refs" begin
         df = make_dh_panel(); pd = xtset(df, :id, :time)
         rs = test_dh_causality(pd, "x", "y"; lags = 1)     # string dispatch

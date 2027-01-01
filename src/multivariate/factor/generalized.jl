@@ -1819,7 +1819,9 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=model.dates)
     end
 
-    # Bootstrap: resample AR(1) residuals per factor
+    # Bootstrap: center and Stine DoF-rescale AR(1) residuals per factor
+    k_ar = model.standardized ? 1 : 2
+    resids_pool = [_bootstrap_residual_pool(resids_per_factor[i], k_ar; center=true, dof_adjust=true) for i in 1:q]
     F_boot = zeros(T, n_boot, h, q)
     X_boot = zeros(T, n_boot, h, N)
     idio_std = sqrt.(max.(idio_var, zero(T)))
@@ -1831,7 +1833,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
             f = factors[end, i]
             for t in 1:h
                 boot_idx = rand(local_rng, 1:(T_obs-1))
-                f = c_ar[i] + phi[i] * f + resids_per_factor[i][boot_idx]
+                f = c_ar[i] + phi[i] * f + resids_pool[i][boot_idx]
                 F_boot[b, t, i] = f
             end
         end
@@ -1943,9 +1945,10 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         Gz_inv = robust_inv(Gz; silent=true)
 
         F_os = X_s * Z
-        F_mean = vec(mean(F_os; dims=1))
-        Fc = F_os .- F_mean'
-        Φ_F = _fhlr_factor_var1(Fc, T_obs, r)
+        F_os_valid = @view F_os[(s_use + 1):T_obs, :]
+        F_mean = vec(mean(F_os_valid; dims=1))
+        Fc = F_os_valid .- F_mean'
+        Φ_F = _fhlr_factor_var1(Fc, size(Fc, 1), r)
 
         # Propagate factor point forecasts via Φ_F^hh (rather than freezing at F_now)
         F_fc = Matrix{T}(undef, h, r)
@@ -1968,12 +1971,14 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     end
 
     X_fc = Matrix{T}(undef, h, N)
+    f_now_c = F_now .- F_mean
     @inbounds for hh in 1:h
-        X_fc[hh, :] = W_list[hh] * F_now
+        X_fc[hh, :] = W_list[hh] * f_now_c
     end
     conf_T = T(conf_level)
     idio_proc = X_proc - chi_os_proc
-    idio_var = vec(var(idio_proc; dims=1))
+    idio_eff = s_use > 0 ? @view(idio_proc[(s_use + 1):T_obs, :]) : idio_proc
+    idio_var = size(idio_eff, 1) >= 2 ? vec(var(idio_eff; dims=1)) : zeros(T, N)
 
     if ci_method === :none
         if model.standardized
@@ -2012,10 +2017,11 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     end
 
     # Bootstrap: propagate VAR(1) factor innovations alongside resampled idiosyncratic rows
-    n_idio = size(idio_proc, 1)
-    idio_c = idio_proc .- mean(idio_proc; dims=1)
-    U_F = T_obs >= 3 ? (Fc[2:end, :] - Fc[1:end-1, :] * Φ_F') : zeros(T, 1, r)
-    U_F .-= mean(U_F; dims=1)
+    # (both centered and Stine DoF-rescaled: k = r for idio, k = r + 1 for demeaned VAR(1) factor residuals)
+    n_idio = size(idio_eff, 1)
+    idio_c = _bootstrap_residual_pool(idio_eff, r; center=true, dof_adjust=true)
+    U_F_raw = size(Fc, 1) >= 2 ? (Fc[2:end, :] - Fc[1:end-1, :] * Φ_F') : zeros(T, 1, r)
+    U_F = _bootstrap_residual_pool(U_F_raw, r + 1; center=true, dof_adjust=true)
     n_u = size(U_F, 1)
     X_boot = zeros(T, n_boot, h, N)
     F_boot = zeros(T, n_boot, h, r)

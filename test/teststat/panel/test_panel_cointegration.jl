@@ -400,6 +400,48 @@ end
         @test all(0 .< w3.bootstrap_pvalues .<= 1)
     end
 
+    @testset "#1169: Westerlund residual pool Stine variance parity" begin
+        rng = Xoshiro(116901)
+        # Replicate m_eff=26, k_y=11, k_x=3 residual pool ratio (N=10, T=30, k=2, p=2, q=1, :trend)
+        m_eff, k_y, k_x = 26, 11, 3
+        R_mc = 200
+        raw_ratio = Vector{Float64}(undef, R_mc)
+        stine_ratio = Vector{Float64}(undef, R_mc)
+        for r in 1:R_mc
+            Q1 = Matrix(qr(randn(rng, m_eff, k_y)).Q)
+            Q2 = Matrix(qr(randn(rng, m_eff, k_x)).Q)
+            ey_raw = randn(rng, m_eff); ey_raw .-= Q1 * (Q1' * ey_raw)
+            ex_raw = randn(rng, m_eff); ex_raw .-= Q2 * (Q2' * ex_raw)
+            ey_c = ey_raw .- mean(ey_raw)
+            ex_c = ex_raw .- mean(ex_raw)
+            raw_ratio[r] = var(ey_c) / var(ex_c)
+            ey_p = _M._bootstrap_residual_pool(ey_raw, k_y; center=true, dof_adjust=true)
+            ex_p = _M._bootstrap_residual_pool(ex_raw, k_x; center=true, dof_adjust=true)
+            @test abs(mean(ey_p)) < 1e-12
+            @test abs(mean(ex_p)) < 1e-12
+            @test isapprox(var(ey_p) / var(ey_c), m_eff / (m_eff - k_y); rtol=1e-12)
+            @test isapprox(var(ex_p) / var(ex_c), m_eff / (m_eff - k_x); rtol=1e-12)
+            stine_ratio[r] = var(ey_p) / var(ex_p)
+        end
+        # Unscaled ratio is biased near (26-11)/(26-3) = 0.652; Stine restores ~1.0
+        @test abs(mean(raw_ratio) - (m_eff - k_y) / (m_eff - k_x)) < 0.12
+        @test abs(mean(stine_ratio) - 1.0) < 0.15
+
+        # End-to-end bootstrap on k=2, p=2, q=1, :trend (both null & cointegrated)
+        Yc_null, Xc_null = _nocoint_dgp(rng, 30, 10; k = 2)
+        wr_null = test_westerlund(_mk_coint_panel(Yc_null, Xc_null), :y, :x1, :x2;
+                                  trend = :trend, lags = 2, leads = 1, n_boot = 49, seed = 1169)
+        @test all(p -> 0.0 < p <= 1.0, wr_null.bootstrap_pvalues)
+        wr_null2 = test_westerlund(_mk_coint_panel(Yc_null, Xc_null), :y, :x1, :x2;
+                                   trend = :trend, lags = 2, leads = 1, n_boot = 49, seed = 1169)
+        @test wr_null.bootstrap_pvalues == wr_null2.bootstrap_pvalues
+
+        Yc_ci, Xc_ci = _coint_dgp(rng, 50, 10; k = 2, beta = [1.0, -0.5])
+        wr_ci = test_westerlund(_mk_coint_panel(Yc_ci, Xc_ci), :y, :x1, :x2;
+                                trend = :trend, lags = 1, leads = 1, n_boot = 49, seed = 1169)
+        @test wr_ci.bootstrap_pvalues[1] < 0.10
+    end
+
     # =========================================================================
     # StatsAPI interface, lag options, and input validation.
     # =========================================================================

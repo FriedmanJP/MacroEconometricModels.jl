@@ -559,5 +559,30 @@ end
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; n_boot=0)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; cov_type=:bootstrap, n_boot=1)
         end
+
+        @testset "#1169 QFM bootstrap Stine sqrt(T/(T-r)) residual scaling" begin
+            rng = Xoshiro(116904)
+            T_q, N_q, r_q = 24, 18, 4
+            F_q = sqrt(T_q) .* Matrix(qr(randn(rng, T_q, r_q)).Q)
+            L_q = randn(rng, N_q, r_q)
+            R_q = 0.4 .* randn(rng, T_q, N_q)
+            fit_q = F_q * L_q'
+            X_full = fit_q .+ R_q
+            inv_dof = sqrt((T_q - r_q) / T_q)
+            X_pre_shrunk = fit_q .+ inv_dof .* R_q
+
+            # Scaling residuals inside X_proc by sqrt((T-r)/T) cancels the internal Stine factor sqrt(T/(T-r))
+            # relative to an identical-seed draw without Stine scaling.
+            seL_stine, seF_stine = MacroEconometricModels._qfm_se_bootstrap(
+                X_full, F_q, L_q, 0.5, 40, :iqr, 0.0, :gaussian, 80, 1e-6, false, Xoshiro(4242))
+            seL_shrunk, seF_shrunk = MacroEconometricModels._qfm_se_bootstrap(
+                X_pre_shrunk, F_q, L_q, 0.5, 40, :iqr, 0.0, :gaussian, 80, 1e-6, false, Xoshiro(4242))
+
+            expected_ratio = sqrt(T_q / (T_q - r_q))
+            @test isapprox(median(seL_stine ./ seL_shrunk), expected_ratio; rtol=0.05)
+            @test isapprox(median(seF_stine ./ seF_shrunk), expected_ratio; rtol=0.05)
+            @test median(seL_stine) > median(seL_shrunk)
+            @test median(seF_stine) > median(seF_shrunk)
+        end
     end
 end

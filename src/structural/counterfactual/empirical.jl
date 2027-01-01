@@ -574,9 +574,19 @@ function _pce_from_var_impact(m::VARModel{T}, B0::AbstractMatrix{T},
         b_seeds = rand(rng_use, UInt64, n_boot)
         has_b0_cov = B0_vcov !== nothing && size(B0_vcov) == (length(B0), length(B0)) && all(isfinite, B0_vcov)
         C_b0 = has_b0_cov ? Matrix{T}(safe_cholesky(Matrix{T}((B0_vcov + B0_vcov') ./ T(2)))) : Matrix{T}(undef, 0, 0)
+        U_pool = if size(m.Y, 1) - m.p > n * m.p + 1
+            U_raw = size(m.U, 1) > 0 ? m.U : begin
+                Y_dep, X_reg = construct_var_matrices(m.Y, m.p)
+                Y_dep - X_reg * m.B
+            end
+            all(iszero, U_raw) ? Matrix{T}(undef, 0, n) :
+                _bootstrap_residual_pool(U_raw, size(m.B, 1); center=true, dof_adjust=true)
+        else
+            Matrix{T}(undef, 0, n)
+        end
         _parallel_for(n_boot) do b
             local_rng = Random.Xoshiro(b_seeds[b])
-            B_b = _cf18_bootstrap_var_B(m, m.Y, local_rng)
+            B_b = _cf18_bootstrap_var_B(m, m.Y, local_rng; U_pool=U_pool)
             A_b = extract_ar_coefficients(B_b, n, m.p)
             B0_b = has_b0_cov ? reshape(vec(Matrix{T}(B0)) + C_b0 * randn(local_rng, T, length(B0)), size(B0)) : Matrix{T}(B0)
             draws4[b, :, :, :] = _cf_structural_ma(A_b, B0_b, H)

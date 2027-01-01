@@ -221,3 +221,17 @@ end
     @test hds_s.point_estimate == hds_t.point_estimate
     @test hds_s.quantiles == hds_t.quantiles
 end
+
+@testset "#1172 _subsample_bvar_posterior preserves dates" begin
+    rng = Xoshiro(11721)
+    Y = dgp_var(rng; T=60, A=[0.4 0.1; 0.0 0.3], B0=Matrix{Float64}(I, 2, 2)).Y
+    dts = ["$(1990 + (t - 1) ÷ 4)Q$(((t - 1) % 4) + 1)" for t in 1:60]
+    post_d = estimate_bvar(Y, 1; n_draws=20, sampler=:direct, rng=Xoshiro(11722), dates=dts)
+    sub_d = MacroEconometricModels._subsample_bvar_posterior(post_d, 10)
+    @test sub_d.n_draws == 10
+    @test sub_d.dates == dts
+    same_d = MacroEconometricModels._subsample_bvar_posterior(post_d, 25)
+    @test same_d.dates == dts
+    post_n = estimate_bvar(Y, 1; n_draws=20, sampler=:direct, rng=Xoshiro(11723))
+    @test MacroEconometricModels._subsample_bvar_posterior(post_n, 10).dates === nothing
+end

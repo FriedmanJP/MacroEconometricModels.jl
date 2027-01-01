@@ -457,4 +457,36 @@ end
         dof_fe = m_fe.n_obs - m_fe.n_groups - size(m_fe.Phi, 2)
         @test m_fe.Sigma ≈ (E_stack' * E_stack) ./ dof_fe rtol=1e-10
     end
+
+    @testset "#1171 FOD default min_lag_endo=1 vs FD default min_lag_endo=2" begin
+        rng = Xoshiro(11710)
+        dgp_p = _make_panel_dgp(N=200, T_total=8, m=2, p=1, rng=rng,
+                                A1=[0.50 0.10; 0.05 0.40])
+        m_fod_def = estimate_pvar(dgp_p.pd, 1; transformation=:fod, steps=:two_step)
+        m_fod_1 = estimate_pvar(dgp_p.pd, 1; transformation=:fod, steps=:two_step, min_lag_endo=1)
+        m_fod_2 = estimate_pvar(dgp_p.pd, 1; transformation=:fod, steps=:two_step, min_lag_endo=2)
+        m_fd_def = estimate_pvar(dgp_p.pd, 1; transformation=:fd, steps=:two_step)
+        m_fd_2 = estimate_pvar(dgp_p.pd, 1; transformation=:fd, steps=:two_step, min_lag_endo=2)
+
+        @test m_fod_def.min_lag_endo == 1
+        @test m_fod_def.Phi == m_fod_1.Phi
+        @test m_fod_def.Sigma == m_fod_1.Sigma
+        @test m_fod_def.se == m_fod_1.se
+        @test m_fod_def.n_instruments == m_fod_1.n_instruments
+
+        @test m_fd_def.min_lag_endo == 2
+        @test m_fd_def.Phi == m_fd_2.Phi
+        @test m_fd_def.se == m_fd_2.se
+        @test m_fd_def.n_instruments == m_fd_2.n_instruments
+
+        # Explicit min_lag_endo=2 with :fod is honored (strictly fewer instruments than default 1)
+        @test m_fod_2.min_lag_endo == 2
+        @test m_fod_2.n_instruments < m_fod_def.n_instruments
+        @test_throws ArgumentError estimate_pvar(dgp_p.pd, 1; transformation=:fod, min_lag_endo=0)
+
+        # Balanced stationary panel: default :fod matches :fd efficiency
+        @test maximum(abs, m_fod_def.Phi - m_fd_def.Phi) < 0.05
+        @test maximum(abs, m_fod_def.se - m_fd_def.se) < 0.02
+        @test maximum(abs, m_fod_def.Phi - dgp_p.A1) < 0.12
+    end
 end

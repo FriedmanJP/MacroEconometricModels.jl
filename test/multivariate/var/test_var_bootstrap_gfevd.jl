@@ -312,9 +312,9 @@ end
         rng = Random.Xoshiro(3)
         U = randn(rng, 200, 3)
         for sch in (:iid, :wild, :block)
-            A = M._resample_residuals(U, sch, Random.Xoshiro(5))
+            A = M._resample_residuals(U, sch, Random.Xoshiro(5); center=false, dof_adjust=false)
             @test size(A) == size(U)
-            @test A == M._resample_residuals(U, sch, Random.Xoshiro(5))
+            @test A == M._resample_residuals(U, sch, Random.Xoshiro(5); center=false, dof_adjust=false)
             if sch == :wild
                 @test abs.(A) == abs.(U)
             elseif sch == :iid
@@ -334,10 +334,14 @@ end
                 end
             end
         end
+        # Default center=true removes column means before resampling (#1169)
+        U_sh = U .+ [5.0 -3.0 2.0]
+        A_def = M._resample_residuals(U_sh, :wild, Random.Xoshiro(5))
+        @test abs.(A_def) ≈ abs.(U_sh .- mean(U_sh; dims=1)) atol = 1e-12
         @test_throws ArgumentError M._resample_residuals(U, :bogus, rng)
 
         Uc = randn(Random.Xoshiro(9), 4000, 2) * [1.0 0.8; 0.0 0.6]
-        w = M._resample_residuals(Uc, :wild, Random.Xoshiro(11))
+        w = M._resample_residuals(Uc, :wild, Random.Xoshiro(11); center=false, dof_adjust=false)
         @test cor(w[:, 1], w[:, 2]) ≈ cor(Uc[:, 1], Uc[:, 2]) atol = 0.03
         @test abs.(w) ≈ abs.(Uc) atol = 1e-12
 

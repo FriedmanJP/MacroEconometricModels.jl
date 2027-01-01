@@ -1157,8 +1157,8 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
             (F2, L2)
         end
         m_mat = F_ref * L_ref'
-        e_mat = X_proc - m_mat
-        e_mat .-= Statistics.mean(e_mat; dims=1)
+        e_mat = _bootstrap_residual_pool(X_proc - m_mat, size(F_ref, 2);
+                                         center=true, dof_adjust=true)
         (m_mat, e_mat, F_ref)
     else
         (Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0))

@@ -8,7 +8,7 @@ Dynamic Panel VARs (PVARs) estimate multivariate autoregressive dynamics across 
 pvar  = estimate_pvar(pd, p; dependent_vars=nothing, predet_vars=String[],
                       exog_vars=String[], transformation=:fd, steps=:two_step,
                       system_instruments=false, system_constant=true,
-                      min_lag_endo=2, max_lag_endo=99, collapse=false,
+                      min_lag_endo=nothing, max_lag_endo=99, collapse=false,
                       pca_instruments=false, pca_max_components=0, max_iter=100)
 
 p_fe  = estimate_pvar_feols(pd, p; dependent_vars=nothing, predet_vars=String[],
@@ -144,7 +144,7 @@ report(fv_pvar)
 | `steps` | `Symbol` | `:two_step` | GMM weighting schedule (`:one_step`, `:two_step` with Windmeijer SEs, or `:m_step` iterated). |
 | `system_instruments` | `Bool` | `false` | Add Blundell–Bond level-equation moment conditions using lagged differences. |
 | `system_constant` | `Bool` | `true` | Include a constant intercept in the System GMM level equations. |
-| `min_lag_endo` | `Int` | `2` | Earliest lag depth of endogenous levels used as instruments. |
+| `min_lag_endo` | `Union{Int,Nothing}` | `nothing` | Earliest lag depth of endogenous levels used as instruments (`nothing` defaults to `1` for `transformation=:fod` and `2` for `transformation=:fd`). |
 | `max_lag_endo` | `Int` | `99` | Maximum lag depth of endogenous instruments (`99` uses all available lags). |
 | `collapse` | `Bool` | `false` | Collapse instrument columns across time periods to curb instrument proliferation. |
 | `pca_instruments` | `Bool` | `false` | Compress the GMM instrument matrix via principal components. |

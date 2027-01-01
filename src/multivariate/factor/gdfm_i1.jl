@@ -1098,10 +1098,10 @@ function forecast(
         return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical)
     end
 
-    # :bootstrap — resample structural shocks and idiosyncratic residuals
+    # :bootstrap — resample structural shocks (whitened, k=0) and idiosyncratic residuals (k=q)
     n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
-    shocks_c = m.shocks .- mean(m.shocks; dims=1)
-    idio_c = m.idiosyncratic .- mean(m.idiosyncratic; dims=1)
+    shocks_c = _bootstrap_residual_pool(m.shocks, 0; center=true, dof_adjust=false)
+    idio_c = _bootstrap_residual_pool(m.idiosyncratic, q; center=true, dof_adjust=true)
     F_boot = zeros(T, n_boot, h, q)
     X_boot = zeros(T, n_boot, h, N)
     boot_seeds = rand(rng, UInt64, n_boot)

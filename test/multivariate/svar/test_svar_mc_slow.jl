@@ -146,4 +146,85 @@ end
             @test std(vec(rg.H_smooth)) > 0.1
         end
     end
+
+    @testset "#1169 residual bootstrap small-T impact coverage MC (T=60, k=7)" begin
+        n_v, p_v, T_v, R_mc = 3, 2, 60, 200
+        mu_v = [0.5, -0.3, 0.2]
+        A1_v = [0.40 0.10 0.00; 0.00 0.35 0.10; 0.05 0.00 0.30]
+        A2_v = [0.10 0.00 0.00; 0.00 0.10 0.00; 0.00 0.00 0.05]
+        B0_v = [1.0 0.0 0.0; 0.4 0.9 0.0; -0.2 0.3 0.8]
+        schemes = ((:iid, :rademacher), (:wild, :rademacher), (:wild, :mammen), (:block, :rademacher))
+        # (a) T=60, k=7: point-estimate containment and dof_adjust=true vs false true-B0 improvement
+        for (scheme, wdist) in schemes
+            pt_on = zeros(Int, n_v)
+            pt_off = zeros(Int, n_v)
+            med_on_sum = zeros(n_v)
+            med_off_sum = zeros(n_v)
+            true90_on = zeros(Int, n_v)
+            true90_off = zeros(Int, n_v)
+            off90_on = 0
+            for rep in 1:R_mc
+                rng = Xoshiro(116900 + rep)
+                Y_s = zeros(T_v + 20, n_v)
+                for t in 3:(T_v + 20)
+                    e_t = B0_v * randn(rng, n_v)
+                    Y_s[t, :] = mu_v .+ A1_v * Y_s[t - 1, :] .+ A2_v * Y_s[t - 2, :] .+ e_t
+                end
+                m_s = estimate_var(Y_s[21:end, :], p_v)
+                ir_on = irf(m_s, 1; method=:cholesky, ci_method=:bootstrap,
+                            bootstrap=scheme, wild_dist=wdist, n_boot=250,
+                            conf_level=0.68, dof_adjust=true, seed=116900 + rep)
+                ir_off = irf(m_s, 1; method=:cholesky, ci_method=:bootstrap,
+                             bootstrap=scheme, wild_dist=wdist, n_boot=250,
+                             conf_level=0.68, dof_adjust=false, seed=116900 + rep)
+                for i in 1:n_v
+                    pt_on[i] += Int(ir_on.ci_lower[1, i, i] <= ir_on.values[1, i, i] <= ir_on.ci_upper[1, i, i])
+                    pt_off[i] += Int(ir_off.ci_lower[1, i, i] <= ir_off.values[1, i, i] <= ir_off.ci_upper[1, i, i])
+                    d_on = @view ir_on._draws[:, 1, i, i]
+                    d_off = @view ir_off._draws[:, 1, i, i]
+                    med_on_sum[i] += median(d_on) / ir_on.values[1, i, i]
+                    med_off_sum[i] += median(d_off) / ir_off.values[1, i, i]
+                    true90_on[i] += Int(quantile(d_on, 0.05) <= B0_v[i, i] <= quantile(d_on, 0.95))
+                    true90_off[i] += Int(quantile(d_off, 0.05) <= B0_v[i, i] <= quantile(d_off, 0.95))
+                end
+                d_off_ij = @view ir_on._draws[:, 1, 2, 1]
+                off90_on += Int(quantile(d_off_ij, 0.05) <= B0_v[2, 1] <= quantile(d_off_ij, 0.95))
+            end
+            @test all(c -> c / R_mc >= 0.95, pt_on)
+            @test all(i -> pt_on[i] >= pt_off[i], 1:n_v)
+            # Theoretical Stine median shift is 1 - sqrt(51/58) ≈ 0.062 across all schemes and i = 1:3
+            @test all(i -> (med_on_sum[i] - med_off_sum[i]) / R_mc >= 0.04, 1:n_v)
+            if !(scheme === :wild && wdist === :rademacher)
+                # Rademacher wild (w_t^2 === 1) fixes U*'U* and is inconsistent for h=0 Cholesky Σ bands
+                # (Brüggemann et al. 2016, Remark 2.1); :iid, :wild(:mammen), and :block improve sharply
+                @test all(i -> (true90_on[i] - true90_off[i]) / R_mc >= 0.12, 1:n_v)
+                @test off90_on / R_mc >= 0.78
+            end
+        end
+
+        # (b) Nominal 90% true-parameter coverage at T=300 for consistent h=0 schemes (:iid, :wild(:mammen), :block)
+        T_lg = 300
+        for (scheme, wdist) in ((:iid, :rademacher), (:wild, :mammen), (:block, :rademacher))
+            cov90 = zeros(Int, n_v)
+            off90 = 0
+            for rep in 1:R_mc
+                rng = Xoshiro(117900 + rep)
+                Y_s = zeros(T_lg + 20, n_v)
+                for t in 3:(T_lg + 20)
+                    e_t = B0_v * randn(rng, n_v)
+                    Y_s[t, :] = mu_v .+ A1_v * Y_s[t - 1, :] .+ A2_v * Y_s[t - 2, :] .+ e_t
+                end
+                m_s = estimate_var(Y_s[21:end, :], p_v)
+                ir90 = irf(m_s, 1; method=:cholesky, ci_method=:bootstrap,
+                           bootstrap=scheme, wild_dist=wdist, n_boot=250,
+                           conf_level=0.90, seed=117900 + rep)
+                for i in 1:n_v
+                    cov90[i] += Int(ir90.ci_lower[1, i, i] <= B0_v[i, i] <= ir90.ci_upper[1, i, i])
+                end
+                off90 += Int(ir90.ci_lower[1, 2, 1] <= B0_v[2, 1] <= ir90.ci_upper[1, 2, 1])
+            end
+            @test all(c -> 0.78 <= c / R_mc <= 0.97, cov90)
+            @test 0.78 <= off90 / R_mc <= 0.97
+        end
+    end
 end

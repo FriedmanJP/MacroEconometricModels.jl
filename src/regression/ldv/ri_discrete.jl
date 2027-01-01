@@ -1358,81 +1358,255 @@ struct _RINegLogLikGrad!{F}
 end
 (g::_RINegLogLikGrad!)(G, theta) = ForwardDiff.gradient!(G, g.negll, theta)
 
+function _ri_diversified_starts(gamma_mnl::Vector{T}, mode::Symbol;
+                                eta0::T=one(T)) where {T<:AbstractFloat}
+    K = length(gamma_mnl)
+    base_list = Vector{Vector{T}}()
+    if K == 0
+        # Only possible in :case_a (theta = [log(eta)])
+        return Vector{T}[[log(eta0)], [zero(T)], [log(T(0.5))], [log(T(2))]]
+    end
+    g_norm = norm(gamma_mnl)
+    v_plus = fill(T(0.25), K)
+    v_alt = T[isodd(k) ? T(0.25) : T(-0.25) for k in 1:K]
+    v_small = T[T(0.1) * (isodd(k) ? one(T) : -one(T)) for k in 1:K]
+    cands_g = Vector{T}[
+        copy(gamma_mnl),
+        T(0.5) .* gamma_mnl,
+        T(0.25) .* gamma_mnl,
+        T(0.1) .* gamma_mnl,
+        v_plus,
+        v_alt,
+        v_small,
+    ]
+    if g_norm > T(10)
+        push!(cands_g, gamma_mnl .* (one(T) / g_norm))
+    end
+    if mode === :case_a
+        push!(base_list, vcat(cands_g[1], log(eta0)))
+        push!(base_list, vcat(cands_g[1], zero(T)))
+        push!(base_list, vcat(cands_g[2], log(T(2))))
+        push!(base_list, vcat(cands_g[3], log(T(0.5))))
+        push!(base_list, vcat(cands_g[4], zero(T)))
+        push!(base_list, vcat(v_plus, log(T(0.5))))
+        push!(base_list, vcat(v_alt, zero(T)))
+        push!(base_list, vcat(v_small, log(T(0.5))))
+        if g_norm > T(10)
+            push!(base_list, vcat(cands_g[end], zero(T)))
+        end
+    elseif mode === :omega_one
+        append!(base_list, cands_g)
+        push!(base_list, T(1.5) .* gamma_mnl)
+    else
+        push!(base_list, vcat(cands_g[1], zero(T)))
+        push!(base_list, vcat(cands_g[2], log(T(0.5))))
+        push!(base_list, vcat(cands_g[3], zero(T)))
+        push!(base_list, vcat(cands_g[4], log(T(0.5))))
+        push!(base_list, vcat(T(2) .* gamma_mnl, log(T(2))))
+        push!(base_list, vcat(v_plus, zero(T)))
+        push!(base_list, vcat(v_alt, log(T(0.5))))
+        push!(base_list, vcat(v_small, zero(T)))
+        if g_norm > T(10)
+            push!(base_list, vcat(cands_g[end], zero(T)))
+        end
+    end
+    base_list
+end
+
 function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vector{T}},
                                cov_type::Symbol, tol::T, max_iter::Int) where {T<:AbstractFloat}
     negll = _RINegLogLik(contribs_fn)
     g! = _RINegLogLikGrad!(negll)
     g_tol_eff = max(tol, T(1e-7))
+    floor_log_thresh = log(T(1e-14))
+    g_safe_cap = T(1e10)
+    nll_null = T(length(contribs_fn.choices)) * log(T(contribs_fn.J))
+
+    function _safe_grad_norm(theta::Vector{T})
+        G = Vector{T}(undef, length(theta))
+        try
+            g!(G, theta)
+            return all(isfinite, G) ? norm(G) : T(Inf)
+        catch
+            return T(Inf)
+        end
+    end
+
+    function _safe_grad(theta::Vector{T})
+        G = Vector{T}(undef, length(theta))
+        try
+            g!(G, theta)
+            return all(isfinite, G) ? (G, norm(G)) : (G, T(Inf))
+        catch
+            fill!(G, T(NaN))
+            return (G, T(Inf))
+        end
+    end
+
+    function _eval_nll_and_floored(theta::Vector{T})
+        try
+            cv = contribs_fn(theta)
+            nll = -sum(cv)
+            isfinite(nll) || return (T(Inf), length(cv))
+            return (T(nll), count(<=(floor_log_thresh), cv))
+        catch
+            return (T(Inf), length(contribs_fn.choices))
+        end
+    end
 
     best_theta = nothing
     best_nll = T(Inf)
     best_conv = false
     best_iters = 0
+    best_floored = typemax(Int)
+    best_gnorm = T(Inf)
 
     for th0 in starts
-        val0 = try
-            negll(th0)
-        catch
-            T(Inf)
-        end
+        val0, fl0 = _eval_nll_and_floored(th0)
         isfinite(val0) || continue
 
-        res = _minimize_unconstrained(negll, th0;
-            method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
-        cur_th = Vector{T}(res.minimizer)
-        cur_nll = T(res.minimum)
-        cur_conv = res.converged
-        cur_iters = res.iterations
+        g0, g0_norm = _safe_grad(th0)
+        th_seed = copy(th0)
+        val_seed = val0
+        fl_seed = fl0
+        gs_norm = g0_norm
 
-        if !cur_conv && isfinite(cur_nll)
-            res_bfgs = _minimize_unconstrained(negll, cur_th;
-                method=:bfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
-            cur_iters += res_bfgs.iterations
-            if res_bfgs.minimum <= cur_nll
-                cur_th = Vector{T}(res_bfgs.minimizer)
-                cur_nll = T(res_bfgs.minimum)
-                cur_conv = res_bfgs.converged
+        # When starting on the infeasible side of a consideration-set boundary (fl0 > 0),
+        # probe damped unit-norm descent steps so L-BFGS does not overshoot by 100× onto
+        # a saturated overflow plateau (zero gradient, floored observations).
+        if fl0 > 0 && isfinite(g0_norm) && g0_norm > zero(T) && g0_norm <= g_safe_cap
+            inv_gn = one(T) / g0_norm
+            for step in (T(0.25), T(0.5), T(1.0), T(2.0), T(4.0))
+                cand = th0 .- (step * inv_gn) .* g0
+                c_nll, c_fl = _eval_nll_and_floored(cand)
+                isfinite(c_nll) || continue
+                if (c_fl < fl_seed) || (c_fl == fl_seed && c_nll < val_seed - T(1e-8))
+                    th_seed = cand
+                    val_seed = c_nll
+                    fl_seed = c_fl
+                end
+            end
+            if fl_seed < fl0 || val_seed < val0 - T(1e-8)
+                gs_norm = _safe_grad_norm(th_seed)
             end
         end
 
-        if !cur_conv && isfinite(cur_nll)
-            res_nm = _minimize_unconstrained(negll, cur_th;
-                method=:nelder_mead, iterations=300,
-                f_abstol=max(tol, T(1e-9)), x_abstol=max(tol, T(1e-7)))
-            cur_iters += res_nm.iterations
-            if res_nm.minimum <= cur_nll + T(1e-12)
-                nm_th = Vector{T}(res_nm.minimizer)
-                nm_nll = T(res_nm.minimum)
-                if nm_nll < cur_nll - T(1e-6)
-                    res2 = _minimize_unconstrained(negll, nm_th;
-                        method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
-                    cur_iters += res2.iterations
-                    if res2.minimum <= nm_nll
-                        cur_th = Vector{T}(res2.minimizer)
-                        cur_nll = T(res2.minimum)
-                        cur_conv = res2.converged || res_nm.converged
-                    else
-                        cur_th = nm_th
-                        cur_nll = nm_nll
-                        cur_conv = res_nm.converged
+        nm_budget = max_iter == 1 ? 1 : max(300, 100 * length(th0))
+
+        cur_th = copy(th_seed)
+        cur_nll = val_seed
+        cur_conv = false
+        cur_iters = 0
+
+        if gs_norm <= g_safe_cap
+            res = _minimize_unconstrained(negll, th_seed;
+                method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+            cur_th = Vector{T}(res.minimizer)
+            cur_nll = T(res.minimum)
+            cur_conv = res.converged
+            cur_iters = res.iterations
+
+            if !cur_conv && isfinite(cur_nll) && _safe_grad_norm(cur_th) <= g_safe_cap
+                res_bfgs = _minimize_unconstrained(negll, cur_th;
+                    method=:bfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+                cur_iters += res_bfgs.iterations
+                if isfinite(res_bfgs.minimum) && res_bfgs.minimum <= cur_nll
+                    cur_th = Vector{T}(res_bfgs.minimizer)
+                    cur_nll = T(res_bfgs.minimum)
+                    cur_conv = res_bfgs.converged
+                end
+            end
+
+            cur_nll_chk, cur_fl_mid = isfinite(cur_nll) ? _eval_nll_and_floored(cur_th) : (T(Inf), typemax(Int))
+            if isfinite(cur_nll_chk)
+                cur_nll = cur_nll_chk
+            end
+
+            # Trigger derivative-free Nelder-Mead escape whenever non-converged OR still stuck
+            # on floored observations (even if L-BFGS claimed converged on a saturated plateau).
+            if (!cur_conv || cur_fl_mid > 0) && isfinite(cur_nll)
+                nm_start = (cur_fl_mid > fl_seed && isfinite(val_seed)) ? th_seed : cur_th
+                nm_ref_nll = (cur_fl_mid > fl_seed && isfinite(val_seed)) ? val_seed : cur_nll
+                nm_ref_fl = min(cur_fl_mid, fl_seed)
+                res_nm = _minimize_unconstrained(negll, nm_start;
+                    method=:nelder_mead, iterations=nm_budget,
+                    f_abstol=max(tol, T(1e-9)), x_abstol=max(tol, T(1e-7)))
+                cur_iters += res_nm.iterations
+                if isfinite(res_nm.minimum)
+                    nm_th = Vector{T}(res_nm.minimizer)
+                    nm_nll, nm_fl = _eval_nll_and_floored(nm_th)
+                    if isfinite(nm_nll) && (nm_fl < cur_fl_mid || (nm_fl == cur_fl_mid && nm_nll <= nm_ref_nll + T(1e-12)))
+                        if (nm_nll < cur_nll - T(1e-6) || nm_fl < cur_fl_mid || nm_fl < nm_ref_fl) &&
+                           _safe_grad_norm(nm_th) <= g_safe_cap
+                            res2 = _minimize_unconstrained(negll, nm_th;
+                                method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+                            cur_iters += res2.iterations
+                            if isfinite(res2.minimum) && res2.minimum <= nm_nll
+                                cur_th = Vector{T}(res2.minimizer)
+                                cur_nll = T(res2.minimum)
+                                cur_conv = res2.converged || res_nm.converged
+                            else
+                                cur_th = nm_th
+                                cur_nll = nm_nll
+                                cur_conv = res_nm.converged
+                            end
+                        else
+                            cur_th = nm_th
+                            cur_nll = nm_nll
+                            cur_conv = res_nm.converged
+                        end
                     end
-                else
-                    cur_th = nm_th
-                    cur_nll = nm_nll
-                    cur_conv = res_nm.converged
+                end
+            end
+        else
+            # Implicit-diff gradient singular/exploded at start (e.g., flat indifference boundary):
+            # escape via derivative-free Nelder-Mead, then polish with L-BFGS once gradient is well-behaved.
+            nm_budget_init = max_iter == 1 ? 1 : max(500, 150 * length(th0))
+            res_nm = _minimize_unconstrained(negll, th_seed;
+                method=:nelder_mead, iterations=nm_budget_init,
+                f_abstol=max(tol, T(1e-9)), x_abstol=max(tol, T(1e-7)))
+            cur_th = Vector{T}(res_nm.minimizer)
+            cur_nll = T(res_nm.minimum)
+            cur_conv = res_nm.converged
+            cur_iters = res_nm.iterations
+            if isfinite(cur_nll) && _safe_grad_norm(cur_th) <= g_safe_cap
+                res2 = _minimize_unconstrained(negll, cur_th;
+                    method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+                cur_iters += res2.iterations
+                if isfinite(res2.minimum) && res2.minimum <= cur_nll
+                    cur_th = Vector{T}(res2.minimizer)
+                    cur_nll = T(res2.minimum)
+                    cur_conv = res2.converged || res_nm.converged
                 end
             end
         end
 
-        if isfinite(cur_nll) && (
-            best_theta === nothing ||
-            (cur_nll < best_nll - T(1e-8)) ||
-            (abs(cur_nll - best_nll) <= T(1e-8) && cur_conv && !best_conv)
-        )
+        isfinite(cur_nll) || continue
+        cur_nll_chk, cur_floored = _eval_nll_and_floored(cur_th)
+        isfinite(cur_nll_chk) || continue
+        cur_nll = cur_nll_chk
+        cur_gnorm = _safe_grad_norm(cur_th)
+
+        # Reject saturated overflow plateaus (floored obs + zero gradient) and non-stationary
+        # infeasible walls while allowing converged optima at piecewise-smooth consideration-set kinks.
+        g_wall_tol = max(T(1e-2), g_tol_eff * T(1e4))
+        if cur_conv && cur_floored > 0 &&
+           (cur_gnorm <= T(1e-10) || !isfinite(cur_gnorm) || cur_gnorm > g_wall_tol)
+            cur_conv = false
+        end
+
+        better = best_theta === nothing ||
+                 (cur_nll < best_nll - T(1e-8)) ||
+                 (abs(cur_nll - best_nll) <= T(1e-8) &&
+                  (cur_floored < best_floored ||
+                   (cur_floored == best_floored && cur_conv && !best_conv)))
+        if better
             best_theta = cur_th
             best_nll = cur_nll
             best_conv = cur_conv
             best_iters = cur_iters
+            best_floored = cur_floored
+            best_gnorm = cur_gnorm
         end
     end
 
@@ -1441,6 +1615,16 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
     theta_hat = best_theta
 
     H_sym = _symmetrize(Matrix{T}(ForwardDiff.hessian(negll, theta_hat)))
+    ev_h = all(isfinite, H_sym) ? eigvals(Symmetric(H_sym)) : T[T(NaN)]
+    h_max = all(isfinite, ev_h) ? maximum(abs, ev_h) : T(NaN)
+    h_min = all(isfinite, ev_h) ? minimum(ev_h) : T(NaN)
+    h_degenerate = !all(isfinite, H_sym) || !isfinite(h_max) || h_max <= T(1e-10) ||
+                   (contribs_fn.mode !== :unidentified && h_min < -T(1e-3) * max(one(T), h_max))
+    wall_trapped = contribs_fn.K >= 1 && best_floored > 0 && best_nll >= nll_null + T(1e-6)
+    if h_degenerate || wall_trapped
+        best_conv = false
+        _warn_nonconvergence("estimate_ri_logit", best_iters, max_iter; metric=best_gnorm)
+    end
     H_inv = Matrix{T}(robust_inv(Symmetric(H_sym); silent=true))
 
     V_theta = if cov_type === :hessian
@@ -1653,12 +1837,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         contribs_a = _ri_build_contribs_fn(choices_vec, menu_flats, base_arr_w, obs_by_env,
                                            state_vec, priors_mat_w, J, S, K, M, :case_a)
         eta0 = clamp(mnl.eta_mnl > TW(1e-3) ? mnl.eta_mnl : one(TW), TW(0.05), TW(20))
-        starts_a = Vector{TW}[
-            vcat(mnl.gamma_mnl, log(eta0)),
-            vcat(mnl.gamma_mnl, zero(TW)),
-            vcat(TW(0.5) .* mnl.gamma_mnl, log(TW(2))),
-            vcat(zeros(TW, K), log(TW(0.5))),
-        ]
+        starts_a = _ri_diversified_starts(mnl.gamma_mnl, :case_a; eta0=eta0)
         res_opt = _ri_optimize_and_vcov(contribs_a, starts_a, cov_type, tol_w, max_iter)
         th = res_opt.theta_hat
         gamma_hat = K > 0 ? Vector{TW}(th[1:K]) : zeros(TW, 0)
@@ -1677,12 +1856,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     elseif normalize === :omega_one
         contribs_c = _ri_build_contribs_fn(choices_vec, menu_flats, nothing, obs_by_env,
                                            state_vec, priors_mat_w, J, S, K, M, :omega_one)
-        starts_c = Vector{TW}[
-            copy(mnl.gamma_mnl),
-            TW(0.5) .* mnl.gamma_mnl,
-            TW(1.5) .* mnl.gamma_mnl,
-            zeros(TW, K),
-        ]
+        starts_c = _ri_diversified_starts(mnl.gamma_mnl, :omega_one)
         res_opt = _ri_optimize_and_vcov(contribs_c, starts_c, cov_type, tol_w, max_iter)
         beta_hat = Vector{TW}(res_opt.theta_hat)
         omega_hat = one(TW)
@@ -1692,11 +1866,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     else
         contribs_u = _ri_build_contribs_fn(choices_vec, menu_flats, nothing, obs_by_env,
                                            state_vec, priors_mat_w, J, S, K, M, :unidentified)
-        starts_u = Vector{TW}[
-            vcat(mnl.gamma_mnl, zero(TW)),
-            vcat(TW(0.5) .* mnl.gamma_mnl, log(TW(0.5))),
-            vcat(TW(2) .* mnl.gamma_mnl, log(TW(2))),
-        ]
+        starts_u = _ri_diversified_starts(mnl.gamma_mnl, :unidentified)
         res_opt = _ri_optimize_and_vcov(contribs_u, starts_u, cov_type, tol_w, max_iter)
         th = res_opt.theta_hat
         beta_hat = Vector{TW}(th[1:K])

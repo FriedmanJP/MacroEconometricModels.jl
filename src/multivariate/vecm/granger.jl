@@ -41,8 +41,9 @@ function test_granger(vecm::VECMModel{T}, cause::Int, effect::Int) where {T}
 
     T_eff = effective_nobs(vecm)
     case, _ = _parse_deterministic(vecm.deterministic)
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
+    # Match Johansen (1995) Cases 1-5: Case 2 restricts constant inside ECM, Case 4 restricts trend inside ECM.
+    has_const = case ∈ (3, 4, 5)
+    has_trend = case == 5
     n_gamma = p - 1
 
     # Reconstruct full per-equation RHS design matrix matching all 5 deterministic cases:
@@ -52,7 +53,19 @@ function test_granger(vecm::VECMModel{T}, cause::Int, effect::Int) where {T}
     dY_lags = n_gamma > 0 ?
         hcat([dY[(p - j):(end - j), :] for j in 1:n_gamma]...) :
         Matrix{T}(undef, T_eff, 0)
-    ecm = r > 0 ? Y_lag * vecm.beta : Matrix{T}(undef, T_eff, 0)
+    ecm = if r > 0
+        ecm_raw = Y_lag * vecm.beta
+        if case == 2
+            rho = vecm.alpha \ vecm.mu
+            ecm_raw = ecm_raw .+ transpose(rho)
+        elseif case == 4
+            tau_c = vecm.alpha \ vecm.trend
+            ecm_raw = ecm_raw .+ T.(1:T_eff) * transpose(tau_c)
+        end
+        ecm_raw
+    else
+        Matrix{T}(undef, T_eff, 0)
+    end
 
     RHS = ecm
     if size(dY_lags, 2) > 0

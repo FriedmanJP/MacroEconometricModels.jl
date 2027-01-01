@@ -376,4 +376,59 @@ end
         @test !occursin("3 – 131", s_rng)
     end
 
+    @testset "Issue #1169: SETAR forecast centering & Stine DoF rescaling" begin
+        # Pillar 1: exact per-regime pool variance == SSR_r / (n_r - k)
+        y_s = _sim_setar(; n=42, gamma=0.0, b1=(0.5, 0.5), b2=(-0.4, -0.3), sigma=0.6, seed=116911)
+        m_s = estimate_setar(y_s, 2; d=1, linearity=false)
+        r1 = m_s.residuals[m_s.regime]
+        r2 = m_s.residuals[.!m_s.regime]
+        p1 = MacroEconometricModels._bootstrap_residual_pool(r1, m_s.k; center=true, dof_adjust=true)
+        p2 = MacroEconometricModels._bootstrap_residual_pool(r2, m_s.k; center=true, dof_adjust=true)
+        @test abs(mean(p1)) < 1e-12
+        @test abs(mean(p2)) < 1e-12
+        @test mean(abs2, p1) ≈ m_s.ssr1 / (m_s.n1 - m_s.k) rtol=1e-12
+        @test mean(abs2, p2) ≈ m_s.ssr2 / (m_s.n2 - m_s.k) rtol=1e-12
+
+        # 1-step simulated forecast SE tracks DoF-corrected active regime SD (not shrunk sqrt((n_r-k)/n_r))
+        s2_act = m_s.y_history[end] <= m_s.gamma ? (m_s.ssr1 / (m_s.n1 - m_s.k)) : (m_s.ssr2 / (m_s.n2 - m_s.k))
+        f1 = forecast(m_s, 1; n_sim=8000, conf_level=0.90, rng=Xoshiro(116912))
+        @test f1.se[1] ≈ sqrt(s2_act) rtol=0.04
+
+        # Pillar 2: scale equivariance (y -> 100y scales forecast SE & band width by 100x)
+        m_100 = estimate_setar(100.0 .* y_s, 2; d=1, linearity=false)
+        f100 = forecast(m_100, 1; n_sim=8000, conf_level=0.90, rng=Xoshiro(116912))
+        @test f100.se[1] ≈ 100.0 * f1.se[1] rtol=1e-6
+        @test (f100.ci_upper[1] - f100.ci_lower[1]) ≈ 100.0 * (f1.ci_upper[1] - f1.ci_lower[1]) rtol=1e-6
+
+        # Pillar 4: compact MC (SETAR(2;2,2), T=60, k=3) verifying SE/SD ratio ~1.00 and h=1 coverage
+        R_mc = 120
+        se_ratios = Float64[]
+        cov68 = 0
+        cov90 = 0
+        for r in 1:R_mc
+            rng = Xoshiro(1169200 + r)
+            yy = zeros(61)
+            for t in 3:61
+                if yy[t - 1] <= 0.0
+                    yy[t] = 0.5 + 0.5 * yy[t - 1] + 0.1 * yy[t - 2] + 0.5 * randn(rng)
+                else
+                    yy[t] = -0.4 - 0.3 * yy[t - 1] + 0.1 * yy[t - 2] + 0.5 * randn(rng)
+                end
+            end
+            y_tr = yy[1:60]
+            y_next = yy[61]
+            m_mc = estimate_setar(y_tr, 2; d=1, linearity=false)
+            s2_r = y_tr[end] <= m_mc.gamma ? (m_mc.ssr1 / (m_mc.n1 - m_mc.k)) : (m_mc.ssr2 / (m_mc.n2 - m_mc.k))
+            f68 = forecast(m_mc, 1; n_sim=600, conf_level=0.68, rng=Xoshiro(1169400 + r))
+            f90 = forecast(m_mc, 1; n_sim=600, conf_level=0.90, rng=Xoshiro(1169400 + r))
+            push!(se_ratios, f68.se[1] / sqrt(s2_r))
+            (f68.ci_lower[1] <= y_next <= f68.ci_upper[1]) && (cov68 += 1)
+            (f90.ci_lower[1] <= y_next <= f90.ci_upper[1]) && (cov90 += 1)
+        end
+        # Pre-fix unscaled ratio was 0.9465 (cov90=0.860); post-fix tracks ~1.00
+        @test 0.97 <= mean(se_ratios) <= 1.03
+        @test 0.56 <= cov68 / R_mc <= 0.80
+        @test 0.82 <= cov90 / R_mc <= 0.97
+    end
+
 end

@@ -342,19 +342,45 @@ skipmissing_nan(v) = Iterators.filter(isfinite, v)
 # Adaptive weights (Zou 2006)
 # =============================================================================
 
-"""Adaptive-LASSO penalty weights `ŵ_j = 1/|β̂_j^{init}|^γ` from a ridge first stage on the
-standardized scale. Returns `ones` when `adaptive=false`."""
+"""Adaptive-LASSO penalty weights `ŵ_j = 1/|β̂_j^{init}|^γ` from a ridge first stage.
+Columns are internally scaled to unit variance with a dimensionless ridge penalty so weights
+stay equivariant under arbitrary regressor scaling when `standardize=false` (Zou 2006) and
+under response rescaling. Returns `ones` when `adaptive=false`."""
 function _weights(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, α::T,
                   adaptive::Bool, γ::T) where {T<:AbstractFloat}
     p = size(Xs, 2)
     adaptive || return ones(T, p)
     n = size(Xs, 1)
-    # small-ridge first stage (well-defined for p>=n); scale-free enough for weights
-    λ0 = T(1e-3) * (sum(abs2, yc) / n)
-    β_init, _ = _ridge_fit(Xs, yc, λ0)
-    w = similar(β_init)
+    col_sd = [sqrt(sum(abs2, @view Xs[:, j]) / n) for j in 1:p]
+    scale_ok = [sd > sqrt(eps(T)) for sd in col_sd]
+    Xs_u = Matrix{T}(undef, n, p)
     @inbounds for j in 1:p
-        w[j] = one(T) / (abs(β_init[j]) + sqrt(eps(T)))^γ
+        if scale_ok[j]
+            inv_sd = one(T) / col_sd[j]
+            for i in 1:n
+                Xs_u[i, j] = Xs[i, j] * inv_sd
+            end
+        else
+            for i in 1:n
+                Xs_u[i, j] = zero(T)
+            end
+        end
+    end
+    # Dimensionless small ridge first stage (well-defined for p>=n; invariant to X and y scale)
+    λ0 = T(1e-3)
+    β_u, _ = _ridge_fit(Xs_u, yc, λ0)
+    w = similar(β_u)
+    y_sd = sqrt(sum(abs2, yc) / n)
+    rtol_eps = sqrt(eps(T)) * (y_sd > zero(T) ? y_sd : one(T))
+    @inbounds for j in 1:p
+        if scale_ok[j]
+            β_init_j = β_u[j] / col_sd[j]
+            eps_j = rtol_eps / col_sd[j]
+        else
+            β_init_j = zero(T)
+            eps_j = rtol_eps
+        end
+        w[j] = one(T) / (abs(β_init_j) + eps_j)^γ
     end
     w
 end
@@ -498,7 +524,11 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
     # ---- lambda path ----
     λpath = if lambda isa Symbol
         lambda === :cv || throw(ArgumentError("lambda symbol must be :cv; got :$lambda"))
-        _lambda_path(_lambda_max(Xs, yc, α, w), nlambda, T(lambda_min_ratio))
+        λ_max = _lambda_max(Xs, yc, α, w)
+        # Smoothly cancel the max(α, 1e-3) denominator floor in _lambda_max across all α ∈ [0, 1]
+        # so λ_min stays anchored to lambda_min_ratio * max_j |x_j' yc| / (n * w_j) with zero cliff.
+        eff_min_ratio = T(lambda_min_ratio) * max(α, T(1e-3))
+        _lambda_path(λ_max, nlambda, eff_min_ratio)
     elseif lambda isa Real
         (isfinite(lambda) && lambda >= 0) ||
             throw(ArgumentError("lambda must be finite and >= 0; got $lambda"))

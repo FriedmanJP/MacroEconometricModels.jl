@@ -60,8 +60,9 @@ end
 # =============================================================================
 
 # Return row positions `idx` in `yv` where all `p` lags are consecutive calendar periods
-# (when `times` is provided; otherwise all `(p+1):length(yv)`).
-function _dh_valid_positions(Traw::Int, p::Int, times::Union{Nothing,AbstractVector{Int}})
+# spaced by `dt` (when `times` is provided; otherwise all `(p+1):length(yv)`).
+function _dh_valid_positions(Traw::Int, p::Int, times::Union{Nothing,AbstractVector{Int}};
+                             dt::Int=1)
     if times === nothing
         return collect((p + 1):Traw)
     end
@@ -71,7 +72,7 @@ function _dh_valid_positions(Traw::Int, p::Int, times::Union{Nothing,AbstractVec
         ok = true
         t_cur = times[idx]
         for l in 1:p
-            if t_cur - times[idx - l] != l
+            if t_cur - times[idx - l] != l * dt
                 ok = false
                 break
             end
@@ -90,9 +91,10 @@ sample `m` (skipping observations whose required lags cross calendar gaps when
 `times` is provided). Returns `(NaN, m)` when `m ≤ 2p+1` (rank-deficient).
 """
 function _dh_unit_wald(yv::AbstractVector{T}, xv::AbstractVector{T}, p::Int;
-                       times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
+                       times::Union{Nothing,AbstractVector{Int}}=nothing,
+                       dt::Int=1) where {T<:AbstractFloat}
     Traw = length(yv)
-    pos = _dh_valid_positions(Traw, p, times)
+    pos = _dh_valid_positions(Traw, p, times; dt=dt)
     m = length(pos)                    # effective regression rows
     k = 2p + 1                         # intercept + p y-lags + p x-lags
     (m <= k) && return (T(NaN), m)
@@ -124,9 +126,10 @@ intercept and `p` own lags (respecting calendar gaps when `times` is provided).
 Returns `(fitted, resid, Xr)` where `Xr` is the `m×(p+1)` restricted design.
 """
 function _dh_unit_restricted(yv::AbstractVector{T}, p::Int;
-                             times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
+                             times::Union{Nothing,AbstractVector{Int}}=nothing,
+                             dt::Int=1) where {T<:AbstractFloat}
     Traw = length(yv)
-    pos = _dh_valid_positions(Traw, p, times)
+    pos = _dh_valid_positions(Traw, p, times; dt=dt)
     m = length(pos)
     kr = p + 1
     yd = Vector{T}(undef, m)
@@ -230,6 +233,7 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
         tvecs[g] = Int.(gd.time_index[ord])
     end
 
+    dt = _panel_time_step(sort(unique(pd.time_id)))
     Wvals = T[]
     Evals = T[]
     Vvals = T[]
@@ -237,13 +241,13 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
     kept = Int[]                       # original unit indices retained
     n_skipped = 0
     for g in 1:Nall
-        pos_g = _dh_valid_positions(length(yvecs[g]), p, tvecs[g])
+        pos_g = _dh_valid_positions(length(yvecs[g]), p, tvecs[g]; dt=dt)
         m = length(pos_g)              # effective regression sample T_i (gap-aware)
         if m <= 2p + 5                 # Var[W_i] undefined below this
             n_skipped += 1
             continue
         end
-        Wi, mm = _dh_unit_wald(yvecs[g], xvecs[g], p; times=tvecs[g])
+        Wi, mm = _dh_unit_wald(yvecs[g], xvecs[g], p; times=tvecs[g], dt=dt)
         if !isfinite(Wi)
             n_skipped += 1
             continue
@@ -271,7 +275,7 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
     boot_p = T(NaN)
     if bootstrap > 0
         boot_p = _dh_bootstrap(yvecs[kept], xvecs[kept], tvecs[kept],
-                               p, N, bootstrap, eff_seed, Zbar, T)
+                               p, N, bootstrap, eff_seed, Zbar, T; dt=dt)
     end
 
     Tbar = round(Int, sum(Tvals) / N)
@@ -297,14 +301,14 @@ own per-unit block length `L_i ≈ m_i^{1/3}`. Returns `(count_ge + 1) / (B + 1)
 function _dh_bootstrap(yvecs::Vector{Vector{T}}, xvecs::Vector{Vector{T}},
                        tvecs::Vector{Vector{Int}},
                        p::Int, N::Int, B::Int, seed::Int, Zbar_obs::T,
-                       ::Type{T}) where {T<:AbstractFloat}
+                       ::Type{T}; dt::Int=1) where {T<:AbstractFloat}
     # Restricted fits + residuals per unit (gap-aware).
     fits = Vector{Vector{T}}(undef, N)
     resids = Vector{Vector{T}}(undef, N)
     Xrs = Vector{Matrix{T}}(undef, N)
     ms = Int[]
     for i in 1:N
-        f, r, Xr = _dh_unit_restricted(yvecs[i], p; times=tvecs[i])
+        f, r, Xr = _dh_unit_restricted(yvecs[i], p; times=tvecs[i], dt=dt)
         fits[i] = f; resids[i] = r; Xrs[i] = Xr
         push!(ms, length(r))
     end
@@ -325,7 +329,7 @@ function _dh_bootstrap(yvecs::Vector{Vector{T}}, xvecs::Vector{Vector{T}},
             idx = balanced ? idx_shared : _block_indices(local_rng, mi, Li)
             rstar = resids[i][idx]
             ystar = fits[i] .+ rstar         # y*_dep under H0 (design fixed)
-            Wboot[i] = _dh_wald_fixed_design(ystar, yvecs[i], xvecs[i], p; times=tvecs[i])
+            Wboot[i] = _dh_wald_fixed_design(ystar, yvecs[i], xvecs[i], p; times=tvecs[i], dt=dt)
         end
         Wbar_b = sum(Wboot) / N
         Zbar_b = sqrt(T(N) / (2p)) * (Wbar_b - p)
@@ -355,9 +359,10 @@ end
 dependent values) with the design built from the ORIGINAL `yv`/`xv` lags."""
 function _dh_wald_fixed_design(ystar::AbstractVector{T}, yv::AbstractVector{T},
                                xv::AbstractVector{T}, p::Int;
-                               times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
+                               times::Union{Nothing,AbstractVector{Int}}=nothing,
+                               dt::Int=1) where {T<:AbstractFloat}
     Traw = length(yv)
-    pos = _dh_valid_positions(Traw, p, times)
+    pos = _dh_valid_positions(Traw, p, times; dt=dt)
     m = length(pos)
     k = 2p + 1
     X = Matrix{T}(undef, m, k)

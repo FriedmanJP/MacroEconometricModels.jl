@@ -102,9 +102,75 @@ function _mbb_position_shifts(z::AbstractVector{T}, ell::Int) where {T<:Abstract
 end
 
 """
-    _resample_residuals(U, scheme, rng; block_length=0, wild_dist=:rademacher) → Matrix
+    _bootstrap_residual_pool(U, k=0; center=true, dof_adjust=true) -> Matrix{T}
+    _bootstrap_residual_pool(u, k=0; center=true, dof_adjust=true) -> Vector{T}
+
+Construct a non-mutating bootstrap residual pool by column-wise centering (using finite
+observations only, preserving non-finite entries such as missing proxy instruments) and
+applying the Stine (1987) finite-sample degrees-of-freedom rescaling
+`sqrt(T_fin / (T_fin - k_j))` when `dof_adjust && k_j > 0 && T_fin > k_j`.
+
+Accepts scalar `k::Integer` (shared across all columns) or per-column
+`k::AbstractVector{<:Integer}` (length must match `size(U, 2)`).
+"""
+function _bootstrap_residual_pool(U::AbstractMatrix{T},
+                                  k::Union{Integer,AbstractVector{<:Integer}}=0;
+                                  center::Bool=true,
+                                  dof_adjust::Bool=true) where {T<:AbstractFloat}
+    T_eff, ncols = size(U)
+    if k isa Integer
+        k >= 0 || throw(ArgumentError("k must be non-negative; got $k"))
+    else
+        length(k) == ncols || throw(ArgumentError(
+            "per-column k length ($(length(k))) must match residual columns ($ncols)"))
+        all(>=(0), k) || throw(ArgumentError("all entries of k must be non-negative"))
+    end
+    out = Matrix{T}(U)
+    (T_eff == 0 || ncols == 0 || (!center && !dof_adjust)) && return out
+    @inbounds for j in 1:ncols
+        col = @view out[:, j]
+        T_fin = 0
+        s = zero(T)
+        for x in col
+            if isfinite(x)
+                s += x
+                T_fin += 1
+            end
+        end
+        T_fin == 0 && continue
+        mu = center ? (s / T(T_fin)) : zero(T)
+        kj = k isa Integer ? Int(k) : Int(k[j])
+        scale = (dof_adjust && kj > 0 && T_fin > kj) ? sqrt(T(T_fin) / T(T_fin - kj)) : one(T)
+        if center || scale != one(T)
+            for i in 1:T_eff
+                x = out[i, j]
+                if isfinite(x)
+                    out[i, j] = (x - mu) * scale
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _bootstrap_residual_pool(u::AbstractVector{T},
+                                  k::Integer=0;
+                                  center::Bool=true,
+                                  dof_adjust::Bool=true) where {T<:AbstractFloat}
+    return vec(_bootstrap_residual_pool(reshape(u, :, 1), k;
+                                        center=center, dof_adjust=dof_adjust))
+end
+
+"""
+    _resample_residuals(U, scheme, rng; block_length=0, wild_dist=:rademacher,
+                        k=0, center=true, dof_adjust=true) → Matrix
 
 Draw a bootstrap residual sample from the `T_eff × n` residual matrix `U`.
+
+By default, pre-pools `U` via `_bootstrap_residual_pool(U, k; center=center, dof_adjust=dof_adjust)`
+once before resampling (centering finite entries and applying Stine's `sqrt(T_fin / (T_fin - k))`
+rescaling when `k > 0`). Callers that pre-pool `U` outside a loop should pass
+`k=0, center=false, dof_adjust=false` to avoid double-scaling.
 
 - `:iid` — resample rows with replacement. Valid under i.i.d. errors; this is the historical
   behaviour and remains the default.
@@ -122,26 +188,30 @@ Every scheme returns exactly `T_eff` rows, so the caller's downstream code is un
 """
 function _resample_residuals(U::AbstractMatrix{T}, scheme::Symbol, rng::AbstractRNG;
                              block_length::Int=0,
-                             wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+                             wild_dist::Symbol=:rademacher,
+                             k::Union{Integer,AbstractVector{<:Integer}}=0,
+                             center::Bool=true,
+                             dof_adjust::Bool=true) where {T<:AbstractFloat}
     block_length < 0 && throw(ArgumentError("block_length must be non-negative; got $block_length"))
     T_eff = size(U, 1)
     T_eff == 0 && return copy(U)
+    Up = _bootstrap_residual_pool(U, k; center=center, dof_adjust=dof_adjust)
     if scheme === :iid
-        return U[rand(rng, 1:T_eff, T_eff), :]
+        return Up[rand(rng, 1:T_eff, T_eff), :]
     elseif scheme === :wild
-        return U .* _wild_weights(rng, T_eff, wild_dist, T)
+        return Up .* _wild_weights(rng, T_eff, wild_dist, T)
     elseif scheme === :block
         ell = block_length > 0 ? min(block_length, T_eff) : _default_block_length(T_eff)
         n_blocks = cld(T_eff, ell)
         last_start = T_eff - ell + 1
-        shifts = _mbb_position_shifts(U, ell)
-        k = size(U, 2)
-        out = Matrix{T}(undef, n_blocks * ell, k)
+        shifts = _mbb_position_shifts(Up, ell)
+        ncols = size(Up, 2)
+        out = Matrix{T}(undef, n_blocks * ell, ncols)
         @inbounds for b in 1:n_blocks
             s = rand(rng, 1:last_start)
             base = (b - 1) * ell
-            for j in 1:k, r in 1:ell
-                out[base + r, j] = U[s + r - 1, j] - shifts[r, j]
+            for j in 1:ncols, r in 1:ell
+                out[base + r, j] = Up[s + r - 1, j] - shifts[r, j]
             end
         end
         return out[1:T_eff, :]
@@ -149,39 +219,47 @@ function _resample_residuals(U::AbstractMatrix{T}, scheme::Symbol, rng::Abstract
     throw(ArgumentError("bootstrap must be :iid, :wild, or :block; got :$scheme"))
 end
 
-"""Resample residuals and a contemporaneous instrument with the same draws."""
+"""Resample residuals and a contemporaneous instrument with the same draws.
+
+Applies Stine DoF rescaling only to `U` (never to the external instrument `z`).
+"""
 function _resample_residuals_with_z(U::AbstractMatrix{T}, z::AbstractVector,
     scheme::Symbol, rng::AbstractRNG; block_length::Int=0,
-    wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+    wild_dist::Symbol=:rademacher,
+    k::Union{Integer,AbstractVector{<:Integer}}=0,
+    center::Bool=true,
+    dof_adjust::Bool=true) where {T<:AbstractFloat}
     block_length < 0 && throw(ArgumentError("block_length must be non-negative; got $block_length"))
     T_eff = size(U, 1)
     length(z) == T_eff || throw(ArgumentError(
         "instrument length $(length(z)) must match residual sample $T_eff"))
     zT = T.(z)
     T_eff == 0 && return copy(U), copy(zT)
+    Up = _bootstrap_residual_pool(U, k; center=center, dof_adjust=dof_adjust)
+    zp = _bootstrap_residual_pool(zT, 0; center=center, dof_adjust=false)
     if scheme === :iid
         idx = rand(rng, 1:T_eff, T_eff)
-        return U[idx, :], zT[idx]
+        return Up[idx, :], zp[idx]
     elseif scheme === :wild
         w = _wild_weights(rng, T_eff, wild_dist, T)
-        return U .* w, zT .* w
+        return Up .* w, zp .* w
     elseif scheme === :block
         ell = block_length > 0 ? min(block_length, T_eff) : _default_block_length(T_eff)
         n_blocks = cld(T_eff, ell)
         last_start = T_eff - ell + 1
-        shiftsU = _mbb_position_shifts(U, ell)
-        shiftsz = _mbb_position_shifts(zT, ell)
-        k = size(U, 2)
-        outU = Matrix{T}(undef, n_blocks * ell, k)
+        shiftsU = _mbb_position_shifts(Up, ell)
+        shiftsz = _mbb_position_shifts(zp, ell)
+        ncols = size(Up, 2)
+        outU = Matrix{T}(undef, n_blocks * ell, ncols)
         outz = Vector{T}(undef, n_blocks * ell)
         @inbounds for b in 1:n_blocks
             s = rand(rng, 1:last_start)
             base = (b - 1) * ell
             for r in 1:ell
-                outz[base + r] = zT[s + r - 1] - shiftsz[r]
+                outz[base + r] = zp[s + r - 1] - shiftsz[r]
             end
-            for j in 1:k, r in 1:ell
-                outU[base + r, j] = U[s + r - 1, j] - shiftsU[r, j]
+            for j in 1:ncols, r in 1:ell
+                outU[base + r, j] = Up[s + r - 1, j] - shiftsU[r, j]
             end
         end
         return outU[1:T_eff, :], outz[1:T_eff]
@@ -189,14 +267,20 @@ function _resample_residuals_with_z(U::AbstractMatrix{T}, z::AbstractVector,
     throw(ArgumentError("bootstrap must be :iid, :wild, or :block; got :$scheme"))
 end
 
-"""Jointly resample residuals and instruments via `_resample_residuals` on `hcat(U, Z)`."""
+"""Jointly resample residuals and instruments; applies DoF rescaling only to `U`."""
 function _resample_uz(U::AbstractMatrix{T}, Z::AbstractMatrix, scheme::Symbol, rng::AbstractRNG;
                       block_length::Int=0,
-                      wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+                      wild_dist::Symbol=:rademacher,
+                      k::Union{Integer,AbstractVector{<:Integer}}=0,
+                      center::Bool=true,
+                      dof_adjust::Bool=true) where {T<:AbstractFloat}
     size(Z, 1) == size(U, 1) || throw(ArgumentError(
         "instrument rows $(size(Z, 1)) must match residual sample $(size(U, 1))"))
-    UZb = _resample_residuals(hcat(U, Matrix{T}(Z)), scheme, rng;
-                              block_length=block_length, wild_dist=wild_dist)
+    Up = _bootstrap_residual_pool(U, k; center=center, dof_adjust=dof_adjust)
+    Zp = _bootstrap_residual_pool(Matrix{T}(Z), 0; center=center, dof_adjust=false)
+    UZb = _resample_residuals(hcat(Up, Zp), scheme, rng;
+                              block_length=block_length, wild_dist=wild_dist,
+                              k=0, center=false, dof_adjust=false)
     n = size(U, 2)
     UZb[:, 1:n], UZb[:, (n + 1):end]
 end
@@ -204,11 +288,16 @@ end
 """Resample `U` (and proxy instruments when `Z_eff !== nothing`); return `(U_boot, kwargs)`."""
 function _resample_for_method(U::AbstractMatrix{T}, Z_eff, scheme::Symbol, rng::AbstractRNG,
                               kwargs; block_length::Int=0,
-                              wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+                              wild_dist::Symbol=:rademacher,
+                              k::Union{Integer,AbstractVector{<:Integer}}=0,
+                              center::Bool=true,
+                              dof_adjust::Bool=true) where {T<:AbstractFloat}
     if Z_eff === nothing
-        return _resample_residuals(U, scheme, rng; block_length=block_length, wild_dist=wild_dist), kwargs
+        return _resample_residuals(U, scheme, rng; block_length=block_length, wild_dist=wild_dist,
+                                   k=k, center=center, dof_adjust=dof_adjust), kwargs
     end
-    U_boot, Z_boot = _resample_uz(U, Z_eff, scheme, rng; block_length=block_length, wild_dist=wild_dist)
+    U_boot, Z_boot = _resample_uz(U, Z_eff, scheme, rng; block_length=block_length, wild_dist=wild_dist,
+                                  k=k, center=center, dof_adjust=dof_adjust)
     kw = Dict{Symbol,Any}(pairs(kwargs))
     kw[:instruments] = Z_boot
     kw[:instrument] = Z_boot
@@ -256,9 +345,11 @@ up front and written to fixed slots, so the estimate does not depend on thread s
 """
 function _estimate_var_bias(model::VARModel{T}, reps::Int, scheme::Symbol, rng::AbstractRNG;
                             block_length::Int=0,
-                            wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+                            wild_dist::Symbol=:rademacher,
+                            dof_adjust::Bool=true) where {T<:AbstractFloat}
     n, p = nvars(model), model.p
     U, T_eff = model.U, size(model.U, 1)
+    U_pool = _bootstrap_residual_pool(U, ncoefs(model); center=true, dof_adjust=dof_adjust)
     Y_init = model.Y[1:p, :]
     acc = [zeros(T, size(model.B)) for _ in 1:reps]
     ok = fill(false, reps)
@@ -266,8 +357,9 @@ function _estimate_var_bias(model::VARModel{T}, reps::Int, scheme::Symbol, rng::
     _parallel_for(reps) do r
         local_rng = Random.Xoshiro(seeds[r])
         _suppress_warnings() do
-            U_boot = _resample_residuals(U, scheme, local_rng;
-                                         block_length=block_length, wild_dist=wild_dist)
+            U_boot = _resample_residuals(U_pool, scheme, local_rng;
+                                         block_length=block_length, wild_dist=wild_dist,
+                                         k=0, center=false, dof_adjust=false)
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
             m = estimate_var(Y_boot, p; check_stability=false)
             if size(m.B) == size(model.B) && all(isfinite, m.B)

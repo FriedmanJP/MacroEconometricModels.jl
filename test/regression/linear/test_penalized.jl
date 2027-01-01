@@ -322,6 +322,49 @@ end
     end
 
     # =========================================================================
+    # #1175: Ridge default lambda_min consistency & adaptive LASSO mixed scale
+    # =========================================================================
+    @testset "#1175: ridge large-n consistency & adaptive LASSO mixed-scale recovery" begin
+        rng = Xoshiro(117501)
+        n_lg = 2000
+        X_lg = randn(rng, n_lg, 2)
+        y_lg = 7.0 .+ 2.0 .* X_lg[:, 1] .- 1.5 .* X_lg[:, 2] .+ randn(rng, n_lg)
+        for sel in (:cv, :bic)
+            mr = estimate_ridge(y_lg, X_lg; select=sel, seed=117502)
+            # Old 1000× λ_max floor pinned λ_min ≈ 0.1 * max|Cov|, biasing β0 to ~15 and slopes to ~1.4/-1.1
+            @test isapprox(mr.beta0, 7.0; atol=0.35)
+            @test isapprox(mr.beta[1], 2.0; atol=0.10)
+            @test isapprox(mr.beta[2], -1.5; atol=0.10)
+        end
+        # Near-ridge α=0.01 must not suffer a 100× λ_min cliff (old cutoff α < 1e-2 biased β0 to ~8.18)
+        men = estimate_elastic_net(y_lg, X_lg; alpha=0.01, select=:bic)
+        @test isapprox(men.beta0, 7.0; atol=0.35)
+        @test isapprox(men.beta[1], 2.0; atol=0.10)
+        @test isapprox(men.beta[2], -1.5; atol=0.10)
+
+        # Verify adaptive LASSO with standardize=false stays scale-equivariant across 1e6 column ratio
+        rng = Xoshiro(117503)
+        n_ms = 400
+        z_ms = randn(rng, n_ms, 3)
+        scales_ms = [1e-4, 1e2, 1e-4]
+        X_ms = z_ms .* scales_ms'
+        beta_ms = [1e4, 1e-2, 0.0]
+        y_ms = 3.0 .+ X_ms * beta_ms .+ 0.25 .* randn(rng, n_ms)
+        ma_unstd = estimate_lasso(y_ms, X_ms; adaptive=true, standardize=false,
+                                  select=:bic, tol=1e-11)
+        @test isapprox(ma_unstd.beta0, 3.0; atol=0.15)
+        @test isapprox(ma_unstd.beta[1], 1e4; rtol=0.10)
+        @test isapprox(ma_unstd.beta[2], 1e-2; rtol=0.10)
+        @test abs(ma_unstd.beta[3]) < 1e3
+
+        # Adaptive weights are invariant under y -> 100y (up to 100^-γ scaling)
+        Xs_1, _, _, yc_1, _ = _standardize(X, y; standardize=true)
+        w1 = MacroEconometricModels._weights(Xs_1, yc_1, 1.0, true, 1.0)
+        w100 = MacroEconometricModels._weights(Xs_1, 100.0 .* yc_1, 1.0, true, 1.0)
+        @test isapprox(w100 .* 100.0, w1; rtol=1e-10)
+    end
+
+    # =========================================================================
     # Integer / mixed input coercion.
     # =========================================================================
     @testset "integer input coercion" begin

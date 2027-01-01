@@ -472,9 +472,9 @@ function _fhlz_fit_block_var(
     end
 
     tr_scale = max(tr(Γ_b[1]) / T(n_b), T(1e-10))
-    # Regularize the (n_b - q) rank-deficient subspace per excess lag so Bartlett-taper
-    # estimation error does not invert near-zero Toeplitz eigenvalues at higher p_c.
-    reg = max(T(8e-3), T(100) * eps(T)) * tr_scale
+    # Retain the 8e-3 finite-sample cushion for the (n_b - q) rank-deficient subspace under
+    # Bartlett-tapered autocovariances, while decaying as O(1/T) for T > 300 (#1173).
+    reg = max(min(T(8e-3), T(2.4) / T(T_obs)), T(100) * eps(T)) * tr_scale
     eig_floor = max(T(1e-12), T(10) * eps(T)) * tr_scale
     pen = lag_criterion === :bic ? log(T(T_obs)) : T(2)
     k_top = min(q, n_b)

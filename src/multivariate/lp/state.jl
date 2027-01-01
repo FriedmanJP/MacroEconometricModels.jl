@@ -208,7 +208,15 @@ function estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
     c_hi = T(quantile(state_var, 0.95))
 
     if method == :grid_search
-        gamma_grid = fix_gamma !== nothing ? T[T(fix_gamma)] : T.(range(0.5, 5.0, length=20))
+        gamma_grid = if fix_gamma !== nothing
+            T[T(fix_gamma)]
+        elseif s_z > eps(T)
+            g_grid_lo = max(g_lo, T(0.1) / s_z)
+            g_grid_hi = min(g_hi, T(10.0) / s_z)
+            exp.(range(log(g_grid_lo), log(g_grid_hi); length=20))
+        else
+            T.(range(T(0.5), T(5.0); length=20))
+        end
         c_grid = fix_c !== nothing ? T[T(fix_c)] : T.(quantile(state_var, range(0.1, 0.9, length=20)))
 
         best_gamma, best_c, best_ssr = first(gamma_grid), first(c_grid), T(Inf)
