@@ -80,7 +80,7 @@ Estimate Panel VAR(p) via GMM.
 - `steps::Symbol=:two_step`: `:one_step`, `:two_step`, or `:m_step` (iterated).
 - `system_instruments::Bool=false`: if `true`, use System GMM (Blundell and Bond 1998).
 - `system_constant::Bool=true`: include constant in the level equation under System GMM.
-- `min_lag_endo::Int=2`: minimum instrument lag for endogenous variables.
+- `min_lag_endo::Union{Int,Nothing}=nothing`: minimum instrument lag for endogenous variables (`nothing` defaults to `1` for `transformation=:fod` per Arellano–Bover 1995, and `2` for `transformation=:fd`).
 - `max_lag_endo::Int=99`: maximum instrument lag (`99` = all available).
 - `collapse::Bool=false`: collapse instruments to limit proliferation.
 - `pca_instruments::Bool=false`: apply PCA reduction to instruments.
@@ -104,7 +104,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                        steps::Symbol=:two_step,
                        system_instruments::Bool=false,
                        system_constant::Bool=true,
-                       min_lag_endo::Int=2,
+                       min_lag_endo::Union{Int,Nothing}=nothing,
                        max_lag_endo::Int=99,
                        collapse::Bool=false,
                        pca_instruments::Bool=false,
@@ -130,7 +130,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
                              steps::Symbol=:two_step,
                              system_instruments::Bool=false,
                              system_constant::Bool=true,
-                             min_lag_endo::Int=2,
+                             min_lag_endo::Union{Int,Nothing}=nothing,
                              max_lag_endo::Int=99,
                              collapse::Bool=false,
                              pca_instruments::Bool=false,
@@ -143,6 +143,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
     common_sample_skip < 0 && throw(ArgumentError("common_sample_skip must be non-negative, got $common_sample_skip"))
     transformation ∈ (:fd, :fod) || throw(ArgumentError("transformation must be :fd or :fod"))
     validate_option(steps, "steps", (:one_step, :two_step, :m_step))
+    min_lag_endo_eff = min_lag_endo === nothing ? (transformation === :fod ? 1 : 2) : Int(min_lag_endo)
+    min_lag_endo_eff >= 1 || throw(ArgumentError("min_lag_endo must be >= 1, got $min_lag_endo_eff"))
 
     # Resolve variable indices
     dep_names = something(dependent_vars, copy(d.varnames))
@@ -293,7 +295,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         # Missing lagged levels on calendar gaps become 0 (Holtz-Eakin, Newey & Rosen 1988).
         collapse_gmm = collapse || pca_instruments
         Z_fd_endo[g] = _build_instruments_fd(Y_g, p, m_dim;
-                                             min_lag=min_lag_endo, max_lag=max_lag_endo,
+                                             min_lag=min_lag_endo_eff, max_lag=max_lag_endo,
                                              collapse=collapse_gmm,
                                              transformation=transformation,
                                              skip_rows=common_sample_skip,
@@ -644,7 +646,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         m_dim, p, n_predet, n_exog,
         dep_names, predet_vars, exog_vars,
         method, transformation, steps, system_constant && system_instruments,
-        min_lag_endo, max_lag_endo, collapse, pca_instruments, pca_max_components,
+        min_lag_endo_eff, max_lag_endo, collapse, pca_instruments, pca_max_components,
         N, n_periods_max, total_obs,
         (min=min_obs, avg=avg_obs, max=max_obs),
         group_Z, group_resid_trans, W_final, n_inst,

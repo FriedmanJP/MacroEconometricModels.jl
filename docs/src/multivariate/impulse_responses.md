@@ -9,7 +9,7 @@ Impulse response functions trace the dynamic path of every endogenous variable f
 ir = irf(model::VARModel, horizon;
          method=:cholesky, ci_method=:none, n_boot=200, conf_level=0.68,
          stationary_only=false, bootstrap=:iid, block_length=0,
-         wild_dist=:rademacher, bias_correct=false, bias_reps=0,
+         wild_dist=:rademacher, dof_adjust=true, bias_correct=false, bias_reps=0,
          normalize=nothing, shock_size=nothing, max_draws=1000,
          set_inference=:none, shock_names=nothing,
          rng=Random.default_rng(), seed=nothing)
@@ -148,6 +148,7 @@ Permanent shocks shift cointegrated levels persistently toward new long-run equi
 | `bootstrap` | `Symbol` | `:iid` | Residual resampling scheme (`:iid`, `:wild`, or `:block`; upgraded to `:block` under `:proxy`). |
 | `block_length` | `Int` | `0` | Moving-block length when `bootstrap === :block` (`0` selects `ceil(T^(1/3))`). |
 | `wild_dist` | `Symbol` | `:rademacher` | Wild multiplier distribution (`:rademacher` or `:mammen`). |
+| `dof_adjust` | `Bool` | `true` | Center residuals and apply Stine (1987) `sqrt(T_fin / (T_fin - k))` degrees-of-freedom rescaling when resampling residuals (never applied to proxy instruments). |
 | `bias_correct` | `Bool` | `false` | Enable Kilian bootstrap-after-bootstrap small-sample bias correction (requires `ci_method=:bootstrap`). |
 | `bias_reps` | `Int` | `0` | Inner bootstrap replications for bias estimation (`0` reuses `n_boot`). |
 | `normalize` | `Union{Nothing,Symbol}` | `nothing` | Shock scale (`:unit_variance` default, or `:unit_effect` paired with `shock_size`). |

@@ -456,4 +456,115 @@ using MacroEconometricModels
         bn = bai_ng_q(sdfm_bn)
         @test bn isa BaiNgQResult && 0 <= bn.q_D1 <= bn.r
     end
+
+    @testset "#1173 StructuralDFM proxy first_stage_F & :fhlz bootstrap; #1169 :fglr Stine scaling" begin
+        # 1. #1173 #1: Under pure noise z ⊥ u with q = 3 and q = 5, mean(first_stage_F) ≈ 1.0 (NOT ≈ q)
+        for q_px in (3, 5)
+            F_null = Vector{Float64}(undef, 40)
+            let rng = Xoshiro(117300 + q_px)
+                A_px = 0.4 * Matrix{Float64}(I, q_px, q_px)
+                for rep in 1:40
+                    X_px = dgp_dynamic_factors(rng; A=A_px, N=16, T=120, idio_sd=0.25).X
+                    z_noise = randn(rng, 120)
+                    m_px = MacroEconometricModels._suppress_warnings(() -> estimate_structural_dfm(
+                        X_px, q_px; r=q_px, identification=:proxy,
+                        instrument=z_noise, normalize=(1, 1.0), p=1, H=6, standardize=false))
+                    F_null[rep] = m_px.first_stage_F
+                end
+            end
+            @test 0.5 <= mean(F_null) <= 1.8
+            @test count(>(10.0), F_null) <= 1
+        end
+
+        # Relevant instrument still yields strong first-stage F (> 20)
+        let rng = Xoshiro(117311)
+            # Make observable 1 load strongly on shock 1
+            Lambda_rel = 0.3 .* randn(rng, 16, 3)
+            Lambda_rel[1, :] .= [1.5, 0.0, 0.0]
+            X_rel = dgp_dynamic_factors(rng; A=0.4 * Matrix{Float64}(I, 3, 3), Lambda=Lambda_rel, N=16, T=160, idio_sd=0.2)
+            z_rel = X_rel.eps[:, 1] .+ 0.25 .* randn(rng, 160)
+            m_rel = estimate_structural_dfm(X_rel.X, 3; r=3, identification=:proxy,
+                instrument=z_rel, normalize=(1, 1.0), p=1, H=6, standardize=false)
+            @test m_rel.first_stage_F > 20.0
+        end
+
+        # Singular dynamic-factor case r = 4 > q = 2 must not throw DimensionMismatch in _sdfm_proxy_H
+        let rng = Xoshiro(117312)
+            T_rq, N_rq, q_rq, r_rq = 160, 18, 2, 4
+            u_rq = randn(rng, T_rq, q_rq)
+            L0_rq = 0.3 .* randn(rng, N_rq, q_rq)
+            L1_rq = 0.3 .* randn(rng, N_rq, q_rq)
+            L0_rq[1, :] .= [1.5, 0.0]
+            X_rq = u_rq * L0_rq'
+            X_rq[2:end, :] .+= u_rq[1:(end - 1), :] * L1_rq'
+            X_rq .+= 0.2 .* randn(rng, T_rq, N_rq)
+            z_rq = u_rq[:, 1] .+ 0.25 .* randn(rng, T_rq)
+            m_rq = estimate_structural_dfm(X_rq, q_rq; r=r_rq, identification=:proxy,
+                instrument=z_rq, normalize=(1, 1.0), p=1, H=6, standardize=false)
+            @test m_rq.first_stage_F > 20.0
+            @test isapprox(irf(m_rq, 1).values[1, 1, 1], 1.0; atol=1e-10)
+        end
+
+        # 2. #1169: :fglr bootstrap uses Stine k = 1 + r * p on factor VAR residuals
+        let rng = Xoshiro(116906)
+            X_fg = dgp_dynamic_factors(rng; A=[0.4 0.1; 0.0 0.35], N=12, T=45, idio_sd=0.25).X
+            sdfm_fg = estimate_structural_dfm(X_fg, 2; r=2, p=2, H=6, identification=:cholesky, standardize=false)
+            ir_fg_b = irf(sdfm_fg, 6; ci_method=:bootstrap, n_boot=160, bootstrap=:iid, seed=42)
+            pt_fg = irf(sdfm_fg, 6).values
+            @test all(ir_fg_b.ci_lower[1, :, :] .<= ir_fg_b.ci_upper[1, :, :])
+            # Verify normalized bootstrap residual pool matches k = 1 + r * p = 5
+            k_fg = ncoefs(sdfm_fg.factor_var)
+            T_fg = size(sdfm_fg.factor_var.U, 1)
+            @test k_fg == 5
+            U_raw_c = sdfm_fg.factor_var.U .- mean(sdfm_fg.factor_var.U; dims=1)
+            U_pool = MacroEconometricModels._bootstrap_residual_pool(sdfm_fg.factor_var.U, k_fg; center=true, dof_adjust=true)
+            @test isapprox(sum(abs2, U_pool) / sum(abs2, U_raw_c), T_fg / (T_fg - k_fg); rtol=1e-12)
+            # Impact diagonals sit cleanly inside 68% bootstrap bands (not systematically shrunk below point)
+            mid_11 = 0.5 * (ir_fg_b.ci_lower[1, 1, 1] + ir_fg_b.ci_upper[1, 1, 1])
+            @test abs(mid_11 - pt_fg[1, 1, 1]) / max(abs(pt_fg[1, 1, 1]), 1e-6) < 0.12
+        end
+
+        # 3. #1173 #3: :fhlz bootstrap skips spurious VAR(1) on whitened innovations & :proxy works
+        let rng = Xoshiro(117313)
+            d_fz = dgp_infinite_gdfm(rng; T=60, N=12, q=2, n_permanent=0, a_coef=0.4, signal_share=0.8)
+            sdfm_fz = estimate_structural_dfm(d_fz.X, 2; method=:fhlz, identification=:cholesky,
+                p_max=2, n_perm=8, H=8, seed=1173)
+            ir_fz_pt = irf(sdfm_fz, 8).values
+            ir_fz_b = irf(sdfm_fz, 8; ci_method=:bootstrap, n_boot=250, bootstrap=:iid, seed=1173)
+            # Without spurious VAR(1) (T_eff-q-2)/(T_eff-1) shrinkage, h=0 midpoint matches point cleanly
+            mid_fz = 0.5 * (ir_fz_b.ci_lower[1, 1, 1] + ir_fz_b.ci_upper[1, 1, 1])
+            @test isapprox(mid_fz / ir_fz_pt[1, 1, 1], 1.0; atol=0.04)
+
+            # :fhlz :proxy bootstrap routes through minimal VARModel without error
+            z_fz = d_fz.innovations[:, 1] .+ 0.3 .* randn(rng, 60)
+            sdfm_fz_px = estimate_structural_dfm(d_fz.X, 2; method=:fhlz, identification=:proxy,
+                instrument=z_fz, normalize=(1, 1.0), p_max=2, n_perm=8, H=6, seed=1174)
+            ir_fz_px = irf(sdfm_fz_px, 6; ci_method=:bootstrap, n_boot=40, bootstrap=:iid, seed=1174)
+            @test isapprox(ir_fz_px.ci_lower[1, 1, 1], 1.0; atol=1e-10)
+            @test isapprox(ir_fz_px.ci_upper[1, 1, 1], 1.0; atol=1e-10)
+
+            # Unclamped _forecast_sdfm_fhlz: construct skewed zero-mean shocks with tight conf_level=0.01
+            # so sample quantiles (0.495/0.505) can genuinely lie strictly on one side of F_fc = 0
+            T_eff_fz = size(sdfm_fz.factor_var.U, 1)
+            n_hi = max(1, div(T_eff_fz, 10))
+            u_sk = vcat(fill(3.0, n_hi), fill(-3.0 * n_hi / (T_eff_fz - n_hi), T_eff_fz - n_hi))
+            sh_sk = hcat(u_sk, -u_sk)
+            p_sk = sdfm_fz.p_var
+            Y_sk = vcat(zeros(p_sk, 2), sh_sk)
+            fv_sk = MacroEconometricModels.VARModel(Y_sk, p_sk, zeros(1 + 2 * p_sk, 2), sh_sk,
+                Matrix{Float64}(I, 2, 2), 0.0, 0.0, 0.0, sdfm_fz.factor_var.varnames, nothing)
+            sdfm_sk = MacroEconometricModels.StructuralDFM{Float64}(
+                sdfm_fz.gdfm, fv_sk, sdfm_fz.B0, sdfm_fz.Q, sdfm_fz.identification,
+                sdfm_fz.structural_irf, sdfm_fz.loadings_td, sdfm_fz.p_var,
+                sdfm_fz.shock_names, sdfm_fz.varnames, sdfm_fz.K, sdfm_fz.r,
+                sdfm_fz.method, sdfm_fz.static_factors, sdfm_fz.loadings_static,
+                sdfm_fz.shock_variance_share, sdfm_fz.units, sdfm_fz.identified_set,
+                sdfm_fz.acceptance_rate, sdfm_fz.id_order, sdfm_fz.lag_criterion,
+                sdfm_fz.max_eigenvalue_modulus, sdfm_fz.instrument, sdfm_fz.first_stage_F,
+                sdfm_fz.dates, sdfm_fz.manifest)
+            fc_sk = forecast(sdfm_sk, 2; ci_method=:bootstrap, n_boot=400, conf_level=0.01, seed=1175)
+            # Without clamping, skewed zero-mean shocks yield median < 0, so factors_upper < factors (= 0)
+            @test any(fc_sk.factors_upper .< fc_sk.factors)
+        end
+    end
 end

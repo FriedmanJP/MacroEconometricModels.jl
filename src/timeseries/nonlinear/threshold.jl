@@ -785,10 +785,12 @@ end
 Multi-step bootstrap-simulation forecast of a SETAR [`ThresholdModel`](@ref).
 
 Iterates the fitted piecewise-linear model forward `h` steps, resampling
-residuals **within the realised regime** at each step, over `n_sim` simulated
-paths. Returns a [`ThresholdForecast`](@ref) with the mean path, per-horizon
-standard deviations, and central `conf_level` percentile bands (default 68%). Only SETAR models are
-supported (a generic threshold model would require future exogenous `X`/`q`).
+centered, Stine (1987) degrees-of-freedom-rescaled residuals
+(`√(n_r / (n_r - k))`) **within the realised regime** at each step, over `n_sim`
+simulated paths. Returns a [`ThresholdForecast`](@ref) with the mean path,
+per-horizon standard deviations, and central `conf_level` percentile bands
+(default 68%). Only SETAR models are supported (a generic threshold model would
+require future exogenous `X`/`q`).
 """
 function forecast(m::ThresholdModel{T}, h::Int; n_sim::Int=1000,
                   conf_level::Real=DEFAULT_CI_MACRO,
@@ -810,10 +812,14 @@ function forecast(m::ThresholdModel{T}, h::Int; n_sim::Int=1000,
     length(hist0) >= max(p, d) || throw(ArgumentError(
         "SETAR model lacks sufficient history ($(length(hist0)) obs) for p=$p, d=$d."))
 
-    reg1_resid = m.residuals[m.regime]
-    reg2_resid = m.residuals[.!m.regime]
-    isempty(reg1_resid) && (reg1_resid = m.residuals)
-    isempty(reg2_resid) && (reg2_resid = m.residuals)
+    raw_reg1 = m.residuals[m.regime]
+    raw_reg2 = m.residuals[.!m.regime]
+    reg1_resid = isempty(raw_reg1) ?
+        _bootstrap_residual_pool(m.residuals, 2 * m.k; center=true, dof_adjust=true) :
+        _bootstrap_residual_pool(raw_reg1, m.k; center=true, dof_adjust=true)
+    reg2_resid = isempty(raw_reg2) ?
+        _bootstrap_residual_pool(m.residuals, 2 * m.k; center=true, dof_adjust=true) :
+        _bootstrap_residual_pool(raw_reg2, m.k; center=true, dof_adjust=true)
 
     paths = Matrix{T}(undef, n_sim, h)
     path_seeds = rand(rng, UInt64, n_sim)

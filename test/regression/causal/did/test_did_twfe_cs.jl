@@ -713,10 +713,10 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         did_cs = estimate_did(mp, :lemp, :first_treat; method=:callaway_santanna, conf_level=0.90)
         ci90 = confint(did_cs; level=0.90)
         ci95 = confint(did_cs; level=0.95)
-        @test ci90 == hcat(did_cs.ci_lower, did_cs.ci_upper)
+        @test isequal(ci90, hcat(did_cs.ci_lower, did_cs.ci_upper))
         w90 = ci90[:, 2] .- ci90[:, 1]
         w95 = ci95[:, 2] .- ci95[:, 1]
-        pos = w90 .> 0
+        pos = isfinite.(w90) .& (w90 .> 0)
         @test all(w95[pos] .> w90[pos])
         z95 = quantile(Normal(), 0.975)
         @test all(w95[pos] .>= 2.0 .* z95 .* did_cs.se[pos] .- 1e-12)

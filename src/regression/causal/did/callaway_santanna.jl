@@ -368,9 +368,12 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
         end
     end
 
-    # Aggregate to event-time, accumulating the weighted per-unit influence into Φ.
-    reference_period = -1
-    event_times_all = collect(-leads:horizon)
+    # Aggregate to event-time respecting panel cadence dt (matches twfe.jl / sun_abraham.jl / bjs.jl),
+    # accumulating the weighted per-unit influence into Φ.
+    grid_vals = sort(unique(vcat(all_times, cohorts)))
+    dt = _panel_time_step(grid_vals)
+    reference_period = -dt
+    event_times_all = collect((-leads * dt):dt:(horizon * dt))
     n_evt = length(event_times_all)
     att_agg = zeros(T, n_evt)
     has_est = falses(n_evt)
@@ -427,9 +430,18 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
         @warn "Callaway-Sant'Anna variance uses unit-level (cross-sectional) influence-function " *
               "clustering; cluster=:$cluster is treated as unit-level."
     end
+    # Mark unobserved horizons as omitted with NaN ATT/SE/CIs (preserving ref=-dt under :universal).
+    omitted_evt = Bool[!has_est[ei] && !(base_period == :universal && event_times_all[ei] == reference_period)
+                       for ei in 1:n_evt]
     att_vcov = Phi' * Phi
     att_vcov = (att_vcov .+ att_vcov') ./ 2               # symmetrize FP asymmetry
     se_agg = sqrt.(max.(diag(att_vcov), zero(T)))
+    for ei in 1:n_evt
+        if omitted_evt[ei]
+            att_agg[ei] = T(NaN)
+            se_agg[ei] = T(NaN)
+        end
+    end
 
     # Simultaneous uniform confidence bands via Mammen (1993) multiplier bootstrap
     # over all active event-time horizons (Callaway & Sant'Anna 2021, §4.2, Algorithm 1).
@@ -494,5 +506,5 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                  :callaway_santanna,
                  pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, base_period;
-                 depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
 end

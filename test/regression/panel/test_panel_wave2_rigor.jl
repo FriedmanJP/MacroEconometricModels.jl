@@ -426,4 +426,41 @@ using MacroEconometricModels
             @test occursin("LR χ²", sprint(show, m_mle))
         end
     end
+
+    # =========================================================================
+    # #1177: RE Step 1 prunes time-invariant columns (unbiased sigma_e^2, 0 warnings)
+    # =========================================================================
+    @testset "#1177: RE with time-invariant regressors has unbiased sigma_e^2 and zero warnings" begin
+        rng = Xoshiro(117701)
+        N_re, T_re, R_re = 30, 2, 100
+        gid_re = repeat(1:N_re, inner=T_re)
+        tid_re = repeat(1:T_re, N_re)
+        se2_re = Vector{Float64}(undef, R_re)
+        se2_fe = Vector{Float64}(undef, R_re)
+        xvars = [:x_tv, :z1, :z2, :z3, :z4, :z5]
+        for r in 1:R_re
+            x_tv = randn(rng, N_re * T_re)
+            Z_ti = repeat(randn(rng, N_re, 5), inner=(T_re, 1))
+            a_i = repeat(randn(rng, N_re), inner=T_re)
+            y_r = 2.0 .+ a_i .+ 1.5 .* x_tv .+ Z_ti * [0.5, -0.3, 0.2, 0.4, -0.1] .+ randn(rng, N_re * T_re)
+            df_r = DataFrame(id=gid_re, t=tid_re, y=y_r, x_tv=x_tv,
+                             z1=Z_ti[:, 1], z2=Z_ti[:, 2], z3=Z_ti[:, 3],
+                             z4=Z_ti[:, 4], z5=Z_ti[:, 5])
+            pd_r = xtset(df_r, :id, :t)
+            m_re = @test_logs min_level=Test.Logging.Warn estimate_panel_reg(pd_r, :y, xvars; model=:re)
+            m_fe = estimate_panel_reg(pd_r, :y, [:x_tv]; model=:fe)
+            se2_re[r] = m_re.sigma_e^2
+            se2_fe[r] = m_fe.sigma_e^2
+            @test isapprox(se2_re[r], se2_fe[r]; rtol=1e-10)
+        end
+        # Exact identity: RE Step 1 sigma_e^2 == FE sigma_e^2 on TV columns (old code biased +20.8%)
+        @test abs(mean(se2_re) - 1.0) < 0.12
+
+        # All-time-invariant corner (k_tv == 0) runs without singular warning & uses dof = n - N
+        Z_only = repeat(randn(rng, N_re, 2), inner=(T_re, 1))
+        y_ti = 1.0 .+ repeat(randn(rng, N_re), inner=T_re) .+ Z_only * [0.8, -0.5] .+ randn(rng, N_re * T_re)
+        pd_ti = xtset(DataFrame(id=gid_re, t=tid_re, y=y_ti, z1=Z_only[:, 1], z2=Z_only[:, 2]), :id, :t)
+        m_ti = @test_logs min_level=Test.Logging.Warn estimate_panel_reg(pd_ti, :y, [:z1, :z2]; model=:re)
+        @test isfinite(m_ti.sigma_e) && m_ti.sigma_e > 0.0
+    end
 end

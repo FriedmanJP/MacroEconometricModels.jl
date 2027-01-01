@@ -543,7 +543,8 @@ end
 Multi-step bootstrap-simulation forecast of a fitted [`STARModel`](@ref).
 
 Iterates the smooth-transition recursion forward `h` steps over `n_sim` simulated
-paths, drawing residuals with replacement from the fitted residuals at each step.
+paths, drawing residuals with replacement from the centered, Stine (1987)
+degrees-of-freedom-rescaled fitted residuals (`√(n / (n - npar))`) at each step.
 Only self-exciting models (`sₜ = y_{t-d}`) are supported; a model fit with an
 external transition variable would require its future path. Returns a
 [`STARForecast`](@ref) with the mean path, per-horizon standard deviations, and
@@ -568,7 +569,8 @@ function forecast(m::STARModel{T}, h::Int; n_sim::Int=1000,
     end
     length(hist0) >= max(p, d) || throw(ArgumentError(
         "STAR model lacks sufficient history ($(length(hist0)) obs) for p=$p, d=$d."))
-    resids = m.residuals
+    npar = 2 * m.k + 1 + length(m.c)
+    resids = _bootstrap_residual_pool(m.residuals, npar; center=true, dof_adjust=true)
 
     paths = Matrix{T}(undef, n_sim, h)
     path_seeds = rand(rng, UInt64, n_sim)

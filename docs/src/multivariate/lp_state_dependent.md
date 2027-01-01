@@ -115,7 +115,7 @@ report(st_med.state)
 | `cov_type` | `Symbol` | `:newey_west` | Covariance estimator: `:newey_west`, `:white`, or `:driscoll_kraay`. |
 | `bandwidth` | `Int` | `0` | Fixed HAC lag truncation (`0` selects horizon-aware `max(optimal_bandwidth_andrews, h + 1)`). |
 | `varnames` | `Vector{String}` | `["y$i" for i in 1:size(Y, 2)]` | Variable names attached to reporting tables and plots. |
-| `method` | `Symbol` | `:nlls` | Estimation method in `estimate_transition_params` (`:nlls`). |
+| `method` | `Symbol` | `:nlls` | Estimation method in `estimate_transition_params` (`:nlls` or scale-invariant `:grid_search`). |
 | `gamma_init` | `Real` | `1.5` | Starting curvature for NLLS optimization in `estimate_transition_params`. |
 | `c_init` | `Union{Real,Symbol}` | `:median` | Starting threshold (`:median`, `:mean`, or scalar) for NLLS optimization. |
 | `regime` | `Symbol` | `:both` | Regime selector in `irf(::StateLPModel)`: `:both`, `:expansion`, `:recession`, or `:difference`. |

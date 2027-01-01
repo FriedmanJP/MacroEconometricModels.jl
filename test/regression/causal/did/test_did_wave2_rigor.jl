@@ -426,6 +426,125 @@ using MacroEconometricModels
     end
 
     # =========================================================================
+    # #1176: Biennial (dt=2) SA/CS/BJS/TWFE, CS out-of-support NaN, & rolling-window FE
+    # =========================================================================
+    @testset "#1176: biennial dt=2 grid, CS omitted horizons & rolling-window TWFE/SA" begin
+        # 1. Biennial (dt=2) matches unit-step across TWFE, Sun-Abraham, CS, and BJS
+        rng = Xoshiro(117601)
+        pd_u = _make_staggered_panel(; rng=rng, n_ctrl=30, cohort_sizes=[25, 25],
+                                     cohort_starts=[3, 5], cohort_effects=[3.0, 3.0],
+                                     n_periods=6, time_step=1, time_origin=1,
+                                     sigma_u=0.5, sigma_t=0.4, sigma_e=0.3)
+        rng = Xoshiro(117601)
+        pd_b = _make_staggered_panel(; rng=rng, n_ctrl=30, cohort_sizes=[25, 25],
+                                     cohort_starts=[3, 5], cohort_effects=[3.0, 3.0],
+                                     n_periods=6, time_step=2, time_origin=2000,
+                                     sigma_u=0.5, sigma_t=0.4, sigma_e=0.3)
+        for meth in (:twfe, :sun_abraham, :callaway_santanna, :bjs)
+            kw = meth == :callaway_santanna ? (; base_period=:universal, seed=42) : (;)
+            ru = estimate_did(pd_u, :y, :treat; method=meth, leads=2, horizon=2, kw...)
+            rb = estimate_did(pd_b, :y, :treat; method=meth, leads=2, horizon=2, kw...)
+            @test rb.reference_period == -2
+            @test rb.event_times == [-4, -2, 0, 2, 4]
+            @test ru.event_times == [-2, -1, 0, 1, 2]
+            @test isapprox(rb.att, ru.att; atol=1e-10, nans=true)
+            @test isapprox(rb.se, ru.se; atol=1e-10, nans=true)
+            @test rb.omitted == ru.omitted
+            @test isapprox(rb.overall_att, 3.0; atol=0.15)
+        end
+
+        # 2. CS unobserved horizons return NaN ATT/SE/CI and omitted=true (both :universal & :varying)
+        rng = Xoshiro(117602)
+        pd_cs = _make_staggered_panel(; rng=rng, n_ctrl=25, cohort_sizes=[25],
+                                      cohort_starts=[4], cohort_effects=[3.0],
+                                      n_periods=6, time_step=1, time_origin=1, sigma_e=0.3)
+        cs_u = estimate_did(pd_cs, :y, :treat; method=:callaway_santanna,
+                            leads=3, horizon=4, base_period=:universal, seed=11)
+        for e_miss in (3, 4)
+            ei = findfirst(==(e_miss), cs_u.event_times)
+            @test cs_u.omitted[ei]
+            @test isnan(cs_u.att[ei])
+            @test isnan(cs_u.se[ei])
+            @test isnan(cs_u.ci_lower[ei])
+            @test isnan(cs_u.ci_upper[ei])
+        end
+        ei_ref = findfirst(==(-1), cs_u.event_times)
+        @test !cs_u.omitted[ei_ref]
+        @test cs_u.att[ei_ref] == 0.0
+        @test isapprox(cs_u.overall_att, 3.0; atol=0.2)
+
+        cs_v = estimate_did(pd_cs, :y, :treat; method=:callaway_santanna,
+                            leads=3, horizon=4, base_period=:varying, seed=11)
+        for e_miss in (-3, 3, 4)
+            ei = findfirst(==(e_miss), cs_v.event_times)
+            @test cs_v.omitted[ei]
+            @test isnan(cs_v.att[ei])
+            @test isnan(cs_v.se[ei])
+        end
+
+        # 3. Weakly connected 3-period rolling-window unbalanced panel with strong linear trend 5t:
+        #    Irons-Tuck accelerated _double_demean matches dense dummy-variable OLS to < 1e-6.
+        rng = Xoshiro(117603)
+        N_rw, T_rw = 180, 40
+        gid_rw = Int[]; tid_rw = Int[]; y_rw = Float64[]; g_rw = Float64[]
+        for i in 1:N_rw
+            t0 = 1 + div((i - 1) * (T_rw - 3), N_rw - 1)
+            gi = isodd(i) ? (t0 + 2) : 0
+            ai = randn(rng)
+            for t in t0:(t0 + 2)
+                push!(gid_rw, i)
+                push!(tid_rw, t)
+                push!(g_rw, Float64(gi))
+                push!(y_rw, ai + 5.0 * t + (gi > 0 && t >= gi ? 2.0 : 0.0) + 0.1 * randn(rng))
+            end
+        end
+        pd_rw = xtset(DataFrame(id=gid_rw, t=tid_rw, y=y_rw, g=g_rw), :id, :t)
+        n_rw = length(y_rw)
+        u_t = sort(unique(tid_rw))
+        Du = zeros(n_rw, N_rw); Dt = zeros(n_rw, length(u_t) - 1)
+        D_ev = zeros(n_rw, 2)
+        for row in 1:n_rw
+            Du[row, gid_rw[row]] = 1.0
+            tid_rw[row] > u_t[1] && (Dt[row, tid_rw[row] - u_t[1]] = 1.0)
+            if g_rw[row] > 0
+                ev = tid_rw[row] - Int(g_rw[row])
+                ev == -2 && (D_ev[row, 1] = 1.0)
+                ev == 0 && (D_ev[row, 2] = 1.0)
+            end
+        end
+        beta_dum = (hcat(D_ev, Du, Dt) \ y_rw)[1:2]
+        r_tw_rw = estimate_did(pd_rw, :y, :g; method=:twfe, leads=2, horizon=0)
+        @test isapprox(r_tw_rw.att[findfirst(==(-2), r_tw_rw.event_times)], beta_dum[1]; atol=1e-6)
+        @test isapprox(r_tw_rw.att[findfirst(==(0), r_tw_rw.event_times)], beta_dum[2]; atol=1e-6)
+        @test isapprox(r_tw_rw.overall_att, 2.0; atol=0.15)
+
+        r_sa_rw = estimate_did(pd_rw, :y, :g; method=:sun_abraham, leads=2, horizon=0)
+        # Single relative-period shift per treated unit -> exact cohort-weighted dense dummy OLS
+        cohs_rw = sort(unique(Int(g) for g in g_rw if g > 0))
+        D_sa = zeros(n_rw, 2 * length(cohs_rw))
+        cnt_sa = zeros(Int, length(cohs_rw), 2)
+        for row in 1:n_rw
+            gi = Int(g_rw[row])
+            gi == 0 && continue
+            ci = findfirst(==(gi), cohs_rw)
+            ev = tid_rw[row] - gi
+            if ev == -2
+                D_sa[row, 2 * ci - 1] = 1.0; cnt_sa[ci, 1] += 1
+            elseif ev == 0
+                D_sa[row, 2 * ci] = 1.0; cnt_sa[ci, 2] += 1
+            end
+        end
+        keep_sa = [j for j in 1:size(D_sa, 2) if any(!iszero, @view D_sa[:, j])]
+        b_sa_dum = (hcat(D_sa[:, keep_sa], Du, Dt) \ y_rw)[1:length(keep_sa)]
+        b_full = zeros(2 * length(cohs_rw)); b_full[keep_sa] .= b_sa_dum
+        sa_ref_m2 = sum(cnt_sa[ci, 1] * b_full[2 * ci - 1] for ci in eachindex(cohs_rw)) / sum(cnt_sa[:, 1])
+        sa_ref_0  = sum(cnt_sa[ci, 2] * b_full[2 * ci]     for ci in eachindex(cohs_rw)) / sum(cnt_sa[:, 2])
+        @test isapprox(r_sa_rw.att[findfirst(==(-2), r_sa_rw.event_times)], sa_ref_m2; atol=1e-6)
+        @test isapprox(r_sa_rw.att[findfirst(==(0), r_sa_rw.event_times)], sa_ref_0; atol=1e-6)
+        @test isapprox(r_sa_rw.overall_att, 2.0; atol=0.15)
+    end
+
+    # =========================================================================
     # G5: RDD underdetermined sides & fuzzy zero conventional first stage
     # =========================================================================
     @testset "G5: RDD underdetermined side & fuzzy zero first-stage guards" begin

@@ -220,3 +220,95 @@ const MEM = MacroEconometricModels
     @test MEM._re_loggamma(3.0f0, 2.0f0) isa Float32
     @test isapprox(MEM._re_loggamma(big(3.0), big(2.0)), big(MEM._re_loggamma(3.0, 2.0)); atol=1e-12)
 end
+
+@testset "#1172 FastICA & JADE estimating-equation sandwich SE calibration" begin
+    B0_cal = [1.0 0.55; -0.45 0.9]
+    A_cal = 0.3 * Matrix{Float64}(I, 2, 2)
+    T_cal, R_cal = 600, 60
+
+    b_fi_def = zeros(R_cal, 2, 2)
+    se_fi_def = zeros(R_cal, 2, 2)
+    b_fi_sym = zeros(R_cal, 2, 2)
+    se_fi_sym = zeros(R_cal, 2, 2)
+    b_jade = zeros(R_cal, 2, 2)
+    se_jade = zeros(R_cal, 2, 2)
+
+    for rep in 1:R_cal
+        rng = Xoshiro(117200 + rep)
+        e1 = rand(rng, TDist(5.0), T_cal) .* sqrt(3.0 / 5.0)
+        e2 = (rand(rng, Gamma(4.0, 0.5), T_cal) .- 2.0)
+        U_cal = hcat(e1, e2) * B0_cal'
+        Y_cal = zeros(T_cal, 2)
+        for t in 2:T_cal
+            Y_cal[t, :] = A_cal * Y_cal[t - 1, :] .+ U_cal[t, :]
+        end
+        m_cal = estimate_var(Y_cal, 1)
+        r_def = label_shocks(identify_fastica(m_cal; approach=:deflation, seed=117200 + rep);
+                             by=:reference, B_ref=B0_cal)
+        r_sym = label_shocks(identify_fastica(m_cal; approach=:symmetric, seed=117200 + rep);
+                             by=:reference, B_ref=B0_cal)
+        r_jd = label_shocks(identify_jade(m_cal); by=:reference, B_ref=B0_cal)
+        b_fi_def[rep, :, :] = r_def.B0
+        se_fi_def[rep, :, :] = r_def.se
+        b_fi_sym[rep, :, :] = r_sym.B0
+        se_fi_sym[rep, :, :] = r_sym.se
+        b_jade[rep, :, :] = r_jd.B0
+        se_jade[rep, :, :] = r_jd.se
+    end
+
+    for (b_arr, se_arr) in ((b_fi_def, se_fi_def), (b_fi_sym, se_fi_sym), (b_jade, se_jade))
+        emp_sd = dropdims(std(b_arr; dims=1); dims=1)
+        mean_se = dropdims(mean(se_arr; dims=1); dims=1)
+        ratio = mean_se ./ emp_sd
+        # Previously 0.37-0.57 (FastICA) and 0.49-0.74 (JADE) under tanh GMM bound
+        @test all(isfinite, ratio)
+        @test 0.65 <= median(ratio) <= 1.50
+        @test all(r -> 0.55 <= r <= 1.80, ratio)
+    end
+
+    # Scale equivariance: scaling Y by 10 scales FastICA/JADE SEs by 10
+    rng = Xoshiro(117299)
+    e_sc = hcat(rand(rng, TDist(5.0), 400) .* sqrt(3.0 / 5.0),
+                rand(rng, Gamma(4.0, 0.5), 400) .- 2.0)
+    U_sc = e_sc * B0_cal'
+    Y_sc = zeros(400, 2)
+    for t in 2:400
+        Y_sc[t, :] = A_cal * Y_sc[t - 1, :] .+ U_sc[t, :]
+    end
+    m1 = estimate_var(Y_sc, 1)
+    m10 = estimate_var(10.0 .* Y_sc, 1)
+    r_j1 = identify_jade(m1)
+    r_j10 = identify_jade(m10)
+    @test r_j10.se ≈ 10.0 .* r_j1.se rtol = 1e-4
+    r_f1 = identify_fastica(m1; approach=:symmetric, seed=117299)
+    r_f10 = identify_fastica(m10; approach=:symmetric, seed=117299)
+    @test r_f10.se ≈ 10.0 .* r_f1.se rtol = 1e-3
+    @test r_f1.vcov ≈ r_f1.vcov' atol = 1e-12
+    @test minimum(eigvals(Symmetric(r_f1.vcov))) >= -1e-12
+
+    # Mixed super-Gaussian (t_5) + sub-Gaussian (Uniform) symmetric FastICA SE calibration
+    T_mix, R_mix = 800, 80
+    b_mix = zeros(R_mix, 2, 2)
+    se_mix = zeros(R_mix, 2, 2)
+    for rep in 1:R_mix
+        rng = Xoshiro(1172500 + rep)
+        e1 = rand(rng, TDist(5.0), T_mix) .* sqrt(3.0 / 5.0)
+        e2 = (rand(rng, T_mix) .- 0.5) .* sqrt(12.0)
+        U_m = hcat(e1, e2) * B0_cal'
+        Y_m = zeros(T_mix, 2)
+        for t in 2:T_mix
+            Y_m[t, :] = A_cal * Y_m[t - 1, :] .+ U_m[t, :]
+        end
+        m_m = estimate_var(Y_m, 1)
+        r_m = label_shocks(identify_fastica(m_m; approach=:symmetric, seed=1172500 + rep);
+                           by=:reference, B_ref=B0_cal)
+        b_mix[rep, :, :] = r_m.B0
+        se_mix[rep, :, :] = r_m.se
+    end
+    emp_sd_m = dropdims(std(b_mix; dims=1); dims=1)
+    mean_se_m = dropdims(mean(se_mix; dims=1); dims=1)
+    ratio_m = mean_se_m ./ emp_sd_m
+    @test all(isfinite, ratio_m)
+    @test 0.75 <= median(ratio_m) <= 1.35
+    @test all(r -> 0.65 <= r <= 1.50, ratio_m)
+end

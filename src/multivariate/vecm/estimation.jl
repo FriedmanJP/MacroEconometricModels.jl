@@ -577,7 +577,7 @@ function _estimate_vecm_engle_granger(
 
     has_coint_const = case ∈ (2, 3, 4, 5)
     has_unr_const = case ∈ (3, 4, 5)
-    has_coint_trend = case == 4
+    has_coint_trend = case ∈ (4, 5)
     has_unr_trend = case == 5
 
     # Step 1: Static OLS cointegrating regression (Y₁ on Y₂,...,Yₙ)
@@ -652,7 +652,7 @@ function _estimate_vecm_engle_granger(
     mu = mu_step2 .- vec(alpha) .* (c0 + tau0 * T(p - 1))
     has_unr_const && (col += 1)
     trend_vec = if has_unr_trend
-        vec(B_full[col, :])
+        vec(B_full[col, :]) .- vec(alpha) .* tau0
     elseif has_coint_trend
         -vec(alpha) .* tau0
     else

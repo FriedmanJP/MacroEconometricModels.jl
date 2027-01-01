@@ -398,9 +398,10 @@ function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
     n_id = 0
     n_ok = 0
     Y_init = model.Y[1:p, :]
+    U_pool = _bootstrap_residual_pool(model.U, ncoefs(model); center=true, dof_adjust=true)
     for _ in 1:n_boot
         try
-            U_boot = _resample_residuals(model.U, :iid, rng)
+            U_boot = _resample_residuals(U_pool, :iid, rng; k=0, center=false, dof_adjust=false)
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
             m_star = estimate_var(Y_boot, p; check_stability=false)
             boot = _identify_for_method(m_star, method; rng=rng,

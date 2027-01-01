@@ -180,4 +180,47 @@ using Statistics
                            eachindex(f_raw.proportions))
         @test inside_raw >= Int(floor(0.95 * length(f_raw.proportions)))
     end
+
+    @testset "6. #1174 LP-FEVD :lp_b h+2 DoF residual variance & _simulate_from_var DoF" begin
+        # Exact Pillar 1 identity: sum(abs2, vtilde) / (T_lp - h - 2) vs biased var(vtilde)
+        let rng = Xoshiro(117402)
+            T_lp, h_t, t_start = 25, 10, 2
+            shock = randn(rng, T_lp + h_t + 3)
+            f_hat = randn(rng, T_lp)
+            Z = hcat(ones(T_lp), [shock[t_start + i - 1 + h_t - j] for i in 1:T_lp, j in 0:h_t])
+            vtilde = f_hat - Z * (Z \ f_hat)
+            exact_dof_var = sum(abs2, vtilde) / (T_lp - h_t - 2)
+            got_var = M._r2_residual_variance(f_hat, shock, t_start, h_t)
+            @test isapprox(got_var, exact_dof_var; atol=1e-12)
+            @test got_var > 1.5 * var(vtilde)
+        end
+
+        # Pillar 4 finite-sample bias check: bivariate VAR(1), T = 70, H = 12, R = 40
+        A_b = [0.6 0.0; 0.5 0.5]
+        B0_b = [1.0 0.0; 0.4 0.9]
+        true_h12 = true_var_fevd(A_b, B0_b, 13)[13, 2, 1]
+        vals_h12 = let rng = Xoshiro(117403)
+            [begin
+                Y_r = dgp_var(rng; A=A_b, B0=B0_b, T=70).Y
+                slp_r = estimate_structural_lp(Y_r, 12; method=:cholesky, var_lags=1, lags=1)
+                fevd(slp_r, 12; method=:lp_b, n_boot=0).proportions[2, 1, 12]
+            end for _ in 1:40]
+        end
+        @test abs(mean(vals_h12) - true_h12) < 0.08
+
+        # _simulate_from_var applies T_eff / (T_eff - k) DoF adjustment to model.Sigma
+        let rng = Xoshiro(117404)
+            Y_sv = dgp_var(rng; A=0.3 .* Matrix{Float64}(I, 2, 2), B0=Matrix{Float64}(I, 2, 2), T=22).Y
+            vm_sv = estimate_var(Y_sv, 2)  # T_eff = 20, k = 5 -> dof_factor = 4/3
+            k_sv = size(vm_sv.B, 1)
+            T_eff_sv = size(vm_sv.U, 1)
+            dof_f = T_eff_sv / (T_eff_sv - k_sv)
+            W_sim = M._simulate_from_var(vm_sv, 20000; burn=200, rng=Xoshiro(117405))
+            # Extract empirical one-step innovations using known vm_sv.B
+            X_sim = hcat(ones(20000 - 2), W_sim[2:end-1, :], W_sim[1:end-2, :])
+            E_sim = W_sim[3:end, :] - X_sim * vm_sv.B
+            cov_sim = (E_sim' * E_sim) / size(E_sim, 1)
+            @test isapprox(cov_sim, dof_f .* vm_sv.Sigma; rtol=0.06)
+        end
+    end
 end

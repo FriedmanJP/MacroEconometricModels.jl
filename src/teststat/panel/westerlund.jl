@@ -468,7 +468,8 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
                 end
             end
         end
-        ei .-= mean(ei)
+        k_y = n_reg + Int(!has_drift)
+        ei = _bootstrap_residual_pool(ei, k_y; center=true, dof_adjust=true)
         E_res[:, i] = ei
 
         # (b) Per-regressor AR(p) sieve on Δx_{i,j} over the same window s_lo:s_hi
@@ -476,7 +477,7 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
             dx_eff = dXi[s_lo:s_hi, j]
             if p == 0
                 psi_x[i, j] = T[]
-                V_res[:, i, j] = dx_eff .- mean(dx_eff)
+                V_res[:, i, j] = _bootstrap_residual_pool(dx_eff, 1; center=true, dof_adjust=true)
             else
                 Wx = Matrix{T}(undef, m_eff, 1 + p)
                 for (r, s) in enumerate(s_lo:s_hi)
@@ -494,7 +495,7 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
                         vij[r] -= psi_stab[l] * dXi[s - l, j]
                     end
                 end
-                vij .-= mean(vij)
+                vij = _bootstrap_residual_pool(vij, 1 + p; center=true, dof_adjust=true)
                 V_res[:, i, j] = vij
             end
         end

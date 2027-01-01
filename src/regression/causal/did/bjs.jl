@@ -481,8 +481,11 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     # Step 5: Aggregate to event-time ATTs + BJS (2024) Theorem 2 / Eq. (7) variance
     # Supports :unit, :time, :twoway (Cameron-Gelbach-Miller), and :none (homoskedastic).
     # =========================================================================
-    reference_period = -1
-    event_times_all = collect(-leads:horizon)
+    # Event-time grid respecting panel cadence dt (matches twfe.jl / sun_abraham.jl / callaway_santanna.jl)
+    grid_vals = sort(unique(vcat(all_times, cohorts)))
+    dt = _panel_time_step(grid_vals)
+    reference_period = -dt
+    event_times_all = collect((-leads * dt):dt:(horizon * dt))
     E = length(event_times_all)
     att_agg = zeros(T, E)
     omitted_evt = fill(false, E)

@@ -13,7 +13,7 @@ lp = estimate_lp(Y, shock_var, horizon;
 
 # Extract analytical or fixed-design bootstrap impulse responses
 ir   = irf(lp; conf_level=0.68, ci_method=:analytical, bootstrap=:wild,
-           block_length=0, wild_dist=:rademacher, n_boot=500,
+           block_length=0, wild_dist=:rademacher, dof_adjust=true, n_boot=500,
            rng=Random.default_rng(), seed=nothing)
 ir_c = cumulative_irf(ir)
 
@@ -129,6 +129,7 @@ report(fc_lp)
 | `bootstrap` | `Symbol` | `:wild` | Fixed-design bootstrap resampling scheme in `irf(::LPModel)` (`:wild`, `:block`, or `:iid`). |
 | `block_length` | `Int` | `0` | Moving-block length when `bootstrap === :block` (`0` selects automatic block length). |
 | `wild_dist` | `Symbol` | `:rademacher` | Wild multiplier distribution (`:rademacher` or `:mammen`). |
+| `dof_adjust` | `Bool` | `true` | Center horizon residuals and apply Stine (1987) `sqrt(T_h / (T_h - k_h))` degrees-of-freedom rescaling before resampling in `irf(::LPModel)`. |
 | `n_boot` | `Int` | `500` | Number of bootstrap replications for LP IRFs and forecasts. |
 | `seed` | `Union{Integer,Nothing}` | `nothing` | Deterministic integer seed for bootstrap reproducibility. |
 

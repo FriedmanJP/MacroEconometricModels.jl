@@ -377,7 +377,17 @@ function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractStrin
     if ar1 != :none
         model in (:fe, :re, :cre) || throw(ArgumentError(
             "ar1=:$ar1 (Prais-Winsten) is supported only for model=:fe, :re, or :cre; got :$model"))
-        resid0 = _panel_first_pass_resid(y, X, groups, unique_groups)
+        resid0 = if model == :fe && (twoway || !isempty(absorb_syms))
+            dims0 = isempty(absorb_syms) ? [:entity, :time] : absorb_syms
+            fe_ids0 = AbstractVector[_hdfe_dimension(pd, d) for d in dims0]
+            ab0 = absorb_fe(y, X, fe_ids0; tol=hdfe_tol, max_iter=hdfe_maxiter,
+                            accel=hdfe_accel, drop_singletons=false)
+            XtXinv0 = robust_inv(ab0.X' * ab0.X; silent=true)
+            beta0 = XtXinv0 * (ab0.X' * ab0.y)
+            ab0.y .- ab0.X * beta0
+        else
+            _panel_first_pass_resid(y, X, groups, unique_groups)
+        end
         y, X, ar1_rho = _prais_winsten_transform(y, X, groups, time_ids, resid0; ar1=ar1)
         d_pw = _prais_winsten_fe_weights(groups, time_ids, unique_groups, ar1_rho)
     end
@@ -654,6 +664,176 @@ is the degrees-of-freedom accounting, which uses the exact rank of the dummy
 design (connected components for two dimensions) and charges the cluster-robust
 correction only for dimensions **not** nested within the clustering variable.
 """
+# Exact Prais-Winsten transform of non-entity FE dummy columns:
+# at each unit's first / post-gap observation, scale dummy indicator by √(1-ρᵢ²);
+# at consecutive observations (t == t_prev + dt), emit 1[dim_it] - ρᵢ 1[dim_{i,t-dt}].
+# Combined with entity-weighted within demeaning (d_pw) and Householder pivoted-QR FWL
+# projection, this yields exact multi-way FE-AR(1) GLS without unweighted-dummy bias.
+function _prais_winsten_absorb_fe(y::Vector{T}, X::Matrix{T},
+                                  fe_ids::Vector{AbstractVector},
+                                  absorb::Vector{Symbol},
+                                  groups::Vector{Int}, time_ids::Vector{Int},
+                                  unique_groups::Vector{Int},
+                                  d_pw::Vector{T},
+                                  ar1_rho::Union{T,AbstractVector{T}},
+                                  drop_singletons::Bool) where {T<:AbstractFloat}
+    n = length(y)
+    D = length(fe_ids)
+    codes_full = Vector{Vector{Int}}(undef, D)
+    levels_full = Vector{Int}(undef, D)
+    for d in 1:D
+        cd, Gd = _hdfe_codes(fe_ids[d])
+        codes_full[d] = cd
+        levels_full[d] = Gd
+    end
+
+    has_entity = any(d -> d in (:entity, :id, :unit, :group), absorb)
+    non_entity_idx = Int[d for d in 1:D if !(absorb[d] in (:entity, :id, :unit, :group))]
+    drop_first = Bool[has_entity || pos > 1 for pos in eachindex(non_entity_idx)]
+    col_counts = Int[max(levels_full[d] - Int(drop_first[pos]), 0)
+                     for (pos, d) in enumerate(non_entity_idx)]
+    total_cols = sum(col_counts; init=0)
+    total_cols <= 2000 || throw(ArgumentError(
+        "estimate_panel_reg: ar1 != :none with $total_cols non-entity fixed-effect levels " *
+        "exceeds the dense Prais-Winsten GLS limit (2000)."))
+
+    D_pw = zeros(T, n, total_cols)
+    if total_cols > 0
+        gmap = _group_index_map(groups)
+        dt = _panel_time_step(sort(unique(time_ids)))
+        col_offsets = Vector{Int}(undef, length(non_entity_idx))
+        off = 0
+        for pos in eachindex(non_entity_idx)
+            col_offsets[pos] = off
+            off += col_counts[pos]
+        end
+        for (gi, g) in enumerate(unique_groups)
+            r = ar1_rho isa AbstractVector ? ar1_rho[gi] : ar1_rho
+            w1 = sqrt(max(one(T) - r^2, zero(T)))
+            idx = gmap[g]
+            perm = sortperm(@view time_ids[idx])
+            is = idx[perm]
+            ts = time_ids[idx][perm]
+            @inbounds for (pos, d) in enumerate(non_entity_idx)
+                cd = codes_full[d]
+                skip1 = Int(drop_first[pos])
+                coff = col_offsets[pos]
+                c1 = cd[is[1]] - skip1
+                c1 >= 1 && (D_pw[is[1], coff + c1] += w1)
+                for j in 2:length(is)
+                    c_cur = cd[is[j]] - skip1
+                    if ts[j] == ts[j - 1] + dt
+                        c_cur >= 1 && (D_pw[is[j], coff + c_cur] += one(T))
+                        c_prev = cd[is[j - 1]] - skip1
+                        c_prev >= 1 && (D_pw[is[j], coff + c_prev] -= r)
+                    else
+                        c_cur >= 1 && (D_pw[is[j], coff + c_cur] += w1)
+                    end
+                end
+            end
+        end
+    end
+
+    # Singleton handling mirroring `absorb_fe`
+    keep_obs = fill(true, n)
+    codes_use = codes_full
+    levels_use = levels_full
+    n_dropped = 0
+    if drop_singletons
+        changed = true
+        while changed
+            changed = false
+            for d in 1:D
+                cd = codes_use[d]
+                counts = zeros(Int, levels_use[d])
+                @inbounds for i in 1:n
+                    keep_obs[i] && (counts[cd[i]] += 1)
+                end
+                @inbounds for i in 1:n
+                    if keep_obs[i] && counts[cd[i]] == 1
+                        keep_obs[i] = false
+                        changed = true
+                    end
+                end
+            end
+        end
+        n_dropped = count(!, keep_obs)
+        n_kept = n - n_dropped
+        n_kept == 0 && throw(ArgumentError(
+            "absorb_fe: all $n observations belong to singleton fixed-effect groups — " *
+            "no within-group variation remains."))
+        if n_dropped > 0
+            @info "Note: $n_dropped singleton fixed-effect observations dropped (effective sample N = $n_kept)."
+            codes_use = Vector{Vector{Int}}(undef, D)
+            levels_use = Vector{Int}(undef, D)
+            for d in 1:D
+                cd_kept, Gd = _hdfe_codes(codes_full[d][keep_obs])
+                codes_use[d] = cd_kept
+                levels_use[d] = Gd
+            end
+        end
+    else
+        for d in 1:D
+            levels_use[d] == n && throw(ArgumentError(
+                "FE dimension $d has one level per observation ($n levels) — absorbing it " *
+                "would remove all variation. Pass a categorical dimension, not a continuous one."))
+        end
+    end
+
+    y_use = n_dropped == 0 ? y : y[keep_obs]
+    X_use = n_dropped == 0 ? X : X[keep_obs, :]
+    d_pw_use = n_dropped == 0 ? d_pw : d_pw[keep_obs]
+    D_pw_use = n_dropped == 0 ? D_pw : D_pw[keep_obs, :]
+    g_use = n_dropped == 0 ? groups : groups[keep_obs]
+    ug_use = n_dropped == 0 ? unique_groups : sort(unique(g_use))
+
+    if has_entity
+        y_w, _ = _weighted_within_demean(y_use, d_pw_use, g_use, ug_use)
+        X_w, _ = _weighted_within_demean_matrix(X_use, d_pw_use, g_use, ug_use)
+        W_t = total_cols > 0 ? _weighted_within_demean_matrix(D_pw_use, d_pw_use, g_use, ug_use)[1] : D_pw_use
+    else
+        y_w, X_w, W_t = y_use, X_use, D_pw_use
+    end
+
+    if total_cols > 0
+        F = qr(W_t, ColumnNorm())
+        R = F.R
+        r_max = min(size(R, 1), size(R, 2))
+        tol_qr = T(100) * eps(T) * max(size(W_t, 1), size(W_t, 2)) * (r_max > 0 ? abs(R[1, 1]) : zero(T))
+        rank_w = (r_max > 0 && abs(R[1, 1]) > zero(T)) ? count(j -> abs(R[j, j]) > tol_qr, 1:r_max) : 0
+        if rank_w > 0
+            V_w = hcat(y_w, X_w)
+            lmul!(F.Q', V_w)
+            @inbounds for j in 1:size(V_w, 2), i in 1:rank_w
+                V_w[i, j] = zero(T)
+            end
+            lmul!(F.Q, V_w)
+            y_dm = V_w[:, 1]
+            X_dm = V_w[:, 2:end]
+        else
+            y_dm = y_w
+            X_dm = X_w
+        end
+    else
+        y_dm = y_w
+        X_dm = X_w
+    end
+
+    dof = _hdfe_dof(codes_use, levels_use)
+    return (y = y_dm,
+            X = X_dm,
+            n_absorbed = dof.n_absorbed,
+            n_levels = levels_use,
+            n_components = dof.n_components,
+            marginal = dof.marginal,
+            converged = true,
+            iterations = 1,
+            sweeps = 1,
+            change = zero(T),
+            keep_mask = keep_obs,
+            n_singletons_dropped = n_dropped)
+end
+
 function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                            groups::Vector{Int}, time_ids::Vector{Int},
                            unique_groups::Vector{Int},
@@ -670,14 +850,20 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # (data column) or `Vector{Int}` (panel index), and only an element type that
     # is itself `<:AbstractVector` matches `absorb_fe`'s signature.
     fe_ids = AbstractVector[_hdfe_dimension(pd, d) for d in absorb]
-    dim_weights = if d_pw === nothing
-        nothing
-    else
-        Union{Nothing,Vector{T}}[d in (:entity, :id, :unit, :group) ? d_pw : nothing for d in absorb]
-    end
+    has_non_entity = any(d -> !(d in (:entity, :id, :unit, :group)), absorb)
 
-    ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, max_iter=hdfe_maxiter, accel=hdfe_accel,
-                   drop_singletons=drop_singletons, dim_weights=dim_weights)
+    ab = if d_pw !== nothing && has_non_entity
+        _prais_winsten_absorb_fe(y, X, fe_ids, absorb, groups, time_ids,
+                                 unique_groups, d_pw, ar1_rho, drop_singletons)
+    else
+        dim_weights = if d_pw === nothing
+            nothing
+        else
+            Union{Nothing,Vector{T}}[d in (:entity, :id, :unit, :group) ? d_pw : nothing for d in absorb]
+        end
+        absorb_fe(y, X, fe_ids; tol=hdfe_tol, max_iter=hdfe_maxiter, accel=hdfe_accel,
+                  drop_singletons=drop_singletons, dim_weights=dim_weights)
+    end
 
     if ab.n_singletons_dropped > 0
         pd = _panel_subset_rows(pd, ab.keep_mask)
@@ -889,12 +1075,20 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
     end
 
-    XtX_fe = X_dm' * X_dm
-    XtXinv_fe = robust_inv(XtX_fe)
-    beta_fe = XtXinv_fe * (X_dm' * y_dm)
-    resid_fe = y_dm .- X_dm * beta_fe
+    # Prune zero-within-variance (time-invariant) columns before FE inversion & DoF count
+    tv_cols = Int[p for p in 1:k if norm(@view X_dm[:, p]) > T(1e-12) * max(norm(@view X[:, p]), one(T))]
+    k_tv = length(tv_cols)
+    if k_tv > 0
+        X_dm_tv = @view X_dm[:, tv_cols]
+        XtX_fe = X_dm_tv' * X_dm_tv
+        XtXinv_fe = robust_inv(XtX_fe)
+        beta_fe = XtXinv_fe * (X_dm_tv' * y_dm)
+        resid_fe = y_dm .- X_dm_tv * beta_fe
+    else
+        resid_fe = y_dm
+    end
     ssr_fe = dot(resid_fe, resid_fe)
-    dof_fe = max(n - N - k, 1)
+    dof_fe = max(n - N - k_tv, 1)
     sigma_e2 = ssr_fe / T(dof_fe)
 
     # Step 2: Run Between internally to get sigma_between^2

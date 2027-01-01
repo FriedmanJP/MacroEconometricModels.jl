@@ -252,4 +252,30 @@ using Logging
             slp_med.irf, slp_med.structural_shocks, slp_med.var_model, slp_med.Q,
             slp_med.method, slp_med.lags, slp_med.cov_type, slp_med.se, slp_med.lp_models)
     end
+
+    @testset "6. #1169 StructuralLP bootstrap Stine DoF scaling on small-T VAR" begin
+        Y_sm = let rng = Xoshiro(116907)
+            dgp_var(rng; A=[0.4 0.1; 0.0 0.35], B0=[1.0 0.0; 0.4 0.8], T=40).Y
+        end
+        vm_sm = estimate_var(Y_sm, 2)
+        T_eff_sm = size(vm_sm.U, 1)
+        k_sm = 1 + 2 * 2
+        U_raw_c = vm_sm.U .- mean(vm_sm.U; dims=1)
+        U_pool = M._bootstrap_residual_pool(Matrix{Float64}(vm_sm.U), k_sm; center=true, dof_adjust=true)
+        @test isapprox(sum(abs2, U_pool) / sum(abs2, U_raw_c), T_eff_sm / (T_eff_sm - k_sm); rtol=1e-12)
+
+        slp_iid = estimate_structural_lp(Y_sm, 4; method=:cholesky, var_lags=2, lags=1,
+                                         ci_method=:bootstrap, conf_level=0.68, n_boot=120, seed=1169)
+        for i in 1:2
+            @test slp_iid.irf.ci_lower[1, i, i] <= slp_iid.irf.values[1, i, i] <= slp_iid.irf.ci_upper[1, i, i]
+            @test slp_iid.se[1, i, i] > 0
+        end
+
+        # Wild bootstrap branch (:external_volatility) also pools with Stine scaling
+        slp_wild = estimate_structural_lp(Y_sm, 3; method=:external_volatility, var_lags=2, lags=1,
+                                          regime_indicator=vcat(fill(1, 20), fill(2, 20)),
+                                          ci_method=:bootstrap, conf_level=0.68, n_boot=60, seed=1169)
+        @test slp_wild.irf.ci_type == :bootstrap
+        @test all(isfinite, slp_wild.se) && all(slp_wild.irf.ci_lower .<= slp_wild.irf.ci_upper)
+    end
 end

@@ -261,14 +261,15 @@ const _MEM_BL = MacroEconometricModels
         end
 
         # Pillar 4: Compact MC verification that E*[U*_t] == mean(U) across R = 2000 draws
-        # on BOTH _resample_residuals and _resample_residuals_with_z
+        # on uncentered _resample_residuals_with_z (center=false, dof_adjust=false)
         R_mc = 2000
         z_end = copy(U_zero[:, 1]) .+ 3.0
         acc_U = zeros(20, 2)
         acc_z = zeros(20)
         let rng = Xoshiro(1102)
             for _ in 1:R_mc
-                Ub, zb = _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, rng; block_length=ell)
+                Ub, zb = _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, rng;
+                                                            block_length=ell, center=false, dof_adjust=false)
                 acc_U .+= Ub
                 acc_z .+= zb
             end
@@ -279,6 +280,28 @@ const _MEM_BL = MacroEconometricModels
         @test abs(mean_U[2, 1] - 7.5) < 0.5 * abs(shifts[2, 1])
         @test maximum(abs, mean_U[:, 2] .- (-4.2)) < 0.9
         @test maximum(abs, mean_z .- 3.0) < 1.2
+
+        # Default center=true centers both U_shift and z_end around zero (Pillar 1 & 4)
+        Ub_c, zb_c = _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, Xoshiro(1108); block_length=ell)
+        Ub_z, zb_z = _MEM_BL._resample_residuals_with_z(U_zero, U_zero[:, 1], :block, Xoshiro(1108);
+                                                        block_length=ell, center=false, dof_adjust=false)
+        @test Ub_c ≈ Ub_z atol = 1e-12
+        @test zb_c ≈ zb_z atol = 1e-12
+        acc_Uc = zeros(20, 2)
+        acc_zc = zeros(20)
+        let rng = Xoshiro(1102)
+            for _ in 1:R_mc
+                Ub, zb = _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, rng; block_length=ell)
+                acc_Uc .+= Ub
+                acc_zc .+= zb
+            end
+        end
+        mean_Uc = acc_Uc ./ R_mc
+        mean_zc = acc_zc ./ R_mc
+        @test maximum(abs, mean_Uc[:, 1]) < 1.2
+        @test abs(mean_Uc[2, 1]) < 0.5 * abs(shifts[2, 1])
+        @test maximum(abs, mean_Uc[:, 2]) < 0.9
+        @test maximum(abs, mean_zc) < 1.2
 
         # Pillar 2: ell=1 reduces to zero shift (i.i.d.), scale equivariance, Float32 preservation
         @test all(iszero, _MEM_BL._mbb_position_shifts(U_shift, 1))

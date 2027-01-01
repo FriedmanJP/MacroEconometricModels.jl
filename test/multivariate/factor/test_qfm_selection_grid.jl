@@ -445,4 +445,27 @@ end
         @test dq_asym.r == 3 && dq_asym.true_r(0.50) == 1 && dq_asym.true_r(0.10) == 3 && dq_asym.true_r(0.90) == 3
         @test size(dq_asym.true_loadings(0.10)) == (40, 3) && size(dq_asym.true_factors(0.50)) == (120, 1)
     end
+
+    @testset "#1169 wild QFM constancy bootstrap Stine DoF scaling" begin
+        rng = Xoshiro(116905)
+        T_w, N_w, r_w = 32, 20, 3
+        F_w = sqrt(T_w) .* Matrix(qr(randn(rng, T_w, r_w)).Q)
+        L_w = randn(rng, N_w, r_w)
+        R_w = 0.5 .* randn(rng, T_w, N_w)
+        X_w = F_w * L_w' .+ R_w
+
+        # Pool variance identity under k = r_w
+        E_pool = MacroEconometricModels._bootstrap_residual_pool(R_w, r_w; center=true, dof_adjust=true)
+        E_raw = R_w .- mean(R_w; dims=1)
+        @test isapprox(sum(abs2, E_pool) / sum(abs2, E_raw), T_w / (T_w - r_w); rtol=1e-12)
+
+        # End-to-end wild constancy test on small-T H0 panel produces valid non-degenerate distribution
+        ct_w = test_qfm_loading_constancy(X_w, 0.25, 0.75; r=r_w, bootstrap=:wild, n_boot=60, seed=1169)
+        @test ct_w.bootstrap === :wild
+        @test length(ct_w.boot_stats) == 60
+        @test all(x -> isfinite(x) && x >= 0, ct_w.boot_stats)
+        @test std(ct_w.boot_stats) > 1e-6
+        @test 0.0 <= ct_w.pvalue <= 1.0
+        @test ct_w.pvalue == (1 + count(>=(ct_w.statistic), ct_w.boot_stats)) / 61
+    end
 end

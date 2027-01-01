@@ -278,10 +278,14 @@ function _factor_forecast_bootstrap(F_last::Vector{Vector{T}}, A::Vector{<:Abstr
     resids::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
     h::Int, r::Int, p::Int, n_boot::Int, conf_level::T,
     rng::AbstractRNG=Random.default_rng();
-    c::Union{Nothing, AbstractVector{T}}=nothing) where {T<:AbstractFloat}
+    c::Union{Nothing, AbstractVector{T}}=nothing,
+    k::Union{Integer,AbstractVector{<:Integer}}=0,
+    center::Bool=true,
+    dof_adjust::Bool=true) where {T<:AbstractFloat}
 
     N = size(Lambda, 1)
-    T_resid = size(resids, 1)
+    resids_pool = _bootstrap_residual_pool(resids, k; center=center, dof_adjust=dof_adjust)
+    T_resid = size(resids_pool, 1)
     L_e = safe_cholesky(Sigma_e)
     c_vec = c === nothing ? nothing : Vector{T}(c)
 
@@ -298,7 +302,7 @@ function _factor_forecast_bootstrap(F_last::Vector{Vector{T}}, A::Vector{<:Abstr
                 F_h .+= A[lag] * (step - lag >= 1 ? F_boot[b, step - lag, :] : F_last[lag - step + 1])
             end
             boot_idx = rand(local_rng, 1:T_resid)
-            F_boot[b, step, :] = F_h + resids[boot_idx, :]
+            F_boot[b, step, :] = F_h + resids_pool[boot_idx, :]
             X_boot[b, step, :] = Lambda * F_boot[b, step, :] + L_e * randn(local_rng, T, N)
         end
     end

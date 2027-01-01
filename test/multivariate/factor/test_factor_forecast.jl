@@ -458,3 +458,115 @@ end
     @test fc_ar1.observables_se == fc_ar2.observables_se
     @test fc_ar1.factors_se == fc_ar2.factors_se
 end
+
+@testset "Factor Forecast Stine DoF Scaling (#1169) & FHLR Zero-Pad Slicing (#1173)" begin
+    M = MacroEconometricModels
+    rng = Xoshiro(116901)
+    T_s, N_s, r_s, p_s = 22, 10, 2, 2
+    X_s = dgp_dynamic_factors(rng; A=[0.4 0.1; 0.0 0.3], N=N_s, T=T_s, idio_sd=0.3).X
+
+    # 1. _factor_forecast_bootstrap exact dof_adjust=true vs dof_adjust=false variance ratio
+    fm_s = estimate_factors(X_s, r_s)
+    vm_s = estimate_var(fm_s.factors, p_s)
+    k_s = 1 + r_s * p_s
+    T_res = size(vm_s.U, 1)
+    A_s = [Matrix{Float64}(vm_s.B[(2 + (lag - 1) * r_s):(1 + lag * r_s), :]') for lag in 1:p_s]
+    c_s = zeros(r_s)
+    F_last_s = [fm_s.factors[T_s - lag + 1, :] for lag in 1:p_s]
+    Sigma_e_s = diagm(vec(var(M._standardize(X_s) - fm_s.factors * fm_s.loadings'; dims=1)))
+    _, _, _, _, fse_dof, _ = M._factor_forecast_bootstrap(
+        F_last_s, A_s, vm_s.U, Sigma_e_s, fm_s.loadings, 2, r_s, p_s, 3000, 0.68, Xoshiro(71);
+        c=c_s, k=k_s, center=true, dof_adjust=true)
+    _, _, _, _, fse_raw, _ = M._factor_forecast_bootstrap(
+        F_last_s, A_s, vm_s.U, Sigma_e_s, fm_s.loadings, 2, r_s, p_s, 3000, 0.68, Xoshiro(71);
+        c=c_s, k=k_s, center=true, dof_adjust=false)
+    expected_scale = sqrt(T_res / (T_res - k_s))
+    for j in 1:r_s
+        @test isapprox(fse_dof[1, j] / fse_raw[1, j], expected_scale; rtol=0.04)
+    end
+
+    # 2. FactorModel bootstrap SE matches Stine-scaled residual SD at h = 1
+    fc_fm_b = forecast(fm_s, 2; p=p_s, ci_method=:bootstrap, n_boot=3000, seed=72)
+    U_fm_pool = M._bootstrap_residual_pool(vm_s.U, k_s; center=true, dof_adjust=true)
+    for j in 1:r_s
+        sd_pool = sqrt(mean(abs2, @view U_fm_pool[:, j]))
+        @test isapprox(fc_fm_b.factors_se[1, j], sd_pool; rtol=0.05)
+    end
+
+    # 3. DynamicFactorModel: :two_step (k = 1 + r*p) vs :em standardized=true (k = r*p) / false (k = 1 + r*p)
+    dfm_ts = estimate_dynamic_factors(X_s, r_s, p_s; method=:two_step, standardize=true)
+    dfm_em_std = estimate_dynamic_factors(X_s, r_s, p_s; method=:em, standardize=true, max_iter=5)
+    dfm_em_raw = estimate_dynamic_factors(X_s, r_s, p_s; method=:em, standardize=false, max_iter=5)
+    for (m_d, k_exp, sd_tag) in ((dfm_ts, 1 + r_s * p_s, 73),
+                                 (dfm_em_std, r_s * p_s, 74),
+                                 (dfm_em_raw, 1 + r_s * p_s, 75))
+        fc_d = forecast(m_d, 2; ci_method=:bootstrap, n_boot=3000, seed=sd_tag)
+        pool_d = M._bootstrap_residual_pool(m_d.factor_residuals, k_exp; center=true, dof_adjust=true)
+        for j in 1:r_s
+            @test isapprox(fc_d.factors_se[1, j], sqrt(mean(abs2, @view pool_d[:, j])); rtol=0.05)
+        end
+    end
+
+    # 4. GDFM method=:ar bootstrap scales by sqrt((T-1)/(T-1-k_ar)) (k_ar=1 std, 2 raw)
+    for std_flag in (true, false)
+        gdfm_ar = estimate_gdfm(X_s, 2; standardize=std_flag)
+        fc_ar = forecast(gdfm_ar, 2; method=:ar, ci_method=:bootstrap, n_boot=3000, seed=76)
+        k_ar = std_flag ? 1 : 2
+        for j in 1:2
+            f_lag = @view gdfm_ar.factors[1:(T_s - 1), j]
+            f_dep = @view gdfm_ar.factors[2:T_s, j]
+            phi_j, c_j = if std_flag
+                dot(f_lag, f_dep) / dot(f_lag, f_lag), 0.0
+            else
+                ml, md = mean(f_lag), mean(f_dep)
+                ph = dot(f_lag .- ml, f_dep .- md) / sum(abs2, f_lag .- ml)
+                ph, md - ph * ml
+            end
+            res_j = f_dep .- c_j .- phi_j .* f_lag
+            pool_j = M._bootstrap_residual_pool(res_j, k_ar; center=true, dof_adjust=true)
+            @test isapprox(fc_ar.factors_se[1, j], sqrt(mean(abs2, pool_j)); rtol=0.05)
+        end
+    end
+
+    # 5. #1173 #4: FHLR s_use > 0 excludes leading 1:s_use zero-padded rows from F_mean, Φ_F, and X_fc
+    T_fh, N_fh, q_fh, s_fh = 60, 14, 2, 4
+    X_fh = let rng = Xoshiro(117304)
+        dgp_dynamic_factors(rng; A=[0.7 0.1; 0.05 0.6], N=N_fh, T=T_fh, idio_sd=0.25).X
+    end
+    m_fh = estimate_gdfm(X_fh, q_fh; r=2, n_lags_proj=0)
+    fc_fh = forecast(m_fh, 4; method=:one_sided, n_lags_proj=s_fh, ci_method=:theoretical)
+
+    X_p = M._standardize(X_fh)
+    ΓX_pos, Γc_pos = M._gdfm_spectral_autocovariances(
+        m_fh.spectral_density_X, m_fh.spectral_density_chi,
+        m_fh.frequencies, m_fh.spectral, T_fh, s_fh + 1)
+    ΓX_s = M._gdfm_block_toeplitz(ΓX_pos[1:(s_fh + 1)], s_fh)
+    Γχ_s = M._gdfm_block_toeplitz(Γc_pos[1:(s_fh + 1)], s_fh)
+    Γξ_s = Matrix{Float64}((ΓX_s - Γχ_s + (ΓX_s - Γχ_s)') / 2)
+    Z_s = M._onesided_Z(Γχ_s, Γξ_s, 2)
+    X_s_mat = M._gdfm_stacked_matrix(X_p, s_fh)
+    F_os = X_s_mat * Z_s
+    F_valid = F_os[(s_fh + 1):T_fh, :]
+    F_mean_v = vec(mean(F_valid; dims=1))
+    Fc_v = F_valid .- F_mean_v'
+    Φ_v = M._fhlr_factor_var1(Fc_v, size(Fc_v, 1), 2)
+    F_now_v = Z_s' * vec(X_s_mat[end, :])
+    f_cur_v = F_now_v .- F_mean_v
+    f_fc_man = Matrix{Float64}(undef, 4, 2)
+    for hh in 1:4
+        f_cur_v = Φ_v * f_cur_v
+        f_fc_man[hh, :] = f_cur_v .+ F_mean_v
+    end
+    @test isapprox(fc_fh.factors, f_fc_man; atol=1e-10)
+    Gz_s = Symmetric((Z_s' * ΓX_s * Z_s + (Z_s' * ΓX_s * Z_s)') / 2)
+    C_chi1_s = hcat([Γc_pos[lag + 2] for lag in 0:s_fh]...)
+    W1_s = C_chi1_s * Z_s * M.robust_inv(Gz_s; silent=true)
+    μ_fh = vec(mean(X_fh; dims=1))
+    σ_fh = max.(vec(std(X_fh; dims=1)), 1e-10)
+    X1_man = (W1_s * (F_now_v .- F_mean_v)) .* σ_fh .+ μ_fh
+    @test isapprox(fc_fh.observables[1, :], X1_man; atol=1e-10)
+
+    fc_fh_b = forecast(m_fh, 3; method=:one_sided, n_lags_proj=s_fh, ci_method=:bootstrap, n_boot=400, seed=77)
+    @test all(isfinite, fc_fh_b.factors_se) && all(fc_fh_b.factors_se .> 0)
+    @test all(isfinite, fc_fh_b.observables_se) && all(fc_fh_b.observables_se .> 0)
+end

@@ -229,5 +229,5 @@ function _subsample_bvar_posterior(post::BVARPosterior{T},
     n_use == post.n_draws && return post
     return BVARPosterior{T}(post.B_draws[1:n_use, :, :], post.Sigma_draws[1:n_use, :, :],
                             n_use, post.p, post.n, post.data, post.prior, post.sampler,
-                            post.varnames, post.manifest)
+                            post.varnames, post.dates, post.manifest)
 end

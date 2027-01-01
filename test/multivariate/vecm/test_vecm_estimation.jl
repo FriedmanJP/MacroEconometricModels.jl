@@ -431,9 +431,58 @@ end
         @test v_t.Sigma ≈ m_t.Sigma atol = 1e-12
         fc_t = forecast(m_t, 20; ci_method=:none)
         @test fc_t.levels[end, 1] > fc_t.levels[1, 1] + 2.0
-        if det === :unrestricted_trend
-            # LOW-06: per-equation ncoefs includes rank + n*(p-1) + const + trend = 1 + 2 + 1 + 1 = 5
+        if det === :trend
+            # Case 4: restricted trend inside ECM; only constant is unrestricted => 1 + 2*(2-1) + 1 = 4
+            @test ncoefs(m_t) == 1 + 2 * (2 - 1) + 1
+        else
+            # Case 5: unrestricted constant and trend => 1 + 2*(2-1) + 2 = 5
             @test ncoefs(m_t) == 1 + 2 * (2 - 1) + 2
         end
+    end
+end
+
+@testset "#1170 Engle-Granger Case 5 consistency & Cases 1-5 deterministic DoF" begin
+    rng = Xoshiro(11701)
+    T_big = 3000
+    y2 = 0.2 .* (1:T_big) .+ cumsum(randn(rng, T_big))
+    y1 = 1.5 .* y2 .+ 0.1 .* (1:T_big) .+ randn(rng, T_big)
+    Y5 = hcat(y1, y2)
+
+    eg5 = estimate_vecm(Y5, 2; rank=1, deterministic=5, method=:engle_granger)
+    jh5 = estimate_vecm(Y5, 2; rank=1, deterministic=5, method=:johansen)
+    # True beta[2] = -1.5 (old EG Case 5 omitted Step-1 trend and converged to -2.0)
+    @test abs(eg5.beta[2, 1] - (-1.5)) < 0.05
+    @test abs(jh5.beta[2, 1] - (-1.5)) < 0.05
+    @test abs(eg5.beta[2, 1] - jh5.beta[2, 1]) < 0.05
+    v_eg5 = to_var(eg5)
+    @test v_eg5.U ≈ eg5.U atol = 1e-10
+    @test v_eg5.Sigma ≈ eg5.Sigma atol = 1e-12
+
+    # Residual accounting identity for Case 5 EG (verifies -alpha * tau0 adjustment in trend_vec)
+    dY5 = diff(Y5; dims=1)
+    T_eff5 = T_big - 2
+    ecm5 = Y5[2:(end - 1), :] * eg5.beta
+    rec5 = ecm5 * eg5.alpha' .+ dY5[1:(end - 1), :] * eg5.Gamma[1]' .+
+           eg5.mu' .+ Float64.(1:T_eff5) * eg5.trend'
+    @test dY5[2:end, :] - rec5 ≈ eg5.U atol = 1e-11
+
+    # Exact per-equation unrestricted regressor counts across Johansen Cases 1-5
+    expected_det = Dict(1 => 0, 2 => 0, 3 => 1, 4 => 1, 5 => 2)
+    rng = Xoshiro(11702)
+    Y_c = _vecm_biv(rng, 180)
+    for c in 1:5
+        m_c = estimate_vecm(Y_c, 2; rank=1, deterministic=c)
+        @test ncoefs(m_c) == 1 + 2 * (2 - 1) + expected_det[c]
+    end
+
+    # Case 2 & Case 4 Granger tests: scale invariance and exact restricted-deterministic fit
+    for c in (2, 4)
+        m1 = estimate_vecm(Y_c, 2; rank=1, deterministic=c)
+        m100 = estimate_vecm(100.0 .* Y_c, 2; rank=1, deterministic=c)
+        g1 = test_granger(m1, 2, 1)
+        g100 = test_granger(m100, 2, 1)
+        @test isapprox(g1.short_run_stat, g100.short_run_stat; rtol=1e-6, atol=1e-8)
+        @test isapprox(g1.long_run_stat, g100.long_run_stat; rtol=1e-6, atol=1e-8)
+        @test isapprox(g1.strong_stat, g100.strong_stat; rtol=1e-6, atol=1e-8)
     end
 end

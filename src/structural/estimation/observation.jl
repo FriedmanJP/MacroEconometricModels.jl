@@ -825,9 +825,28 @@ function _instantiate_info_decl(decl::InformationDecl, pvals::AbstractDict{Symbo
             def_w = decl.structure isa Shannon && decl.structure.cost !== nothing ? decl.structure.cost : 1.0
             return Shannon(; cost=_getp(:cost, def_w))
         end
-    elseif k === :noisy_channel
-        def_p = decl.structure isa NoisyChannel ? decl.structure.precision : 1.0
-        return NoisyChannel(_getp(:precision, def_p))
+    elseif k === :noisy || k === :noisy_channel
+        noise_sym = decl.structure isa NoisyChannel ? decl.structure.noise : decl.noise
+        has_prec = any(p -> p.first === :precision, decl.param_bindings)
+        has_sv = any(p -> p.first === :sigma_v, decl.param_bindings)
+        has_ns = any(p -> p.first === :noise_std, decl.param_bindings)
+        if has_prec
+            def_p = (decl.structure isa NoisyChannel && size(decl.structure.H) == (1, 1) &&
+                     decl.structure.Sigma_v[1, 1] > 0) ?
+                    Float64(decl.structure.H[1, 1]^2 / decl.structure.Sigma_v[1, 1]) : 1.0
+            return NoisyChannel(; precision=_getp(:precision, def_p), noise=noise_sym)
+        elseif has_sv || has_ns
+            sig_v = _getp(has_sv ? :sigma_v : :noise_std, 1.0)
+            (isfinite(sig_v) && sig_v >= 0.0) || throw(ArgumentError(
+                "NoisyChannel: `sigma_v` must be finite and non-negative, got $sig_v."))
+            H_mat = decl.structure isa NoisyChannel ? Matrix{Float64}(decl.structure.H) : ones(Float64, 1, 1)
+            k_s = size(H_mat, 1)
+            Sv_mat = Matrix{Float64}((sig_v^2) * I, k_s, k_s)
+            return NoisyChannel(H_mat, Sv_mat; noise=noise_sym)
+        elseif decl.structure isa NoisyChannel
+            return decl.structure
+        end
+        return NoisyChannel(; precision=1.0, noise=noise_sym)
     end
     return decl.structure isa AbstractInformationStructure ? decl.structure : FullInformation()
 end

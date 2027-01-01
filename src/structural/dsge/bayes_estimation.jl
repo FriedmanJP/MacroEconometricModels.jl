@@ -2224,17 +2224,23 @@ function _bridge_sampling_ml(result::BayesianDSGE{T};
     prior = result.priors
     pt = ParameterTransform(prior.lower, prior.upper)
 
-    # Transform all draws to the unconstrained space
-    phi = zeros(T, N, d)
+    # Transform all draws to the unconstrained space; drop boundary or non-finite rows
+    phi = fill(T(NaN), N, d)
     for i in 1:N
-        phi[i, :] = to_unconstrained(pt, result.theta_draws[i, :])
+        try
+            phi[i, :] = to_unconstrained(pt, result.theta_draws[i, :])
+        catch e
+            (e isa ArgumentError || e isa DomainError) || rethrow(e)
+        end
     end
     finite_rows = [all(isfinite, @view phi[i, :]) for i in 1:N]
+    log_post = result.log_posterior
     if !all(finite_rows)
         keep = findall(finite_rows)
         length(keep) < max(20, 4 * d) &&
             (@warn "marginal_likelihood(method=:bridge): too few interior draws after transform"; return T(NaN))
         phi = phi[keep, :]
+        log_post = result.log_posterior[keep]
         N = length(keep)
     end
 
@@ -2262,7 +2268,7 @@ function _bridge_sampling_ml(result::BayesianDSGE{T};
     l1 = zeros(T, n1)
     for (k, i) in enumerate(idx_bridge)
         phiv = phi[i, :]
-        l1[k] = result.log_posterior[i] + log_jac(phiv) - T(logpdf(g, phiv))
+        l1[k] = log_post[i] + log_jac(phiv) - T(logpdf(g, phiv))
     end
 
     # ℓ₂: posterior-kernel over proposal at fresh g draws — evaluated through the

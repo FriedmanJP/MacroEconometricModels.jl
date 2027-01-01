@@ -575,10 +575,11 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
         return _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_T, :theoretical; dates=m.dates)
     end
 
-    # Bootstrap
+    # Bootstrap (center and Stine DoF-rescale factor VAR residuals with k = 1 + r * p)
     factor_resids = var_model.U
     f_lo, f_hi, o_lo, o_hi, f_se, o_se = _factor_forecast_bootstrap(
-        F_last, A, factor_resids, Sigma_e, Lambda, h, r, p, n_boot, conf_T, rng; c=c_var)
+        F_last, A, factor_resids, Sigma_e, Lambda, h, r, p, n_boot, conf_T, rng;
+        c=c_var, k=1 + r * p, center=true, dof_adjust=true)
 
     if m.standardized
         _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)

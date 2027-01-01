@@ -320,73 +320,31 @@ end
 # =============================================================================
 
 function _double_demean_impl(y::Vector{T}, group_id::Vector{Int},
-                             time_id::Vector{Int}; max_iter::Int=100,
-                             tol::Real=1e-10) where {T<:AbstractFloat}
+                             time_id::Vector{Int}; max_iter::Int=2000,
+                             tol::Real=1e-12) where {T<:AbstractFloat}
     n = length(y)
-    y_dm = copy(y)
-    y_prev = similar(y_dm)
-    g_buckets = collect(values(_group_index_map(group_id)))
-    t_buckets = collect(values(_group_index_map(time_id)))
-
-    converged = false
-    iters = 0
-    delta = T(Inf)
-    @inbounds for iter in 1:max_iter
-        iters = iter
-        copyto!(y_prev, y_dm)
-
-        # Demean by unit (O(n) pre-indexed buckets)
-        for idx in g_buckets
-            m = length(idx)
-            s = zero(T)
-            for i in idx
-                s += y_dm[i]
-            end
-            mu = s / T(m)
-            for i in idx
-                y_dm[i] -= mu
-            end
-        end
-
-        # Demean by time (O(n) pre-indexed buckets)
-        for idx in t_buckets
-            m = length(idx)
-            s = zero(T)
-            for i in idx
-                s += y_dm[i]
-            end
-            mu = s / T(m)
-            for i in idx
-                y_dm[i] -= mu
-            end
-        end
-
-        # Check convergence
-        delta = zero(T)
-        for i in 1:n
-            d = abs(y_dm[i] - y_prev[i])
-            d > delta && (delta = d)
-        end
-        if delta < tol
-            converged = true
-            break
-        end
+    n == 0 && return (copy(y), true, 0, zero(T))
+    if length(unique(group_id)) == n || length(unique(time_id)) == n
+        return (zeros(T, n), true, 0, zero(T))
     end
-    return y_dm, converged, iters, delta
+    tol_eff = max(T(tol), T(100) * eps(T))
+    ab = absorb_fe(y, Matrix{T}(undef, n, 0), AbstractVector[group_id, time_id];
+                   tol=tol_eff, max_iter=max_iter, accel=true, drop_singletons=false)
+    return (ab.y, ab.converged, ab.iterations, ab.change)
 end
 
 """
     _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
 
-Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
-Converges in a few iterations for balanced panels, more for unbalanced.
+Remove unit and time fixed effects via Irons-Tuck accelerated alternating projections
+([`absorb_fe`](@ref), Frisch-Waugh). Handles weakly connected unbalanced panels without
+stalling at fixed unaccelerated sweep caps.
 """
 function _double_demean(y::Vector{T}, group_id::Vector{Int},
-                        time_id::Vector{Int}; max_iter::Int=100,
-                        tol::Real=1e-10) where {T<:AbstractFloat}
-    y_dm, converged, iters, delta = _double_demean_impl(y, group_id, time_id;
-                                                        max_iter=max_iter, tol=tol)
-    converged || _warn_nonconvergence("_double_demean", iters, max_iter; metric=delta)
+                        time_id::Vector{Int}; max_iter::Int=2000,
+                        tol::Real=1e-12) where {T<:AbstractFloat}
+    y_dm, _, _, _ = _double_demean_impl(y, group_id, time_id;
+                                        max_iter=max_iter, tol=tol)
     y_dm
 end
 
@@ -394,27 +352,18 @@ end
     _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
                           time_id::Vector{Int}) where {T}
 
-Apply double-demeaning to each column of X.
+Apply joint Irons-Tuck accelerated double-demeaning to all columns of `X`.
 """
 function _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
-                               time_id::Vector{Int}; max_iter::Int=100,
-                               tol::Real=1e-10) where {T<:AbstractFloat}
-    K = size(X, 2)
-    X_dm = similar(X)
-    any_nonconv = false
-    worst_iters = 0
-    worst_delta = zero(T)
-    for k in 1:K
-        col_dm, conv, iters, delta = _double_demean_impl(X[:, k], group_id, time_id;
-                                                         max_iter=max_iter, tol=tol)
-        X_dm[:, k] = col_dm
-        if !conv
-            any_nonconv = true
-            worst_iters = max(worst_iters, iters)
-            worst_delta = max(worst_delta, delta)
-        end
+                               time_id::Vector{Int}; max_iter::Int=2000,
+                               tol::Real=1e-12) where {T<:AbstractFloat}
+    n, K = size(X)
+    (n == 0 || K == 0) && return copy(X)
+    if length(unique(group_id)) == n || length(unique(time_id)) == n
+        return zeros(T, n, K)
     end
-    any_nonconv && _warn_nonconvergence("_double_demean_matrix", worst_iters, max_iter;
-                                        metric=worst_delta)
-    X_dm
+    tol_eff = max(T(tol), T(100) * eps(T))
+    ab = absorb_fe(zeros(T, n), X, AbstractVector[group_id, time_id];
+                   tol=tol_eff, max_iter=max_iter, accel=true, drop_singletons=false)
+    ab.X
 end

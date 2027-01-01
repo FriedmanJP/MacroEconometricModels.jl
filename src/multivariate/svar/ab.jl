@@ -1077,6 +1077,16 @@ function fevd(svar::SVARModel{T}, horizon::Int; kwargs...) where {T}
     return fevd(svar.model, horizon; method=:svar, _svar_Q=svar.Q, kw...)
 end
 
+"""
+    historical_decomposition(svar::SVARModel, horizon=effective_nobs(svar.model);
+                             ci_method=:none, n_boot=200, dof_adjust=true, ...)
+
+Compute point or residual-bootstrap historical decomposition for an AB-identified
+[`SVARModel`](@ref), re-estimating `svar.pattern` on each bootstrap replication.
+
+# Keyword Arguments
+- `dof_adjust::Bool=true`: Center residuals and apply Stine (1987) `sqrt(T_eff / (T_eff - k))` finite-sample degrees-of-freedom rescaling before resampling.
+"""
 function historical_decomposition(svar::SVARModel{T},
                                   horizon::Int=effective_nobs(svar.model);
                                   ci_method::Symbol=:none,
@@ -1086,6 +1096,7 @@ function historical_decomposition(svar::SVARModel{T},
                                   bootstrap::Symbol=:iid,
                                   block_length::Int=0,
                                   wild_dist::Symbol=:rademacher,
+                                  dof_adjust::Bool=true,
                                   stationary_only::Bool=false,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng(),
@@ -1147,7 +1158,7 @@ function historical_decomposition(svar::SVARModel{T},
         nothing
     end
     Y_init = model.Y[1:p, :]
-    U = model.U
+    U_pool = _bootstrap_residual_pool(model.U, ncoefs(model); center=true, dof_adjust=dof_adjust)
     apply_ue = _unit_effect_requested(normalize)
     rng = _resolve_repro_rng(rng, seed)
     seeds = rand(rng, UInt64, n_boot)
@@ -1161,8 +1172,9 @@ function historical_decomposition(svar::SVARModel{T},
     _parallel_for(n_boot; greedy=true) do r
         local_rng = Random.Xoshiro(seeds[r])
         _suppress_warnings() do
-            U_boot = _resample_residuals(U, bootstrap, local_rng;
-                                         block_length=block_length, wild_dist=wild_dist)
+            U_boot = _resample_residuals(U_pool, bootstrap, local_rng;
+                                         block_length=block_length, wild_dist=wild_dist,
+                                         k=0, center=false, dof_adjust=false)
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
             m_boot = estimate_var(Y_boot, p; check_stability=false)
             if stationary_only && !is_stationary(m_boot)

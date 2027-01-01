@@ -600,10 +600,11 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
     end
 
     if ci_method == :bootstrap
-        factor_resids = m.factor_residuals .- mean(m.factor_residuals; dims=1)
+        k_dfm = (m.method === :two_step || !m.standardized) ? (1 + r * p) : (r * p)
         Sigma_e = m.Sigma_e
         f_lo, f_hi, o_lo, o_hi, f_se, o_se = _factor_forecast_bootstrap(
-            F_last, m.A, factor_resids, Sigma_e, m.loadings, h, r, p, n_boot, conf_T, rng; c=c_var)
+            F_last, m.A, m.factor_residuals, Sigma_e, m.loadings, h, r, p, n_boot, conf_T, rng;
+            c=c_var, k=k_dfm, center=true, dof_adjust=true)
 
         if m.standardized
             _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)

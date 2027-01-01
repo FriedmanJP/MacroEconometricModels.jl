@@ -103,7 +103,13 @@ end
 nvars(m::VECMModel) = size(m.Y, 2)
 nlags(m::VECMModel) = m.p
 effective_nobs(m::VECMModel) = size(m.U, 1)
-ncoefs(m::VECMModel) = m.rank + nvars(m) * (m.p - 1) + (m.deterministic != :none ? 1 : 0) + (m.deterministic ∈ (:trend, :unrestricted_trend) ? 1 : 0)
+function ncoefs(m::VECMModel)
+    case, _ = _parse_deterministic(m.deterministic)
+    # Per-equation unrestricted regressor count matching Johansen (1995) Cases 1-5:
+    # Case 1/2: 0 unrestricted dets; Case 3/4: 1 (const); Case 5: 2 (const + trend).
+    k_det = case ∈ (3, 4) ? 1 : (case == 5 ? 2 : 0)
+    return m.rank + nvars(m) * (m.p - 1) + k_det
+end
 
 """
     cointegrating_rank(m::VECMModel) -> Int

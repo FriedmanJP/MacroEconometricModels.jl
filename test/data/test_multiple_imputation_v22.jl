@@ -580,4 +580,93 @@ StatsAPI.islinear(m::_MIOraModel) = m.lin
         @test 0.008 <= size_d1 <= 0.13
         @test power_d1 >= 0.95
     end
+
+    # =========================================================================
+    # Pillar 7 (#1178): Soft-Impute SVT DoF Calibration (CST 2013 Theorem 1)
+    # =========================================================================
+    @testset "Soft-impute SVT DoF calibration (#1178)" begin
+        svt_df = MacroEconometricModels._mi_svt_df
+        si_sv = MacroEconometricModels._mi_soft_impute_2way_sv
+        si_5 = MacroEconometricModels._mi_soft_impute_2way
+
+        # Pillar 1: Exact Candès-Sing-Long-Trzasko (2013) Theorem 1 analytical cases
+        @test svt_df(Float64[], 1.0, 4, 6) == 0.0
+        @test svt_df([4.0, 2.0, 1.0], 0.0, 4, 6) == 24.0
+        @test svt_df([3.0, 2.0, 1.0], 3.0, 4, 6) == 0.0
+        @test svt_df([3.0, 2.0, 1.0], 5.0, 4, 6) == 0.0
+        # Single nonzero singular value on 4×6: 1 + 2*(5/10) + 3*2*(50/100) = 5.0 < hard-rank 9.0
+        @test isapprox(svt_df([10.0, 0.0, 0.0, 0.0], 5.0, 4, 6), 5.0; atol=1e-12)
+        @test svt_df([10.0, 0.0, 0.0, 0.0], 5.0, 4, 6) < 1.0 * (4 + 6 - 1)
+        # Degenerate equal singular values [4, 4, 0], tau=2 on 3×3: 2 + 2*(1 - 2/8) + 2*2*(8/16) = 5.5
+        @test isapprox(svt_df([4.0, 4.0, 0.0], 2.0, 3, 3), 5.5; atol=1e-12)
+        # High-SNR exact rank-2 limit on 8×6: 2*(8 + 6 - 2) = 24.0
+        @test isapprox(svt_df([1e6, 5e5, 0.0, 0.0, 0.0, 0.0], 1.0, 8, 6), 24.0; atol=1e-3)
+        # Rectangular orientation symmetry & strict monotonicity in tau
+        sv_t = [8.0, 5.0, 2.5, 1.0]
+        @test isapprox(svt_df(sv_t, 1.5, 4, 7), svt_df(sv_t, 1.5, 7, 4); atol=1e-12)
+        @test svt_df(sv_t, 0.5, 4, 7) > svt_df(sv_t, 2.0, 4, 7) > svt_df(sv_t, 5.0, 4, 7)
+
+        # Pillar 2: Scale invariance & backward-compatible 5-tuple wrapper
+        @test isapprox(svt_df(100.0 .* sv_t, 150.0, 4, 7), svt_df(sv_t, 1.5, 4, 7); atol=1e-12)
+        rng = Xoshiro(1178)
+        Ym_t = randn(rng, 8, 6)
+        Wm_t = Float64.(rand(rng, 8, 6) .> 0.2)
+        res7 = si_sv(Ym_t, Wm_t, 1.5; max_iter=40, tol=1e-6)
+        res5 = si_5(Ym_t, Wm_t, 1.5; max_iter=40, tol=1e-6)
+        @test length(res7) == 7
+        @test length(res5) == 5
+        for k in 1:5
+            @test isequal(res5[k], res7[k])
+        end
+
+        # Pillar 3: High-penalty overshrink & small-n_obs fallback (no sqrt(n_obs) explosion)
+        Gs, Ts = 5, 5
+        ids_s = repeat(1:Gs; inner=Ts)
+        ts_s = repeat(1:Ts; outer=Gs)
+        ys_s = randn(rng, Gs * Ts)
+        # Leave only 10 observed entries so n_obs <= G + T - 1 + df_svt triggers fallback=1.0
+        ys_s[1:15] .= NaN
+        pd_s = xtset(DataFrame(id=ids_s, t=ts_s, y=ys_s), :id, :t; frequency=Yearly)
+        mi_s = impute_multiple(pd_s; M=6, method=:mc_nnm_boot, lambda=500.0, seed=11781)
+        @test all(m -> all(isfinite, mi_s[m].data), 1:6)
+        miss_s = isnan.(ys_s)
+        btw_s = mean([std([mi_s[m].data[i, 1] for m in 1:6]) for i in findall(miss_s)])
+        @test btw_s < 2.5
+
+        # Pillar 4: Compact deterministic MC calibration on 12×12 rank-1 panel (20% MCAR)
+        G_mc, T_mc, M_mc, R_mc = 12, 12, 8, 20
+        u_f = range(-1.0, 1.0; length=G_mc) |> collect
+        v_f = range(-1.0, 1.0; length=T_mc) |> collect
+        alpha_f = 0.5 .* randn(rng, G_mc)
+        gamma_f = 0.5 .* randn(rng, T_mc)
+        signal_f = [alpha_f[i] + gamma_f[t] + 1.5 * u_f[i] * v_f[t] for i in 1:G_mc, t in 1:T_mc]
+        id_mc = repeat(1:G_mc; inner=T_mc)
+        t_mc = repeat(1:T_mc; outer=G_mc)
+        btw_sds = zeros(R_mc)
+        ests = zeros(R_mc)
+        ses = zeros(R_mc)
+        for r in 1:R_mc
+            Y_r = signal_f .+ randn(rng, G_mc, T_mc)
+            y_vec = vec(permutedims(Y_r))
+            miss_r = rand(rng, G_mc * T_mc) .< 0.20
+            count(miss_r) < 3 && (miss_r[1:5] .= true)
+            y_obs = copy(y_vec)
+            y_obs[miss_r] .= NaN
+            pd_r = xtset(DataFrame(id=id_mc, t=t_mc, y=y_obs), :id, :t; frequency=Yearly)
+            mi_r = impute_multiple(pd_r; M=M_mc, method=:mc_nnm_boot, seed=20_000 + r, threaded=false)
+            miss_idx = findall(miss_r)
+            btw_sds[r] = mean([std([mi_r[m].data[i, 1] for m in 1:M_mc]) for i in miss_idx])
+            pooled_r = pool_mi(mi_r) do d
+                ym = d.data[miss_idx, 1]
+                nm = length(ym)
+                _MIOraModel([mean(ym)], reshape([var(ym) / nm], 1, 1), Float64(nm - 1), nm, ["mu_mis"], true)
+            end
+            ests[r] = pooled_r.beta[1] - mean(y_vec[miss_idx])
+            ses[r] = pooled_r.se[1]
+        end
+        mean_btw_sd = mean(btw_sds)
+        se_ratio = mean(ses) / std(ests)
+        @test 0.50 < mean_btw_sd < 1.90
+        @test 0.65 <= se_ratio <= 1.50
+    end
 end

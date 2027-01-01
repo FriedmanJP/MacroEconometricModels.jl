@@ -60,7 +60,7 @@ In a staggered adoption panel, unit ``i = 1, \dots, N`` observed in periods ``t 
 where:
 - ``Y_{it}(g)`` is the potential outcome at calendar date ``t`` if unit ``i`` adopts treatment at cohort ``g``, and ``Y_{it}(\infty)`` is the never-treated potential outcome.
 - ``G_i`` is the unit's first treatment period encoded in the `treatment` column of `pd::PanelData`.
-- ``e = t - g`` is relative event time, normalized to zero at `reference_period = -1`.
+- ``e = t - g`` is relative event time, spaced by the panel calendar step ``\Delta t`` and normalized to zero at `reference_period = -Δt` (equals `-1` on annual panels).
 - ``w_{g,e} = n_g / \sum_{g' \in \mathcal{G}_e} n_{g'}`` are cohort-size weights across the set ``\mathcal{G}_e`` of cohorts observed at event time ``e``.
 
 Identification rests on two design assumptions:
@@ -177,7 +177,7 @@ The `breakdown_value` summarizes robustness in a single threshold: the smallest 
 ### Estimator Mechanics
 
 Each heterogeneity-robust estimator prevents already-treated units from acting as controls ([callaway_santanna2021](@cite); [sun_abraham2021](@cite); [borusyak_jaravel_spiess2024](@cite); [dechaisemartin_dhaultfoeuille2020](@cite)):
-- **Callaway–Sant'Anna (`:callaway_santanna`)**: computes ``\widehat{\mathrm{ATT}}(g, t)`` from clean ``2 \times 2`` differences against `:never_treated` or `:not_yet_treated` units and obtains exact cross-horizon covariance `att_vcov = Φ'Φ` from unit-level influence functions.
+- **Callaway–Sant'Anna (`:callaway_santanna`)**: computes ``\widehat{\mathrm{ATT}}(g, t)`` from clean ``2 \times 2`` differences against `:never_treated` or `:not_yet_treated` units, flags unobserved event-time horizons in `omitted` with `NaN` estimates and bounds (preserving `reference_period` under `base_period=:universal`), and obtains exact cross-horizon covariance `att_vcov = Φ'Φ` from unit-level influence functions.
 - **Sun–Abraham (`:sun_abraham`)**: estimates a single saturated TWFE model with cohort-by-event-time indicators and propagates the full clustered covariance ``V`` through cohort-share aggregation weights ``\Omega`` (`att_vcov = Ω V Ω'`).
 - **Borusyak–Jaravel–Spiess (`:bjs`)**: fits unit and time fixed effects solely on untreated observations, imputes ``\hat{Y}_{it}(0) = \hat{\alpha}_i + \hat{\gamma}_t`` for treated cells, and aggregates treated-cell residuals with clustered influence-function covariances.
 - **de Chaisemartin–D'Haultfoeuille (`:did_multiplegt`)**: aggregates cohort-switching differences against clean controls using unit-level block bootstrap (`n_boot`) for full cross-horizon covariance.

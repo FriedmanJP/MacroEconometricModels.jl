@@ -139,7 +139,7 @@ In `test_pedroni`, **`panel-v` is right-tailed** (large positive values reject n
 
 ### Block-Bootstrap Resampling
 
-`test_dh_causality` automatically skips any cross-sectional unit with effective sample ``T_i \le 2p + 5`` (recording the count in `n_skipped`) so finite-sample moment denominators remain strictly positive [dumitrescu_hurlin2012](@cite). Setting `n_boot > 0` in `test_westerlund` or `test_dh_causality` resamples cross-sectional vectors jointly across time periods, preserving contemporaneous cross-unit dependence under the null.
+`test_dh_causality` infers the panel calendar step ``\Delta t`` for lag alignment on multi-year panels and automatically skips any cross-sectional unit with effective sample ``T_i \le 2p + 5`` (recording the count in `n_skipped`) so finite-sample moment denominators remain strictly positive [dumitrescu_hurlin2012](@cite). Setting `n_boot > 0` in `test_westerlund` or `test_dh_causality` resamples cross-sectional vectors jointly across time periods, preserving contemporaneous cross-unit dependence under the null.
 
 ### Error Diagnostics
 

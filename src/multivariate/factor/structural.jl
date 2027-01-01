@@ -713,7 +713,9 @@ function _sdfm_proxy_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     sc = impact[i_norm, 1] * sc_unit
     abs(sc) < T(1e-12) && throw(ArgumentError("proxy impact on the normalising observable is zero"))
     H[:, 1] .*= T(nval) / sc
-    y = Uc * (Suz ./ (norm(Suz) + T(1e-12)))
+    w_norm = @view(Lambda[i_norm, :])
+    wn = norm(w_norm)
+    y = wn > eps(T) ? (Uc * (w_norm ./ wn)) : Vector{T}(@view Uc[:, 1])
     Fstat = _ols_first_stage_F(y, zc)
     if Fstat < T(10)
         @warn "Weak instrument: first-stage F = $(round(Fstat, digits=2)) < 10 (Montiel Olea, Stock & Watson 2021)"

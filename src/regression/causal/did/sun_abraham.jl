@@ -165,8 +165,11 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
     n_treated = length(treated_groups)
     n_control = length(never_treated)
 
-    reference_period = -1
-    event_times_all = collect(-leads:horizon)
+    # Event-time grid respecting panel cadence dt (matches twfe.jl / callaway_santanna.jl / bjs.jl)
+    grid_vals = sort(unique(vcat(unique(pd.time_id), cohorts)))
+    dt = _panel_time_step(grid_vals)
+    reference_period = -dt
+    event_times_all = collect((-leads * dt):dt:(horizon * dt))
     n_evt_all = length(event_times_all)
 
     # -----------------------------------------------------------------

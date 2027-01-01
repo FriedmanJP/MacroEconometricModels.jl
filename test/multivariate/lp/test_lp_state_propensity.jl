@@ -332,4 +332,32 @@ using Distributions
         @test isapprox(logistic_transition(@view(Z_mat[:, 1]), 2, 0), logistic_transition(Z_mat[:, 1], 2.0, 0.0); atol=1e-12)
         @test estimate_transition_params(Y_v, 1, @view(Z_mat[:, 1]); method=:grid_search, lags=1).gamma > 0
     end
+
+    @testset "8. #1174 scale-equivariant estimate_transition_params(; method=:grid_search)" begin
+        # Exact equivariance under z -> 0.01 * z and z -> 100.0 * z
+        r_base = estimate_transition_params(Y_st_med, 1, z_st_med; method=:grid_search, lags=2)
+        r_small = estimate_transition_params(Y_st_med, 1, 0.01 .* z_st_med; method=:grid_search, lags=2)
+        r_large = estimate_transition_params(Y_st_med, 1, 100.0 .* z_st_med; method=:grid_search, lags=2)
+        @test isapprox(r_small.gamma, 100.0 * r_base.gamma; rtol=1e-10)
+        @test isapprox(r_large.gamma, 0.01 * r_base.gamma; rtol=1e-10)
+        @test isapprox(r_small.c, 0.01 * r_base.c; rtol=1e-10)
+        @test isapprox(std(r_small.F_values), std(r_base.F_values); atol=1e-12)
+        @test isapprox(std(r_large.F_values), std(r_base.F_values); atol=1e-12)
+
+        # Direct #1174 DGP: z ~ N(0, 0.01^2), true gamma = 300, c = 0, T = 400
+        let rng = Xoshiro(117401)
+            T_sc = 400
+            z_sc = 0.01 .* randn(rng, T_sc)
+            Y_sc = zeros(T_sc, 2)
+            for t in 2:T_sc
+                Ft = 1.0 / (1.0 + exp(-300.0 * z_sc[t - 1]))
+                rho = Ft * 0.85 + (1.0 - Ft) * 0.15
+                Y_sc[t, 1] = 0.5 * Y_sc[t - 1, 1] + randn(rng)
+                Y_sc[t, 2] = rho * Y_sc[t - 1, 2] + (Ft * 1.5 - 0.5) * Y_sc[t, 1] + 0.5 * randn(rng)
+            end
+            gs = estimate_transition_params(Y_sc, 1, z_sc; method=:grid_search, lags=1)
+            @test gs.gamma > 50.0
+            @test std(gs.F_values) > 0.20
+        end
+    end
 end

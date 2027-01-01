@@ -805,15 +805,46 @@ end
 # Engine 3: Panel Nuclear-Norm Matrix Completion Bootstrap (:mc_nnm_boot)
 # =============================================================================
 
-function _mi_soft_impute_2way(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Float64;
-                              alpha0::Union{Nothing,Vector{Float64}}=nothing,
-                              gamma0::Union{Nothing,Vector{Float64}}=nothing,
-                              L0::Union{Nothing,Matrix{Float64}}=nothing,
-                              max_iter::Int=200, tol::Float64=1e-7)
+# Exact Candès, Sing-Long & Trzasko (2013, Theorem 1) effective degrees of freedom
+# for rectangular singular value thresholding SVT_tau(Z) on a G × T_grid matrix.
+function _mi_svt_df(sv::Vector{Float64}, tau::Float64, G::Int, T_grid::Int)::Float64
+    isempty(sv) && return 0.0
+    tau <= 0.0 && return Float64(G * T_grid)
+    m = min(G, T_grid)
+    M = max(G, T_grid)
+    r = count(>(tau), sv)
+    r == 0 && return 0.0
+    df = 0.0
+    @inbounds for k in 1:r
+        sk = sv[k]
+        df += 1.0 + Float64(M - m) * (sk - tau) / sk
+    end
+    @inbounds for i in 1:r
+        si = sv[i]
+        for j in (i + 1):m
+            sj = j <= length(sv) ? sv[j] : 0.0
+            if sj > tau
+                # Algebraic simplification of 2*(si*(si-tau) - sj*(sj-tau))/(si^2 - sj^2)
+                df += 2.0 * (1.0 - tau / (si + sj))
+            else
+                denom = si * si - sj * sj
+                term = denom > 0.0 ? (si * (si - tau) / denom) : 0.5
+                df += 2.0 * clamp(term, 0.0, 1.0)
+            end
+        end
+    end
+    return clamp(df, 0.0, Float64(G * T_grid))
+end
+
+function _mi_soft_impute_2way_sv(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Float64;
+                                 alpha0::Union{Nothing,Vector{Float64}}=nothing,
+                                 gamma0::Union{Nothing,Vector{Float64}}=nothing,
+                                 L0::Union{Nothing,Matrix{Float64}}=nothing,
+                                 max_iter::Int=200, tol::Float64=1e-7)
     G, T_grid = size(Y)
     w_max = maximum(W)
     if w_max <= 0.0
-        return (zeros(Float64, G), zeros(Float64, T_grid), zeros(Float64, G, T_grid), 0, true)
+        return (zeros(Float64, G), zeros(Float64, T_grid), zeros(Float64, G, T_grid), 0, true, Float64[], 0.0)
     end
     W_norm = W ./ w_max
     lam_eff = lambda / w_max
@@ -829,6 +860,7 @@ function _mi_soft_impute_2way(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Fl
     converged = false
     iters = 0
     rank_eff = 0
+    sv_last = Float64[]
 
     for it in 1:max_iter
         iters = it
@@ -875,6 +907,7 @@ function _mi_soft_impute_2way(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Fl
             end
         end
         F = svd(Z)
+        sv_last = F.S
         s_shrunk = max.(F.S .- lam_eff, 0.0)
         rank_eff = count(>(0.0), s_shrunk)
         if rank_eff == 0
@@ -892,6 +925,16 @@ function _mi_soft_impute_2way(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Fl
             break
         end
     end
+    return (alpha, gamma, L, rank_eff, converged, sv_last, lam_eff)
+end
+
+function _mi_soft_impute_2way(Y::Matrix{Float64}, W::Matrix{Float64}, lambda::Float64;
+                              alpha0::Union{Nothing,Vector{Float64}}=nothing,
+                              gamma0::Union{Nothing,Vector{Float64}}=nothing,
+                              L0::Union{Nothing,Matrix{Float64}}=nothing,
+                              max_iter::Int=200, tol::Float64=1e-7)
+    alpha, gamma, L, rank_eff, converged, _, _ = _mi_soft_impute_2way_sv(
+        Y, W, lambda; alpha0=alpha0, gamma0=gamma0, L0=L0, max_iter=max_iter, tol=tol)
     return (alpha, gamma, L, rank_eff, converged)
 end
 
@@ -995,7 +1038,7 @@ function _mi_mc_nnm_boot(pd::PanelData{T}, orig_X::Matrix{Float64},
         end
         lam = lambda === nothing ? _mi_select_lambda_cv(cv_rng, Y, obs) : Float64(lambda)
         lam_vec[ti] = lam
-        a0, g0, L0, r_eff, conv = _mi_soft_impute_2way(Y, Float64.(obs), lam; max_iter=200, tol=1e-7)
+        a0, g0, L0, _, conv, sv_last, lam_eff = _mi_soft_impute_2way_sv(Y, Float64.(obs), lam; max_iter=200, tol=1e-7)
         all_conv = all_conv && conv
         a0_vec[ti] = a0
         g0_vec[ti] = g0
@@ -1005,8 +1048,12 @@ function _mi_mc_nnm_boot(pd::PanelData{T}, orig_X::Matrix{Float64},
         e_mean = mean(e_vec)
         e_vec .-= e_mean
         n_obs = length(e_vec)
-        df_eff = min(G + T_grid - 1 + r_eff * (G + T_grid - r_eff), max(n_obs - 1, 0))
-        inflate = n_obs > df_eff ? sqrt(n_obs / (n_obs - df_eff)) : 1.0
+        # Candès, Sing-Long & Trzasko (2013) shrunk SVT effective DoF avoids the
+        # hard-rank explosion (up to sqrt(n_obs)) under CV-selected soft thresholding.
+        df_svt = _mi_svt_df(sv_last, lam_eff, G, T_grid)
+        df_eff = Float64(G + T_grid - 1) + df_svt
+        denom_df = Float64(n_obs) - df_eff
+        inflate = denom_df > 0.0 ? min(sqrt(Float64(n_obs) / denom_df), 2.0) : 1.0
         if maximum(abs.(e_vec); init=0.0) <= 1e-12
             resid_pools[ti] = Float64[]
         else

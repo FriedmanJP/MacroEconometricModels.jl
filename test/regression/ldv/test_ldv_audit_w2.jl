@@ -276,4 +276,44 @@ const _M = MacroEconometricModels
         end
         @test_throws ArgumentError residuals(m_ri; kind=:bogus)
     end
+
+    @testset "#1177: RI logit 15-seed recovery without zero/SE=0 collapse" begin
+        J, S, K, M = 3, 2, 2, 2
+        attrs = randn(Xoshiro(3600), J, S, K, M)
+        priors = [0.6 0.3; 0.4 0.7]
+        beta_true = [1.5, -1.0]
+        N_obs = 3000
+
+        # Precompute true conditional choice probabilities per environment
+        cond_probs = Vector{Matrix{Float64}}(undef, M)
+        for m in 1:M
+            U_m = reshape(reshape(attrs[:, :, :, m], J * S, K) * beta_true, J, S)
+            sol_m = solve_ri_discrete(U_m, priors[:, m]; omega=1.0, tol=1e-12)
+            cond_probs[m] = sol_m.cond_probs
+        end
+
+        for rep in 1:15
+            rng = Xoshiro(36000 + rep)
+            envs = [mod1(i, M) for i in 1:N_obs]
+            states = [rand(rng) < priors[1, envs[i]] ? 1 : 2 for i in 1:N_obs]
+            choices = Vector{Int}(undef, N_obs)
+            ll_true = 0.0
+            for i in 1:N_obs
+                p_col = cond_probs[envs[i]][:, states[i]]
+                u = rand(rng)
+                c = u < p_col[1] ? 1 : (u < p_col[1] + p_col[2] ? 2 : 3)
+                choices[i] = c
+                ll_true += log(max(p_col[c], 1e-15))
+            end
+            m = estimate_ri_logit(choices, attrs, envs;
+                                  state_id=states, priors=priors, normalize=:omega_one)
+            @test m.converged
+            @test m.loglik >= ll_true - 1e-3
+            @test all(isfinite, m.beta)
+            @test maximum(abs.(m.beta .- beta_true)) < 0.35
+            se = stderror(m)[1:K]
+            @test all(isfinite, se)
+            @test all(>(0.01), se)
+        end
+    end
 end

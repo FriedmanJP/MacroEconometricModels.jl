@@ -791,32 +791,37 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
     settings = sdfm.manifest === nothing ? Dict{String,Any}() : sdfm.manifest.settings
     std_flag = _sdfm_is_standardized(sdfm)
     z = sdfm.instrument
+    k_use = sdfm.method === :fhlz ? 0 : ncoefs(fv)
+    dof_use = sdfm.method !== :fhlz
+    # For whitened :fhlz innovations, Rademacher w_t^2 ≡ 1 freezes Σ_u* ≡ I_q across draws;
+    # use Mammen weights (E[w]=0, E[w^2]=1, Var(w^2)>0) so wild bands stay non-degenerate.
+    wild_eff = (sdfm.method === :fhlz && bootstrap === :wild && wild_dist === :rademacher) ? :mammen : wild_dist
     if z !== nothing && sdfm.identification === :proxy
         U_boot, z_boot = _resample_residuals_with_z(U, z, bootstrap, rng;
-            block_length=block_length, wild_dist=wild_dist)
+            block_length=block_length, wild_dist=wild_eff,
+            k=k_use, center=true, dof_adjust=dof_use)
     else
-        U_boot = _resample_residuals(U, bootstrap, rng; block_length=block_length, wild_dist=wild_dist)
+        U_boot = _resample_residuals(U, bootstrap, rng;
+            block_length=block_length, wild_dist=wild_eff,
+            k=k_use, center=true, dof_adjust=dof_use)
         z_boot = nothing
     end
     if sdfm.method === :fhlz
         T_eff <= 2 + q && return _fhlz_panel_irf_values(sdfm, horizon)
-        mstar = estimate_var(U_boot, 1; check_stability=false)
-        stationary_only && _factor_var_modulus(mstar) >= one(T) - T(1e-12) && return nothing
-        Phi_u = _ma_array(mstar, horizon)
-        L_u = safe_cholesky(mstar.Sigma; silent=true)
+        Sigma_u_b = Matrix{T}((U_boot' * U_boot) / T(T_eff))
+        Sigma_u_b = Matrix{T}((Sigma_u_b + Sigma_u_b') / T(2))
+        L_u = safe_cholesky(Sigma_u_b; silent=true)
         B_panel = _fhlz_unrotated_irf(sdfm, horizon)
         B_boot = zeros(T, horizon, N, q)
-        PL = Array{T,3}(undef, horizon, q, q)
         @inbounds for h in 1:horizon
-            PL[h, :, :] = @view(Phi_u[h, :, :]) * L_u
-        end
-        @inbounds for h in 1:horizon, s in 1:h
-            mul!(@view(B_boot[h, :, :]), @view(B_panel[s, :, :]), @view(PL[h - s + 1, :, :]), one(T), one(T))
+            B_boot[h, :, :] = @view(B_panel[h, :, :]) * L_u
         end
         Hstar = if z_boot !== nothing
             norm_var = Int(get(settings, "normalize_var", order[1]))
             norm_val = Float64(get(settings, "normalize_val", 1.0))
-            _sdfm_proxy_H(B_boot[1, :, :], Matrix{T}(I, q, q), mstar, z_boot, (norm_var, norm_val), sdfm.varnames)[1]
+            u_var_b = VARModel(fv.Y, p, zeros(T, 1 + q * p, q), U_boot, Sigma_u_b,
+                               fv.aic, fv.bic, fv.hqic, fv.varnames, fv.dates)
+            _sdfm_proxy_H(B_boot[1, :, :], Matrix{T}(I, q, q), u_var_b, z_boot, (norm_var, norm_val), sdfm.varnames)[1]
         elseif sdfm.identification === :cholesky
             P = B_boot[1, order, :]
             L_b = safe_cholesky(P * P'; silent=true)
@@ -1330,8 +1335,8 @@ function _forecast_sdfm_fhlz(sdfm::StructuralDFM{T}, h::Int;
             end
         end
         idio_eff = X_eff - fitted_eff
-        idio_c = idio_eff .- mean(idio_eff; dims=1)
-        shocks_c = shocks .- mean(shocks; dims=1)
+        idio_c = _bootstrap_residual_pool(idio_eff, q; center=true, dof_adjust=true)
+        shocks_c = _bootstrap_residual_pool(shocks, 0; center=true, dof_adjust=false)
 
         F_boot = zeros(T, reps, h, q)
         X_boot = zeros(T, reps, h, N)
@@ -1351,14 +1356,14 @@ function _forecast_sdfm_fhlz(sdfm::StructuralDFM{T}, h::Int;
         alpha = (one(T) - T(conf_level)) / 2
         @inbounds for hi in 1:h, j in 1:q
             d = @view F_boot[:, hi, j]
-            F_lo[hi, j] = min(quantile(d, alpha), F_fc[hi, j])
-            F_hi[hi, j] = max(quantile(d, one(T) - alpha), F_fc[hi, j])
+            F_lo[hi, j] = quantile(d, alpha)
+            F_hi[hi, j] = quantile(d, one(T) - alpha)
             F_se[hi, j] = std(d)
         end
         @inbounds for hi in 1:h, j in 1:N
             d = @view X_boot[:, hi, j]
-            X_lo[hi, j] = min(quantile(d, alpha), X_fc[hi, j])
-            X_hi[hi, j] = max(quantile(d, one(T) - alpha), X_fc[hi, j])
+            X_lo[hi, j] = quantile(d, alpha)
+            X_hi[hi, j] = quantile(d, one(T) - alpha)
             X_se[hi, j] = std(d)
         end
     end

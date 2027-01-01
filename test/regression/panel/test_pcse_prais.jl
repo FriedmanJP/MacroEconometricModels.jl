@@ -380,4 +380,97 @@ end
         @test occursin("Beck", s)
         @test occursin("Prais", s)
     end
+
+    # -------------------------------------------------------------------------
+    @testset "#1177: two-way Prais-Winsten on staggered-start unbalanced panels" begin
+        rng = Xoshiro(117702)
+        N_s, T_s = 600, 10
+        rho_true = 0.7
+        delta_t = [3.0 * sin(0.8 * t) + 0.5 * t for t in 1:T_s]
+        g_s = Int[]; t_s = Int[]; x_s = Float64[]; y_s = Float64[]
+        for i in 1:N_s
+            t0 = mod1(i, 4)
+            ai = randn(rng)
+            e_prev = randn(rng) / sqrt(1.0 - rho_true^2)
+            for t in t0:T_s
+                u_it = t == t0 ? e_prev : (rho_true * e_prev + randn(rng))
+                e_prev = u_it
+                x_it = 0.5 * ai + 0.3 * delta_t[t] + randn(rng)
+                push!(g_s, i)
+                push!(t_s, t)
+                push!(x_s, x_it)
+                push!(y_s, ai + delta_t[t] + 2.0 * x_it + u_it)
+            end
+        end
+        pd_s = xtset(DataFrame(id=g_s, t=t_s, x=x_s, y=y_s), :id, :t)
+
+        m_tw_pw = @test_logs min_level=Test.Logging.Warn estimate_panel_reg(
+            pd_s, :y, [:x]; model=:fe, twoway=true, ar1=:common)
+        @test m_tw_pw.hdfe.converged
+        # Exact Pillar 1 identity: ar1_rho equals lag-1 autocorrelation of two-way FE residuals
+        # (independent dense dummy OLS; finite-T=10 Nickell bias shifts true ρ=0.70 to ~0.42 vs pre-fix 0.10)
+        n_s = length(y_s)
+        Du_s = zeros(n_s, N_s); Dt_s = zeros(n_s, T_s - 1)
+        for row in 1:n_s
+            Du_s[row, g_s[row]] = 1.0
+            t_s[row] > 1 && (Dt_s[row, t_s[row] - 1] = 1.0)
+        end
+        b_2w_ref = hcat(x_s, Du_s, Dt_s) \ y_s
+        r_2w_ref = y_s .- hcat(x_s, Du_s, Dt_s) * b_2w_ref
+        num_r = 0.0; den_r = 0.0
+        for row in 2:n_s
+            if g_s[row] == g_s[row - 1] && t_s[row] == t_s[row - 1] + 1
+                num_r += r_2w_ref[row] * r_2w_ref[row - 1]
+                den_r += r_2w_ref[row - 1]^2
+            end
+        end
+        @test isapprox(m_tw_pw.ar1_rho, num_r / den_r; atol=1e-10)
+        @test 0.35 < m_tw_pw.ar1_rho < 0.75
+        @test isapprox(coef(m_tw_pw)[1], 2.0; atol=0.06)
+
+        # Exact equivalence against dense PW-transformed two-way dummy GLS [X_pw, P(ρ)D_u, P(ρ)D_t]
+        # Verify on a compact staggered-start panel for both :common and :panel_specific
+        rng = Xoshiro(117703)
+        N_c, T_c = 25, 8
+        g_c = Int[]; t_c = Int[]; x_c = Float64[]; y_c = Float64[]
+        for i in 1:N_c
+            t0 = mod1(i, 4)
+            ai = randn(rng)
+            u_p = randn(rng)
+            for t in t0:T_c
+                u_it = t == t0 ? u_p : (0.6 * u_p + randn(rng))
+                u_p = u_it
+                x_it = 0.4 * ai + 0.5 * sin(Float64(t)) + randn(rng)
+                push!(g_c, i); push!(t_c, t); push!(x_c, x_it)
+                push!(y_c, ai + 2.5 * cos(Float64(t)) + 2.0 * x_it + u_it)
+            end
+        end
+        pd_c = xtset(DataFrame(id=g_c, t=t_c, x=x_c, y=y_c), :id, :t)
+        n_c = length(y_c)
+        for ar_mode in (:common, :panel_specific)
+            m_c = estimate_panel_reg(pd_c, :y, [:x]; model=:fe, twoway=true, ar1=ar_mode)
+            r_hat = m_c.ar1_rho
+            y_pw = zeros(n_c); x_pw = zeros(n_c)
+            Du_pw = zeros(n_c, N_c); Dt_pw = zeros(n_c, T_c - 1)
+            for row in 1:n_c
+                gi = g_c[row]; ti = t_c[row]
+                ri = ar_mode == :common ? r_hat : r_hat[gi]
+                w1 = sqrt(max(1.0 - ri^2, 0.0))
+                is_first = (row == 1) || (g_c[row - 1] != gi)
+                if is_first
+                    y_pw[row] = w1 * y_c[row]; x_pw[row] = w1 * x_c[row]
+                    Du_pw[row, gi] = w1
+                    ti > 1 && (Dt_pw[row, ti - 1] += w1)
+                else
+                    y_pw[row] = y_c[row] - ri * y_c[row - 1]
+                    x_pw[row] = x_c[row] - ri * x_c[row - 1]
+                    Du_pw[row, gi] = 1.0 - ri
+                    ti > 1 && (Dt_pw[row, ti - 1] += 1.0)
+                    t_c[row - 1] > 1 && (Dt_pw[row, t_c[row - 1] - 1] -= ri)
+                end
+            end
+            b_gls = (hcat(x_pw, Du_pw, Dt_pw) \ y_pw)[1]
+            @test isapprox(coef(m_c)[1], b_gls; atol=1e-10)
+        end
+    end
 end

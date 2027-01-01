@@ -219,17 +219,201 @@ function _ica_cvm_sandwich_vcov(B0::Matrix{T}, U::AbstractMatrix{T},
     return V_sym, se_mat
 end
 
+"""Just-identified sandwich covariance `D⁻¹ Ω D⁻ᵀ / T` for `n²` ICA estimating equations."""
+function _ica_just_id_sandwich(G0::Matrix{T}, D::Matrix{T}) where {T<:AbstractFloat}
+    T_eff = size(G0, 1)
+    k = size(G0, 2)
+    G0c = G0 .- mean(G0; dims=1)
+    Omega = Matrix{T}(Symmetric((transpose(G0c) * G0c) / T(T_eff)))
+    # Column-equilibrate D so differing moment scales (e.g. kurtosis vs variance) never drop modes
+    row_scale = T[max(norm(@view D[i, :]), sqrt(eps(T))) for i in 1:k]
+    r_inv = Diagonal(one(T) ./ row_scale)
+    Ds = r_inv * D
+    F = svd(Ds)
+    s_max = isempty(F.S) ? zero(T) : F.S[1]
+    s_floor = max(T(1e-8) * s_max, eps(T))
+    s_inv = T[s > s_floor ? one(T) / s : zero(T) for s in F.S]
+    D_inv = F.V * Diagonal(s_inv) * transpose(F.U) * r_inv
+    V_mat = (D_inv * Omega * transpose(D_inv)) ./ T(T_eff)
+    V_sym = Matrix{T}((V_mat .+ transpose(V_mat)) ./ T(2))
+    n = isqrt(k)
+    se_mat = reshape(T[sqrt(max(V_sym[i, i], zero(T))) for i in 1:k], n, n)
+    _finite_se!(se_mat)
+    return V_sym, se_mat
+end
+
+@inline function _ica_contrast_g_dual(u::Real, contrast::Symbol)
+    contrast === :logcosh && return tanh(u)
+    contrast === :exp && return u * exp(-(u * u) / 2)
+    contrast === :kurtosis && return u * u * u
+    throw(ArgumentError("Unknown contrast: $contrast"))
+end
+
+"""Exact M-estimator sandwich covariance for FastICA (`:symmetric` and `:deflation`, Miettinen et al. 2015)."""
+function _ica_fastica_sandwich_vcov(B0::Matrix{T}, U::AbstractMatrix{T},
+                                    contrast::Symbol, approach::Symbol) where {T<:AbstractFloat}
+    T_eff, n = size(U)
+    if T_eff < 4 || n < 1
+        return zeros(T, n * n, n * n), fill(T(NaN), n, n)
+    end
+    U_mat = Matrix{T}(U)
+    if n == 1
+        w1 = one(T) / max(abs(B0[1, 1]), sqrt(eps(T)))
+        e1 = U_mat[:, 1] .* w1
+        s2 = e1 .^ 2 .- one(T)
+        v11 = max(mean(abs2, s2) * B0[1, 1]^2 / T(4 * T_eff), sqrt(eps(T)))
+        return reshape(T[v11], 1, 1), reshape(T[sqrt(v11)], 1, 1)
+    end
+    is_sym = (approach === :symmetric)
+    b_hat = vec(Matrix{T}(B0))
+    # For symmetric FastICA, row-sign alignment satisfies s_p E[g(ε_p)ε_j] = s_j E[g(ε_j)ε_p]
+    # with s_p = sign(E[g(ε_p)ε_p - g'(ε_p)]), preventing Jacobian cancellation on mixed
+    # super-Gaussian / sub-Gaussian shocks (Miettinen et al. 2015).
+    s_hat = ones(T, n)
+    if is_sym
+        W0 = Matrix{T}(robust_inv(B0; silent=true))
+        E0 = U_mat * transpose(W0)
+        g_func = _get_contrast(contrast)
+        @inbounds for j in 1:n
+            acc = zero(T)
+            for t in 1:T_eff
+                e = E0[t, j]
+                _, gv, gpv = g_func(e)
+                acc += gv * e - gpv
+            end
+            s_hat[j] = acc >= zero(T) ? one(T) : -one(T)
+        end
+    end
+    function moment_matrix(b::AbstractVector{Tb}) where {Tb<:Real}
+        B_m = reshape(b, n, n)
+        W_m = Matrix{Tb}(robust_inv(B_m; silent=true))
+        E_m = Tb.(U_mat) * transpose(W_m)
+        g_m = Matrix{Tb}(undef, T_eff, n)
+        @inbounds for j in 1:n
+            s_g = zero(Tb)
+            for t in 1:T_eff
+                gv = Tb(_ica_contrast_g_dual(E_m[t, j], contrast))
+                g_m[t, j] = gv
+                s_g += gv
+            end
+            mu_g = s_g / Tb(T_eff)
+            for t in 1:T_eff
+                g_m[t, j] -= mu_g
+            end
+        end
+        G = Matrix{Tb}(undef, T_eff, n * n)
+        col = 0
+        # 1. Second-moment whitening equations: ε_i ε_j - δ_ij (i ≤ j)
+        @inbounds for i in 1:n, j in i:n
+            col += 1
+            d_ij = i == j ? one(Tb) : zero(Tb)
+            for t in 1:T_eff
+                G[t, col] = E_m[t, i] * E_m[t, j] - d_ij
+            end
+        end
+        # 2. FastICA fixed-point orthogonality equations (p < j)
+        @inbounds for p in 1:(n - 1), j in (p + 1):n
+            col += 1
+            if is_sym
+                sp = s_hat[p]
+                sj = s_hat[j]
+                for t in 1:T_eff
+                    G[t, col] = sp * g_m[t, p] * E_m[t, j] - sj * E_m[t, p] * g_m[t, j]
+                end
+            else
+                for t in 1:T_eff
+                    G[t, col] = g_m[t, p] * E_m[t, j]
+                end
+            end
+        end
+        return G
+    end
+    G0 = moment_matrix(b_hat)
+    D = Matrix{T}(ForwardDiff.jacobian(b -> vec(mean(moment_matrix(b); dims=1)), b_hat))
+    return _ica_just_id_sandwich(G0, D)
+end
+
+"""Exact M-estimator sandwich covariance for JADE (Cardoso & Souloumiac 1993; Miettinen et al. 2015)."""
+function _ica_jade_sandwich_vcov(B0::Matrix{T}, U::AbstractMatrix{T}) where {T<:AbstractFloat}
+    T_eff, n = size(U)
+    if T_eff < 4 || n < 1
+        return zeros(T, n * n, n * n), fill(T(NaN), n, n)
+    end
+    U_mat = Matrix{T}(U)
+    if n == 1
+        w1 = one(T) / max(abs(B0[1, 1]), sqrt(eps(T)))
+        e1 = U_mat[:, 1] .* w1
+        s2 = e1 .^ 2 .- one(T)
+        v11 = max(mean(abs2, s2) * B0[1, 1]^2 / T(4 * T_eff), sqrt(eps(T)))
+        return reshape(T[v11], 1, 1), reshape(T[sqrt(v11)], 1, 1)
+    end
+    b_hat = vec(Matrix{T}(B0))
+    W0 = Matrix{T}(robust_inv(B0; silent=true))
+    E0 = U_mat * transpose(W0)
+    kappa = T[mean(x -> x^4, @view(E0[:, i])) - T(3) for i in 1:n]
+    function moment_matrix(b::AbstractVector{Tb}) where {Tb<:Real}
+        B_m = reshape(b, n, n)
+        W_m = Matrix{Tb}(robust_inv(B_m; silent=true))
+        E_m = Tb.(U_mat) * transpose(W_m)
+        H_m = Matrix{Tb}(undef, T_eff, n)
+        @inbounds for j in 1:n
+            s_h = zero(Tb)
+            for t in 1:T_eff
+                e = E_m[t, j]
+                hv = e * e * e - Tb(3) * e
+                H_m[t, j] = hv
+                s_h += hv
+            end
+            mu_h = s_h / Tb(T_eff)
+            for t in 1:T_eff
+                H_m[t, j] -= mu_h
+            end
+        end
+        G = Matrix{Tb}(undef, T_eff, n * n)
+        col = 0
+        # 1. Second-moment whitening equations: ε_i ε_j - δ_ij (i ≤ j)
+        @inbounds for i in 1:n, j in i:n
+            col += 1
+            d_ij = i == j ? one(Tb) : zero(Tb)
+            for t in 1:T_eff
+                G[t, col] = E_m[t, i] * E_m[t, j] - d_ij
+            end
+        end
+        # 2. JADE 4th-order cumulant joint-diagonalization FOC (p < q)
+        @inbounds for p in 1:(n - 1), q in (p + 1):n
+            kp = kappa[p]
+            kq = kappa[q]
+            col += 1
+            for t in 1:T_eff
+                G[t, col] = kp * H_m[t, p] * E_m[t, q] - kq * H_m[t, q] * E_m[t, p]
+            end
+        end
+        return G
+    end
+    G0 = moment_matrix(b_hat)
+    D = Matrix{T}(ForwardDiff.jacobian(b -> vec(mean(moment_matrix(b); dims=1)), b_hat))
+    return _ica_just_id_sandwich(G0, D)
+end
+
 function _ica_cvm_finalize_result(B0::AbstractMatrix{T}, W_full::AbstractMatrix{T},
                                   Q::AbstractMatrix{T}, shocks::AbstractMatrix{T},
                                   method::Symbol, converged::Bool, iterations::Int,
-                                  objective::T, U::AbstractMatrix{T}) where {T<:AbstractFloat}
+                                  objective::T, U::AbstractMatrix{T};
+                                  contrast::Symbol=:logcosh,
+                                  approach::Symbol=:deflation) where {T<:AbstractFloat}
     B0_m = Matrix{T}(B0)
     # Use the exact inverse of the polar-projected, sign-normalized B0 so W * B0 == I
     W_m = Matrix{T}(robust_inv(B0_m; silent=true))
     Q_m = Matrix{T}(Q)
     S_m = Matrix{T}(shocks)
     vcov_B0, se_B0 = try
-        _ica_cvm_sandwich_vcov(B0_m, U, method)
+        if method === :fastica
+            _ica_fastica_sandwich_vcov(B0_m, U, contrast, approach)
+        elseif method === :jade
+            _ica_jade_sandwich_vcov(B0_m, U)
+        else
+            _ica_cvm_sandwich_vcov(B0_m, U, method)
+        end
     catch _err
         _is_numerical_fallback_error(_err) || rethrow(_err)
         n = size(B0_m, 1)
@@ -428,7 +612,8 @@ function identify_fastica(model::VARModel{T}; contrast::Symbol=:logcosh,
         obj += abs(mean(x -> g_func(x)[1], s) - e_gauss)
     end
 
-    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :fastica, conv, iters, obj, model.U)
+    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :fastica, conv, iters, obj, model.U;
+                             contrast=contrast, approach=approach)
 end
 
 # =============================================================================

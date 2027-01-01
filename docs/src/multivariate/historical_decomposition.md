@@ -18,7 +18,10 @@ hd_b = historical_decomposition(post::BVARPosterior, horizon=0;
                                 point_estimate=:mean, shock_names=nothing,
                                 max_draws=1000, threaded=true, seed=nothing)
 
-# Cross-model dispatch (VECM, Structural LP, Structural DFM, GDFM)
+# Cross-model dispatch (SVAR, VECM, Structural LP, Structural DFM, GDFM)
+hd_svar = historical_decomposition(svar::SVARModel, horizon=effective_nobs(svar.model);
+                                   ci_method=:none, n_boot=200, bootstrap=:iid,
+                                   dof_adjust=true)
 hd_vecm = historical_decomposition(vecm::VECMModel, horizon=effective_nobs(vecm); method=:svec)
 hd_slp  = historical_decomposition(slp::StructuralLP, T_hd=effective_nobs(slp.var_model))
 hd_sdfm = historical_decomposition(sdfm::StructuralDFM, horizon=effective_nobs(sdfm.factor_var);
@@ -143,6 +146,7 @@ report(hd_slp)
 | `include_idiosyncratic` | `Bool` | `true` | Include panel idiosyncratic residuals as an explicit column on `StructuralDFM` HD. |
 | `by` | `Symbol` | `:dynamic_pc` | Decomposition basis on `GeneralizedDynamicFactorModel` (`:dynamic_pc` or `:common_idio`). |
 | `tol` | `Real` | `1e-10` | Maximum absolute reconstruction tolerance in `verify_decomposition` (`1e-6` on Bayesian HD). |
+| `dof_adjust` | `Bool` | `true` | Center residuals and apply Stine (1987) `sqrt(T_eff / (T_eff - k))` degrees-of-freedom rescaling before bootstrap resampling on `SVARModel`. |
 | `seed` | `Union{Integer,Nothing}` | `nothing` | Deterministic integer seed recorded in `ReproManifest`. |
 
 ## Stored Results

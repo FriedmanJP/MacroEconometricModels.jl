@@ -4862,6 +4862,18 @@ end
 # Generalized implied_cg_slope(::AbstractStructuralSolution) & Economy Hooks
 # =============================================================================
 
+function _noisy_channel_cg_slope(info::NoisyChannel)
+    H = info.H
+    all(iszero, H) && return inv(1e-12)
+    Sv = info.Sigma_v
+    all(iszero, Sv) && return 0.0
+    n = size(H, 2)
+    # Effective average signal precision tr(H' * Sigma_v^{-1} * H) / n:
+    # equals τ for NoisyChannel(; precision=τ) where H = [1;;], Sigma_v = [1/τ;;].
+    prec_eff = Float64(tr(H' * (robust_inv(Sv) * H))) / n
+    return 1.0 / max(prec_eff, 1e-12)
+end
+
 """
     implied_cg_slope(sol::AbstractStructuralSolution; info=FullInformation()) -> Float64
 
@@ -4886,7 +4898,7 @@ function implied_cg_slope(sol::AbstractStructuralSolution;
     elseif info isa FullInformation
         return 0.0
     elseif info isa NoisyChannel
-        return 1.0 / max(info.precision, 1e-12)
+        return _noisy_channel_cg_slope(info)
     end
     return 0.0
 end
@@ -4898,7 +4910,7 @@ function implied_cg_slope(sol::DSGESolution;
     elseif info isa StickyInformation
         return (1.0 - info.lambda) / max(info.lambda, 1e-12)
     elseif info isa NoisyChannel
-        return 1.0 / max(info.precision, 1e-12)
+        return _noisy_channel_cg_slope(info)
     end
     return 0.0
 end
