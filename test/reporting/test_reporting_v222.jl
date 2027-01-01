@@ -498,8 +498,11 @@ const _MEM = MacroEconometricModels
         ct90 = coef_table(did_cs; conf_level=0.90)
         ct95 = coef_table(did_cs; conf_level=0.95)
         ci95_cs = confint(did_cs; level=0.95)
-        @test ct95.ci_lower ≈ ci95_cs[:, 1] atol=1e-12
-        pos = (ct90.ci_upper .- ct90.ci_lower) .> 0
+        @test isapprox(ct95.ci_lower, ci95_cs[:, 1]; atol=1e-12, nans=true)
+        @test isapprox(ct95.ci_upper, ci95_cs[:, 2]; atol=1e-12, nans=true)
+        @test findall(isnan, ct95.ci_lower) == findall(did_cs.omitted)
+        pos = isfinite.(ct90.ci_lower) .& ((ct90.ci_upper .- ct90.ci_lower) .> 0)
+        @test any(pos)
         @test all((ct95.ci_upper[pos] .- ct95.ci_lower[pos]) .> (ct90.ci_upper[pos] .- ct90.ci_lower[pos]))
 
         # EMP-121 & EMP-138: report(; conf_level=0.95) on SUR, 3SLS, EventStudyLP, LPDiDResult
