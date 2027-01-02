@@ -156,6 +156,10 @@ point_estimate(r::DIDResult) = r.att
 has_uncertainty(::DIDResult) = true
 uncertainty_bounds(r::DIDResult) = (r.ci_lower, r.ci_upper)
 
+point_estimate(r::DIDAggResult) = r.att
+has_uncertainty(::DIDAggResult) = true
+uncertainty_bounds(r::DIDAggResult) = (r.ci_lower, r.ci_upper)
+
 point_estimate(r::EventStudyLP) = r.coefficients
 has_uncertainty(::EventStudyLP) = true
 uncertainty_bounds(r::EventStudyLP) = (r.ci_lower, r.ci_upper)

@@ -221,17 +221,20 @@ end
         _assert_report_ci(m_garch, confint(m_garch; level=0.68), confint(m_garch; level=0.95);
                           check_io_ctx=true)
 
-        Y_dcc = zeros(n, 2)
-        h1, h2, q11, q22, q12 = 0.5, 0.5, 1.0, 1.0, 0.3
-        for t in 1:n
+        n_dcc = 600
+        a_dcc, b_dcc, rho_bar = 0.12, 0.80, 0.5
+        c_dcc = 1.0 - a_dcc - b_dcc
+        Y_dcc = zeros(n_dcc, 2)
+        h1, h2, q11, q22, q12 = 0.5, 0.5, 1.0, 1.0, rho_bar
+        for t in 1:n_dcc
             rho = clamp(q12 / sqrt(q11 * q22), -0.95, 0.95)
             z1 = randn(rng)
             z2 = rho * z1 + sqrt(1.0 - rho^2) * randn(rng)
             Y_dcc[t, 1] = sqrt(h1) * z1
             Y_dcc[t, 2] = sqrt(h2) * z2
-            q11 = 0.15 + 0.08 * z1^2 + 0.85 * q11
-            q22 = 0.15 + 0.08 * z2^2 + 0.85 * q22
-            q12 = 0.02 + 0.08 * z1 * z2 + 0.85 * q12
+            q11 = c_dcc * 1.0 + a_dcc * z1^2 + b_dcc * q11
+            q22 = c_dcc * 1.0 + a_dcc * z2^2 + b_dcc * q22
+            q12 = c_dcc * rho_bar + a_dcc * z1 * z2 + b_dcc * q12
             h1 = 0.05 + 0.10 * Y_dcc[t, 1]^2 + 0.80 * h1
             h2 = 0.05 + 0.10 * Y_dcc[t, 2]^2 + 0.80 * h2
         end
