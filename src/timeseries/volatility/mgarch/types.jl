@@ -289,6 +289,8 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
     _estimation_header(io, "Multivariate GARCH — $(kindlabel)", left_spec, right_spec;
                        banner_warning=banner)
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+
     # Margin summaries (CCC/DCC)
     if !isempty(m.margins)
         mnames = String[]
@@ -308,7 +310,7 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
             end
         end
         _coef_table(io, "Margin GARCH($p1,$q1) persistence", mnames, mvals, mse;
-                    dist=:z, level=DEFAULT_CI_MACRO)
+                    dist=:z, level=lv)
     end
 
     # Second-stage block
@@ -320,7 +322,7 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
             fill(T(NaN), length(m.params))
         end
         _coef_table(io, "Dynamics", m.param_names, m.params, se;
-                    dist=:z, level=DEFAULT_CI_MACRO)
+                    dist=:z, level=lv)
     end
 
     isempty(m.params) || _sig_legend(io)

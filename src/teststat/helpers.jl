@@ -62,19 +62,33 @@ const _MACKINNON_ADF_ASYMP_CV = Dict{Symbol,Dict{Int,Float64}}(
 )
 
 """
-    adf_critical_values(regression, nobs, lags=0, TF=Float64) -> Dict{Int,TF}
+    adf_critical_values(regression, nobs, lags=0, TF=Float64; cv_method=:cheung_lai) -> Dict{Int,TF}
 
-Compute finite-sample, lag-adjusted ADF/PP critical values anchored to the MacKinnon (1996)
-asymptotic response-surface quantiles with Cheung & Lai (1995) finite-sample `(1/T, p/T)`
-adjustments. Aligned identically with [`adf_pvalue`](@ref) so `stat < cv[α] ⟺ pvalue < α`
-at every `(nobs, lags, regression, α)`.
+Compute ADF/PP critical values at 1%, 5%, and 10% levels.
+
+- `cv_method=:cheung_lai` (default): finite-sample, lag-adjusted critical values anchored
+  to MacKinnon (1996) asymptotic response-surface quantiles with Cheung and Lai (1995)
+  `(1/T, p/T)` adjustments, aligned identically with [`adf_pvalue`](@ref) so
+  `stat < cv[α] ⟺ pvalue < α` at every `(nobs, lags, regression, α)`.
+- `cv_method=:mackinnon2010`: MacKinnon (2010) finite-sample response surface
+  ``β_∞ + β_1/T + β_2/T^2 + β_3/T^3`` (Tables 2–3, `N = 1`, no lag adjustment).
 """
-function adf_critical_values(regression::Symbol, nobs::Int, lags::Int=0, ::Type{TF}=Float64) where {TF<:AbstractFloat}
+function adf_critical_values(regression::Symbol, nobs::Int, lags::Int=0,
+                             ::Type{TF}=Float64;
+                             cv_method::Symbol=:cheung_lai) where {TF<:AbstractFloat}
+    validate_option(cv_method, "cv_method", (:cheung_lai, :mackinnon2010))
     haskey(MACKINNON_ADF_COEFS, regression) ||
         throw(ArgumentError("regression must be :none, :constant, or :trend; got :$regression"))
+    n_eff = max(nobs, 10)
+    if cv_method === :mackinnon2010
+        coefs10 = MACKINNON_2010_ADF_COEFS[regression]
+        return Dict{Int,TF}(
+            level => TF(c[1] + c[2] / n_eff + c[3] / n_eff^2 + c[4] / n_eff^3)
+            for (level, c) in coefs10
+        )
+    end
     coefs = MACKINNON_ADF_COEFS[regression]
     asymp = _MACKINNON_ADF_ASYMP_CV[regression]
-    n_eff = max(nobs, 10)
     ratio = clamp(lags / n_eff, 0.0, 0.5)
     Dict{Int,TF}(
         level => TF(asymp[level] + c[2] / n_eff + c[3] / n_eff^2 + c[4] * ratio + c[5] * ratio^2)
@@ -83,19 +97,25 @@ function adf_critical_values(regression::Symbol, nobs::Int, lags::Int=0, ::Type{
 end
 
 """
-    adf_pvalue(stat, regression, nobs, lags=0) -> T
+    adf_pvalue(stat, regression, nobs, lags=0; cv_method=:cheung_lai) -> T
 
-Finite-sample MacKinnon (1996) / Cheung–Lai (1995) response-surface p-value for the
-ADF and Phillips–Perron τ statistics. Maps finite-sample critical values monotonically onto
-the asymptotic MacKinnon response surface so `stat < adf_critical_values(...)[α]` holds if
-and only if `adf_pvalue(stat, ...) < α` at every `(nobs, lags, regression, α)` and converges
-identically to `_mackinnon_pvalue(stat, regression)` as `nobs → ∞`.
+Response-surface p-value for the ADF and Phillips–Perron τ statistics.
+
+- `cv_method=:cheung_lai` (default): finite-sample MacKinnon (1996) / Cheung and Lai (1995)
+  aligned p-value ensuring `stat < adf_critical_values(...)[α]` if and only if
+  `adf_pvalue(stat, ...) < α` at every `(nobs, lags, regression, α)`, converging to
+  `_mackinnon_pvalue(stat, regression)` as `nobs → ∞`.
+- `cv_method=:mackinnon2010`: asymptotic MacKinnon (1994, 1996) response-surface p-value
+  (`_mackinnon_pvalue(stat, regression)`).
 """
-function adf_pvalue(stat::T, regression::Symbol, nobs::Int, lags::Int=0) where {T<:AbstractFloat}
+function adf_pvalue(stat::T, regression::Symbol, nobs::Int, lags::Int=0;
+                    cv_method::Symbol=:cheung_lai) where {T<:AbstractFloat}
+    validate_option(cv_method, "cv_method", (:cheung_lai, :mackinnon2010))
     haskey(_MACKINNON_ADF_ASYMP_CV, regression) ||
         throw(ArgumentError("regression must be :none, :constant, or :trend; got :$regression"))
     isnan(stat) && return T(NaN)
-    cv = adf_critical_values(regression, nobs, lags, Float64)
+    cv_method === :mackinnon2010 && return T(_mackinnon_pvalue(Float64(stat), regression))
+    cv = adf_critical_values(regression, nobs, lags, Float64; cv_method=:cheung_lai)
     asymp = _MACKINNON_ADF_ASYMP_CV[regression]
     q1, q5, q10 = cv[1], cv[5], cv[10]
     a1, a5, a10 = asymp[1], asymp[5], asymp[10]
@@ -214,6 +234,154 @@ function _ngperron_pvalue(stat::T, regression::Symbol, test::Symbol) where {T<:A
                            (0.01, 0.05, 0.10); nonnegative=nonneg)
 end
 
+"""
+    _ng_perron_pvalues(r::NgPerronResult) -> NTuple{4,Float64}
+
+Continuous strictly-increasing probit-interpolated p-values for `(MZa, MZt, MSB, MPT)`
+evaluated directly against `r.critical_values`. All four Ng–Perron (2001) statistics are
+left-tailed (`cv[1] < cv[5] < cv[10]`).
+"""
+function _ng_perron_pvalues(r::NgPerronResult)
+    _m_stat_pvalues(r.MZa, r.MZt, r.MSB, r.MPT, r.critical_values)
+end
+
+"""
+    _dfgls_m_pvalues(r::DFGLSResult) -> NTuple{4,Float64}
+
+Continuous strictly-increasing probit-interpolated p-values for the four MGLS statistics
+`(MZa, MZt, MSB, MPT)` stored in `r`, evaluated directly against `r.mgls_critical_values`.
+All four statistics are left-tailed (`cv[1] < cv[5] < cv[10]`).
+"""
+function _dfgls_m_pvalues(r::DFGLSResult)
+    _m_stat_pvalues(r.MZa, r.MZt, r.MSB, r.MPT, r.mgls_critical_values)
+end
+
+function _m_stat_pvalues(mza, mzt, msb, mpt, cvs::Dict{Symbol,<:Dict{Int,<:Real}})
+    p_one(val, key, nonneg) = let cv = cvs[key]
+        _interp_cv_pvalue_left(
+            Float64(val),
+            (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+            (0.01, 0.05, 0.10);
+            nonnegative=nonneg,
+        )
+    end
+    return (
+        p_one(mza, :MZa, false),
+        p_one(mzt, :MZt, false),
+        p_one(msb, :MSB, true),
+        p_one(mpt, :MPT, true),
+    )
+end
+
+"""
+    _hegy_pvalues(r::HEGYResult) -> Vector{Float64}
+
+Probit-interpolated p-values aligned 1-to-1 with the rows of the HEGY table:
+`[t(0), t(π), F(ω₁), ..., F(ω_m), F_seasonal, F_all]` (length `2 + length(r.pair_F) + 2`).
+`t(0)` and `t(π)` are left-tailed against `r.t_zero_cv` and `r.t_nyquist_cv`; each
+conjugate harmonic pair `F(ω_i)` is right-tailed against `r.pair_F_cv`. The untabulated
+joint rows `F_seasonal` and `F_all` return `NaN` rather than an invalid classical `F`
+approximation.
+"""
+function _hegy_pvalues(r::HEGYResult)
+    out = Vector{Float64}(undef, 2 + length(r.pair_F) + 2)
+    cv0 = r.t_zero_cv
+    cvp = r.t_nyquist_cv
+    cvf = r.pair_F_cv
+    out[1] = _interp_cv_pvalue_left(
+        Float64(r.t_zero),
+        (Float64(cv0[1]), Float64(cv0[5]), Float64(cv0[10])),
+        (0.01, 0.05, 0.10);
+        nonnegative=false,
+    )
+    out[2] = _interp_cv_pvalue_left(
+        Float64(r.t_nyquist),
+        (Float64(cvp[1]), Float64(cvp[5]), Float64(cvp[10])),
+        (0.01, 0.05, 0.10);
+        nonnegative=false,
+    )
+    for (i, F) in enumerate(r.pair_F)
+        out[2 + i] = _interp_cv_pvalue_right(
+            Float64(F),
+            (Float64(cvf[10]), Float64(cvf[5]), Float64(cvf[1])),
+            (0.10, 0.05, 0.01);
+            nonnegative=true,
+        )
+    end
+    out[end - 1] = NaN
+    out[end] = NaN
+    return out
+end
+
+# =============================================================================
+# Stock & Yogo (2005) and Montiel Olea & Pflueger (2013) Weak-IV Helpers
+# =============================================================================
+
+"""
+    _stock_yogo_bias_cv(n_endog, n_instruments, TF=Float64) -> Union{Dict{Int,TF},Nothing}
+
+Look up Stock and Yogo (2005, Table 5.1) critical values for maximal 2SLS relative bias
+(keys `5, 10, 20, 30` percent, 5% test level). Returns `nothing` when undefined or outside
+the tabulated range (`n_endog ∈ 1:3`, `n_endog + 2 <= n_instruments <= 30`).
+"""
+function _stock_yogo_bias_cv(n_endog::Int, n_instruments::Int,
+                             ::Type{TF}=Float64) where {TF<:AbstractFloat}
+    sub = get(STOCK_YOGO_BIAS_CV, n_endog, nothing)
+    sub === nothing && return nothing
+    row = get(sub, n_instruments, nothing)
+    row === nothing && return nothing
+    return Dict{Int,TF}(5 => TF(row[1]), 10 => TF(row[2]), 20 => TF(row[3]), 30 => TF(row[4]))
+end
+
+"""
+    _stock_yogo_size_cv(n_endog, n_instruments, TF=Float64) -> Union{Dict{Int,TF},Nothing}
+
+Look up Stock and Yogo (2005, Table 5.2) critical values for maximal size distortion of a
+nominal 5% 2SLS Wald test (keys `10, 15, 20, 25` percent). Returns `nothing` outside the
+tabulated range (`n_endog ∈ 1:2`, `n_endog <= n_instruments <= 30`).
+"""
+function _stock_yogo_size_cv(n_endog::Int, n_instruments::Int,
+                             ::Type{TF}=Float64) where {TF<:AbstractFloat}
+    sub = get(STOCK_YOGO_SIZE_CV, n_endog, nothing)
+    sub === nothing && return nothing
+    row = get(sub, n_instruments, nothing)
+    row === nothing && return nothing
+    return Dict{Int,TF}(10 => TF(row[1]), 15 => TF(row[2]), 20 => TF(row[3]), 25 => TF(row[4]))
+end
+
+"""
+    _mop_effective_df(W_tilde, q; tau=0.10) -> Float64
+
+Montiel Olea and Pflueger (2013, Theorem 1 & Section 3.3) effective degrees of freedom
+``K_{\\text{eff}} = \\frac{[\\operatorname{tr}(\\tilde W)]^2 (1 + 2x)}{\\operatorname{tr}(\\tilde W^2) + 2 x \\operatorname{tr}(\\tilde W) \\lambda_{\\max}(\\tilde W)}``
+with ``x = 1/\\tau``, for the symmetric PSD normalized covariance matrix ``\\tilde W = Q_{ZZ}^{1/2} V_{\\hat\\pi} Q_{ZZ}^{1/2}``.
+Reduces identically to `1.0` when `q == 1` and to `q` under homoskedasticity.
+"""
+function _mop_effective_df(W_tilde::AbstractMatrix{<:Real}, q::Int; tau::Float64=0.10)
+    q <= 1 && return 1.0
+    eigs = max.(Float64.(eigvals(Symmetric(Matrix{Float64}(W_tilde)))), 0.0)
+    tr1 = sum(eigs)
+    tr2 = sum(abs2, eigs)
+    lmax = isempty(eigs) ? 0.0 : maximum(eigs)
+    (tr1 > 0.0 && tr2 > 0.0) || return Float64(q)
+    x = 1.0 / tau
+    k_eff = (tr1^2 * (1.0 + 2.0 * x)) / (tr2 + 2.0 * x * tr1 * lmax)
+    return clamp(k_eff, 1.0, Float64(q))
+end
+
+"""
+    _mop_simplified_cv(k_eff; tau=0.10, alpha=0.05) -> Float64
+
+Simplified Montiel Olea and Pflueger (2013, Section 3.3) critical value for the effective
+first-stage ``F`` statistic via the scaled noncentral chi-squared distribution
+``\\chi^2_{1-\\alpha}(K_{\\text{eff}}, K_{\\text{eff}} / \\tau) / K_{\\text{eff}}``.
+At `K_eff = 1, tau = 0.10, alpha = 0.05`, yields `23.109` (≈ `23.11`).
+"""
+function _mop_simplified_cv(k_eff::Real; tau::Float64=0.10, alpha::Float64=0.05)
+    k = max(Float64(k_eff), 1.0)
+    return quantile(NoncentralChisq(k, k / tau), 1.0 - alpha) / k
+end
+
 # =============================================================================
 # ADF Lag Selection & Regression Matrix
 # =============================================================================
@@ -225,8 +393,8 @@ All candidate lags are scored on a SINGLE fixed sample of `(n-1)-max_lags` obser
 (Ng & Perron 1995), so the AIC/BIC/HQIC are comparable across candidates — scoring each
 `p` on its own `(n-1)-p` sample (dropping `p` leading rows) compares criteria across
 different sample sizes and biases the choice toward too-few lags. The final ADF statistic
-is then computed by `adf_test` on the selected lag's natural sample (statsmodels
-`adfuller` convention).
+is then computed by `adf_test` on the selected lag's natural sample (standard
+post-selection ADF convention).
 """
 function adf_select_lags(y::AbstractVector{T}, max_lags::Int, regression::Symbol,
                          criterion::Symbol) where {T<:AbstractFloat}

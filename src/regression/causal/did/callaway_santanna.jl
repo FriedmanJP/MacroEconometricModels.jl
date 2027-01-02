@@ -197,6 +197,144 @@ function _cs_dr_cell(dy_t::Vector{T}, dy_c::Vector{T},
     end
 end
 
+# Helper: Mammen (1993) multiplier-bootstrap simultaneous sup-t critical value.
+# Supports unit-level ATT influence matrix `Phi_att` plus optional orthogonal
+# cohort-share weight-estimation vectors `cohort_s` (n_cohorts × n_cols) with
+# cohort unit counts `cohort_n` (Callaway & Sant'Anna 2021, §4.2, Algorithm 1).
+function _mammen_sup_t_crit(Phi_att::AbstractMatrix{T},
+                            se::Vector{T},
+                            active::Vector{Int},
+                            conf_level::T,
+                            n_boot::Int,
+                            rng::AbstractRNG;
+                            cohort_s::Union{Nothing,AbstractMatrix{T}}=nothing,
+                            cohort_n::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
+    n_act = length(active)
+    z_pw = T(_conf_z(Float64(conf_level)))
+    (n_act >= 2 && n_boot >= 1) || return (z_pw, :pointwise)
+
+    n_units = size(Phi_att, 1)
+    Phi_std = Matrix{T}(undef, n_units, n_act)
+    @inbounds for (j, idx) in enumerate(active)
+        inv_se = one(T) / se[idx]
+        for i in 1:n_units
+            Phi_std[i, j] = Phi_att[i, idx] * inv_se
+        end
+    end
+
+    s5 = sqrt(T(5))
+    v_lo = -(s5 - one(T)) / T(2)
+    v_hi = (s5 + one(T)) / T(2)
+    p_lo = (s5 + one(T)) / (T(2) * s5)
+
+    V_mult = Matrix{T}(undef, n_boot, n_units)
+    @inbounds for k in eachindex(V_mult)
+        V_mult[k] = rand(rng) < p_lo ? v_lo : v_hi
+    end
+    T_boot = V_mult * Phi_std
+
+    if cohort_s !== nothing && cohort_n !== nothing
+        n_coh = length(cohort_n)
+        S_std = Matrix{T}(undef, n_coh, n_act)
+        has_w = false
+        @inbounds for (j, idx) in enumerate(active)
+            inv_se = one(T) / se[idx]
+            for c in 1:n_coh
+                val = cohort_s[c, idx] * inv_se
+                S_std[c, j] = val
+                (val != zero(T) && cohort_n[c] > 0) && (has_w = true)
+            end
+        end
+        if has_w
+            W_mult = zeros(T, n_boot, n_coh)
+            @inbounds for c in 1:n_coh
+                nc = cohort_n[c]
+                nc > 0 || continue
+                if nc <= 200
+                    for b in 1:n_boot
+                        acc = zero(T)
+                        for _ in 1:nc
+                            acc += rand(rng) < p_lo ? v_lo : v_hi
+                        end
+                        W_mult[b, c] = acc
+                    end
+                else
+                    sc = sqrt(T(nc))
+                    for b in 1:n_boot
+                        W_mult[b, c] = sc * randn(rng, T)
+                    end
+                end
+            end
+            T_boot .+= W_mult * S_std
+        end
+    end
+
+    sup_t = Vector{T}(undef, n_boot)
+    @inbounds for b in 1:n_boot
+        mval = zero(T)
+        for j in 1:n_act
+            a = abs(T_boot[b, j])
+            a > mval && (mval = a)
+        end
+        sup_t[b] = mval
+    end
+    c_boot = T(quantile(sup_t, Float64(conf_level)))
+    if isfinite(c_boot)
+        return (max(c_boot, z_pw), :uniform)
+    end
+    return (z_pw, :pointwise)
+end
+
+# Compute Callaway & Sant'Anna (2021) simple post-treatment (g, t) cohort-size-weighted
+# aggregation and its influence-function standard error (including cohort-share weight
+# estimation uncertainty) directly from dense cell arrays.
+function _did_aggte_simple(gt_att::Matrix{T}, cohorts::Vector{Int},
+                           all_times::Vector{Int}, cell_ng::Matrix{T},
+                           cell_infl::Matrix{T}) where {T<:AbstractFloat}
+    n_cohorts = length(cohorts)
+    n_times = length(all_times)
+    n_units = size(cell_infl, 1)
+    cohort_n = Int[round(Int, maximum(@view(cell_ng[ci, :]); init=zero(T))) for ci in 1:n_cohorts]
+
+    cells = Tuple{Int,Int}[]
+    for ci in 1:n_cohorts, ti in 1:n_times
+        if all_times[ti] >= cohorts[ci] && isfinite(gt_att[ci, ti]) && cell_ng[ci, ti] > zero(T)
+            push!(cells, (ci, ti))
+        end
+    end
+    isempty(cells) && return (zero(T), zero(T), zeros(T, n_units), zeros(T, n_cohorts), cohort_n)
+
+    W = zero(T)
+    num = zero(T)
+    for (ci, ti) in cells
+        ng = cell_ng[ci, ti]
+        W += ng
+        num += ng * gt_att[ci, ti]
+    end
+    overall_att = num / W
+
+    phi_att = zeros(T, n_units)
+    s_w = zeros(T, n_cohorts)
+    @inbounds for (ci, ti) in cells
+        ng = cell_ng[ci, ti]
+        w = ng / W
+        col = (ci - 1) * n_times + ti
+        for u in 1:n_units
+            phi_att[u] += w * cell_infl[u, col]
+        end
+        if cohort_n[ci] > 0
+            s_w[ci] += (ng / (T(cohort_n[ci]) * W)) * (gt_att[ci, ti] - overall_att)
+        end
+    end
+    v_w = zero(T)
+    @inbounds for ci in 1:n_cohorts
+        cohort_n[ci] > 0 && (v_w += T(cohort_n[ci]) * s_w[ci]^2)
+    end
+    overall_var = sum(abs2, phi_att) + v_w
+    overall_se = sqrt(max(overall_var, zero(T)))
+    return (overall_att, overall_se, phi_att, s_w, cohort_n)
+end
+
 """
     _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                                 leads::Int=0, horizon::Int=5,
@@ -205,6 +343,7 @@ end
                                 cluster::Symbol=:unit,
                                 conf_level::Real=DEFAULT_CI_MICRO,
                                 base_period::Symbol=:varying,
+                                cband::Bool=true,
                                 n_boot::Int=200,
                                 rng::AbstractRNG=Random.Xoshiro(1234)) where {T}
 
@@ -218,7 +357,9 @@ Algorithm:
    - `:universal` base: always uses the immediately preceding observed period before `g`
 3. Aggregate: ATT(e) = sum_g w_g * ATT(g, g+e) with observed cell-size weights
 4. Analytical unit influence-function covariance V_evt = Φ'Φ and Mammen multiplier-bootstrap
-   simultaneous uniform confidence bands (Callaway & Sant'Anna 2021, §4.2).
+   simultaneous uniform confidence bands when `cband=true` (Callaway & Sant'Anna 2021, §4.2).
+5. Compute overall ATT and SE via Callaway & Sant'Anna (2021) simple post-treatment
+   `(g, t)` cohort-size-weighted aggregation.
 """
 function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                                      leads::Int=0, horizon::Int=5,
@@ -227,6 +368,7 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                                      cluster::Symbol=:unit,
                                      conf_level::Real=DEFAULT_CI_MICRO,
                                      base_period::Symbol=:varying,
+                                     cband::Bool=true,
                                      n_boot::Int=200,
                                      rng::AbstractRNG=Random.Xoshiro(1234)) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
@@ -269,9 +411,12 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
     end
 
     # Compute group-time ATTs + per-cell unit influence-function contributions.
+    # Dense `cell_infl_mat` stores unit IFs in `(ci, ti)` column order `(ci - 1) * n_times + ti`.
     group_time_att = fill(T(NaN), n_cohorts, n_times)
     group_time_se = fill(T(NaN), n_cohorts, n_times)
     n_units = pd.n_groups
+    cell_ng_mat = zeros(T, n_cohorts, n_times)
+    cell_infl_mat = zeros(T, n_units, n_cohorts * n_times)
     cell_infl = Dict{Tuple{Int,Int}, Tuple{Vector{Int}, Vector{T}}}()
     cell_ng = Dict{Tuple{Int,Int}, Int}()
 
@@ -363,6 +508,11 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
 
             group_time_att[ci, ti] = att_gt
             group_time_se[ci, ti] = sqrt(max(sum(abs2, infl_vals), zero(T)))
+            cell_ng_mat[ci, ti] = T(n_gt)
+            col_gt = (ci - 1) * n_times + ti
+            @inbounds for (u, v) in zip(infl_units, infl_vals)
+                cell_infl_mat[u, col_gt] += v
+            end
             cell_infl[(ci, ti)] = (infl_units, infl_vals)
             cell_ng[(ci, ti)] = n_gt
         end
@@ -435,7 +585,7 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                        for ei in 1:n_evt]
     att_vcov = Phi' * Phi
     att_vcov = (att_vcov .+ att_vcov') ./ 2               # symmetrize FP asymmetry
-    se_agg = sqrt.(max.(diag(att_vcov), zero(T)))
+    se_agg = _safe_diag_se(att_vcov)
     for ei in 1:n_evt
         if omitted_evt[ei]
             att_agg[ei] = T(NaN)
@@ -444,58 +594,21 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
     end
 
     # Simultaneous uniform confidence bands via Mammen (1993) multiplier bootstrap
-    # over all active event-time horizons (Callaway & Sant'Anna 2021, §4.2, Algorithm 1).
-    z_pw = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
-    active_e = [ei for ei in 1:n_evt if se_agg[ei] > T(1e-12) && isfinite(att_agg[ei])]
-    c_crit = z_pw
-    if length(active_e) >= 2 && n_boot >= 1
-        n_act = length(active_e)
-        Phi_std = Matrix{T}(undef, n_units, n_act)
-        @inbounds for (j, ei) in enumerate(active_e)
-            inv_se = one(T) / se_agg[ei]
-            for i in 1:n_units
-                Phi_std[i, j] = Phi[i, ei] * inv_se
-            end
-        end
-        s5 = sqrt(T(5))
-        v_lo = -(s5 - one(T)) / T(2)
-        v_hi = (s5 + one(T)) / T(2)
-        p_lo = (s5 + one(T)) / (T(2) * s5)
-        V_mult = Matrix{T}(undef, n_boot, n_units)
-        @inbounds for idx in eachindex(V_mult)
-            V_mult[idx] = rand(rng) < p_lo ? v_lo : v_hi
-        end
-        T_boot = V_mult * Phi_std
-        sup_t = Vector{T}(undef, n_boot)
-        @inbounds for b in 1:n_boot
-            mval = zero(T)
-            for j in 1:n_act
-                a = abs(T_boot[b, j])
-                a > mval && (mval = a)
-            end
-            sup_t[b] = mval
-        end
-        c_boot = T(quantile(sup_t, Float64(conf_level)))
-        if isfinite(c_boot)
-            c_crit = max(c_boot, z_pw)
-        end
+    # when cband=true (Callaway & Sant'Anna 2021, §4.2, Algorithm 1); pointwise otherwise.
+    z_pw = T(_conf_z(conf_level))
+    active_e = [ei for ei in 1:n_evt if isfinite(se_agg[ei]) && se_agg[ei] > T(1e-12) && isfinite(att_agg[ei])]
+    c_crit, band_type = if cband
+        _mammen_sup_t_crit(Phi, se_agg, active_e, T(conf_level), n_boot, rng)
+    else
+        (z_pw, :pointwise)
     end
     ci_lower = att_agg .- c_crit .* se_agg
     ci_upper = att_agg .+ c_crit .* se_agg
 
-    # Overall ATT: equal-weighted mean of estimated post-treatment ATTs; SE via full V_post.
-    post_idx = findall(>=(0), event_times_all)
-    valid_post = [idx for idx in post_idx if has_est[idx]]
-    if !isempty(valid_post)
-        n_post = length(valid_post)
-        overall_att = mean(att_agg[valid_post])
-        w = fill(one(T) / n_post, n_post)
-        Vp = att_vcov[valid_post, valid_post]
-        overall_se = sqrt(max(dot(w, Vp * w), zero(T)))
-    else
-        overall_att = zero(T)
-        overall_se = zero(T)
-    end
+    # Overall ATT: Callaway & Sant'Anna (2021) simple post-treatment (g, t)
+    # cohort-size-weighted aggregation and exact influence-function SE.
+    overall_att, overall_se, _, _, _ = _did_aggte_simple(
+        group_time_att, cohorts, all_times, cell_ng_mat, cell_infl_mat)
 
     n_treated = length([g for (g, t) in timing if t != 0])
 
@@ -506,5 +619,359 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                  :callaway_santanna,
                  pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, base_period;
-                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col],
+                 band_type=band_type, crit_value=c_crit,
+                 group_time_axis=:calendar, all_times=all_times,
+                 group_time_se=group_time_se, cell_ng=cell_ng_mat,
+                 cell_infl=cell_infl_mat)
+end
+
+# =============================================================================
+# aggte — Callaway & Sant'Anna (2021) Table 1 Aggregations
+# =============================================================================
+
+"""
+    aggte(r::DIDResult{T};
+          type::Symbol=:dynamic,
+          cband::Bool=(r.band_type === :uniform),
+          conf_level::Real=r.conf_level,
+          n_boot::Int=1000,
+          balance_e::Union{Nothing,Int}=nothing,
+          min_e::Real=-Inf,
+          max_e::Real=Inf,
+          rng::Union{Nothing,AbstractRNG}=nothing,
+          seed::Union{Nothing,Integer}=nothing) where {T<:AbstractFloat} -> DIDAggResult{T}
+
+Aggregate group-time average treatment effects `ATT(g, t)` from a [`DIDResult`](@ref)
+following Callaway & Sant'Anna (2021, Table 1), with unit-level influence-function
+standard errors (including cohort-share weight-estimation uncertainty) and optional
+Mammen (1993) multiplier-bootstrap simultaneous uniform confidence bands.
+
+# Arguments
+- `r::DIDResult{T}`: Fitted DiD result carrying `group_time_att`, `cohorts`,
+  `all_times`, `cell_ng`, and `cell_infl` (currently populated by
+  `method=:callaway_santanna`).
+
+# Keyword Arguments
+- `type::Symbol=:dynamic`: Aggregation scheme:
+  - `:simple` — cohort-size-weighted average over all valid post-treatment `(g, t)` cells (`t >= g`).
+  - `:group` — per-cohort average post-treatment ATT ``\\theta_S(g)`` with cohort-size-weighted overall summary.
+  - `:calendar` — per-post-period cohort-size-weighted ATT ``\\theta_C(t)`` with equal-period-weighted overall summary.
+  - `:dynamic` — per-event-time cohort-size-weighted ATT ``\\theta_{es}(e)`` with equal-weighted post-treatment summary.
+- `cband::Bool=(r.band_type === :uniform)`: Compute simultaneous uniform sup-`t` confidence
+  bands via the Mammen (1993) multiplier bootstrap when `true` and at least two active
+  coordinates exist; pointwise normal intervals otherwise.
+- `conf_level::Real=r.conf_level`: Confidence level in `(0, 1)`.
+- `n_boot::Int=1000`: Number of multiplier-bootstrap draws for simultaneous bands (`>= 1`).
+- `balance_e::Union{Nothing,Int}=nothing`: For `type=:dynamic`, restrict to cohorts observed
+  at every post-treatment event time in `0:dt:balance_e` and cap upper event time at `balance_e`.
+- `min_e::Real=-Inf`: Lower event-time bound for `type=:dynamic`.
+- `max_e::Real=Inf`: Upper event-time bound for `type=:dynamic`.
+- `rng::Union{Nothing,AbstractRNG}=nothing`: Optional random number generator for bootstrap draws.
+- `seed::Union{Nothing,Integer}=nothing`: Optional integer seed overriding `rng`.
+
+# Returns
+[`DIDAggResult{T}`](@ref) with component estimates, covariance matrix, confidence bands,
+and scalar overall summary.
+
+# References
+- Callaway, B. & Sant'Anna, P. H. C. (2021). *JoE* 225(2), 200-230.
+- Mammen, E. (1993). *Annals of Statistics* 21(1), 255-285.
+"""
+function aggte(r::DIDResult{T};
+               type::Symbol=:dynamic,
+               cband::Bool=(r.band_type === :uniform),
+               conf_level::Real=r.conf_level,
+               n_boot::Int=1000,
+               balance_e::Union{Nothing,Int}=nothing,
+               min_e::Real=-Inf,
+               max_e::Real=Inf,
+               rng::Union{Nothing,AbstractRNG}=nothing,
+               seed::Union{Nothing,Integer}=nothing) where {T<:AbstractFloat}
+    validate_option(type, "type", (:simple, :group, :calendar, :dynamic))
+    lv = T(_validate_conf_level(conf_level))
+    n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
+    eff_rng = _resolve_repro_rng(rng === nothing ? Random.default_rng() : rng, seed)
+
+    if r.group_time_att === nothing || r.cell_infl === nothing ||
+       r.cohorts === nothing || r.all_times === nothing || r.cell_ng === nothing
+        throw(ArgumentError(
+            "aggte requires group_time_att, cohorts, all_times, cell_ng, and cell_infl " *
+            "(currently populated by estimate_did(...; method=:callaway_santanna)). " *
+            "Got method=:$(r.method)."))
+    end
+
+    gt_att = r.group_time_att
+    cohorts = r.cohorts
+    all_times = r.all_times
+    cell_ng = r.cell_ng
+    cell_infl = r.cell_infl
+    n_cohorts = length(cohorts)
+    n_times = length(all_times)
+    n_units = size(cell_infl, 1)
+
+    size(gt_att) == (n_cohorts, n_times) || throw(ArgumentError(
+        "group_time_att size $(size(gt_att)) does not match (length(cohorts)=$n_cohorts, length(all_times)=$n_times)."))
+    size(cell_ng) == (n_cohorts, n_times) || throw(ArgumentError(
+        "cell_ng size $(size(cell_ng)) does not match (length(cohorts)=$n_cohorts, length(all_times)=$n_times)."))
+    size(cell_infl, 2) == n_cohorts * n_times || throw(ArgumentError(
+        "cell_infl column count $(size(cell_infl, 2)) does not match n_cohorts * n_times = $(n_cohorts * n_times)."))
+
+    z_pw = T(_conf_z(Float64(lv)))
+
+    local overall_att::T, overall_se::T
+    local att::Vector{T}, se::Vector{T}, coords::Vector{Int}
+    local vcov_mat::Matrix{T}, Phi_att::Matrix{T}, cohort_s::Matrix{T}, cohort_n::Vector{Int}
+
+    if type === :simple
+        has_post = false
+        for ci in 1:n_cohorts, ti in 1:n_times
+            if all_times[ti] >= cohorts[ci] && isfinite(gt_att[ci, ti]) && cell_ng[ci, ti] > zero(T)
+                has_post = true
+                break
+            end
+        end
+        has_post || throw(ArgumentError(
+            "aggte: no valid post-treatment (g, t) cells available for aggregation."))
+        overall_att, overall_se, phi_ov, s_ov, cohort_n = _did_aggte_simple(
+            gt_att, cohorts, all_times, cell_ng, cell_infl)
+        coords = Int[0]
+        att = T[overall_att]
+        se = T[overall_se]
+        vcov_mat = fill(overall_se^2, 1, 1)
+        Phi_att = reshape(phi_ov, n_units, 1)
+        cohort_s = reshape(s_ov, n_cohorts, 1)
+    else
+        cohort_n = Int[round(Int, maximum(@view(cell_ng[ci, :]); init=zero(T))) for ci in 1:n_cohorts]
+
+        if type === :group
+            active_ci = Int[]
+            cells_by_g = Vector{Vector{Int}}()
+            for ci in 1:n_cohorts
+                tis = Int[ti for ti in 1:n_times
+                          if all_times[ti] >= cohorts[ci] && isfinite(gt_att[ci, ti]) && cell_ng[ci, ti] > zero(T)]
+                if !isempty(tis)
+                    push!(active_ci, ci)
+                    push!(cells_by_g, tis)
+                end
+            end
+            isempty(active_ci) && throw(ArgumentError(
+                "aggte: no valid post-treatment (g, t) cells available for :group aggregation."))
+            K = length(active_ci)
+            coords = Int[cohorts[ci] for ci in active_ci]
+            att = zeros(T, K)
+            Phi_att = zeros(T, n_units, K)
+            cohort_s = zeros(T, n_cohorts, K)
+            for k in 1:K
+                ci = active_ci[k]
+                tis = cells_by_g[k]
+                inv_m = one(T) / T(length(tis))
+                s_val = zero(T)
+                @inbounds for ti in tis
+                    s_val += gt_att[ci, ti]
+                    col = (ci - 1) * n_times + ti
+                    for u in 1:n_units
+                        Phi_att[u, k] += inv_m * cell_infl[u, col]
+                    end
+                end
+                att[k] = s_val * inv_m
+            end
+            V_att = Phi_att' * Phi_att
+            vcov_mat = Matrix{T}((V_att .+ V_att') ./ T(2))
+            se = _safe_diag_se(vcov_mat)
+
+            w_raw = T[T(cohort_n[ci]) for ci in active_ci]
+            sum_Ng = sum(w_raw)
+            w_g = w_raw ./ sum_Ng
+            overall_att = dot(w_g, att)
+            phi_ov = Phi_att * w_g
+            s_ov = zeros(T, n_cohorts)
+            @inbounds for k in 1:K
+                ci = active_ci[k]
+                s_ov[ci] = (att[k] - overall_att) / sum_Ng
+            end
+            v_w_ov = zero(T)
+            @inbounds for ci in 1:n_cohorts
+                cohort_n[ci] > 0 && (v_w_ov += T(cohort_n[ci]) * s_ov[ci]^2)
+            end
+            overall_se = sqrt(max(sum(abs2, phi_ov) + v_w_ov, zero(T)))
+
+        elseif type === :calendar
+            active_ti = Int[]
+            cells_by_t = Vector{Vector{Int}}()
+            for ti in 1:n_times
+                cis = Int[ci for ci in 1:n_cohorts
+                          if all_times[ti] >= cohorts[ci] && isfinite(gt_att[ci, ti]) && cell_ng[ci, ti] > zero(T)]
+                if !isempty(cis)
+                    push!(active_ti, ti)
+                    push!(cells_by_t, cis)
+                end
+            end
+            isempty(active_ti) && throw(ArgumentError(
+                "aggte: no valid post-treatment (g, t) cells available for :calendar aggregation."))
+            K = length(active_ti)
+            coords = Int[all_times[ti] for ti in active_ti]
+            att = zeros(T, K)
+            Phi_att = zeros(T, n_units, K)
+            cohort_s = zeros(T, n_cohorts, K)
+            for k in 1:K
+                ti = active_ti[k]
+                cis = cells_by_t[k]
+                W_t = zero(T)
+                num_t = zero(T)
+                for ci in cis
+                    ng = cell_ng[ci, ti]
+                    W_t += ng
+                    num_t += ng * gt_att[ci, ti]
+                end
+                att[k] = num_t / W_t
+                @inbounds for ci in cis
+                    ng = cell_ng[ci, ti]
+                    w = ng / W_t
+                    col = (ci - 1) * n_times + ti
+                    for u in 1:n_units
+                        Phi_att[u, k] += w * cell_infl[u, col]
+                    end
+                    if cohort_n[ci] > 0
+                        cohort_s[ci, k] += (ng / (T(cohort_n[ci]) * W_t)) * (gt_att[ci, ti] - att[k])
+                    end
+                end
+            end
+            V_att = Phi_att' * Phi_att
+            V_w = if any(!iszero, cohort_s)
+                S_sc = cohort_s .* sqrt.(T.(cohort_n))
+                S_sc' * S_sc
+            else
+                zeros(T, K, K)
+            end
+            V_tot = V_att .+ V_w
+            vcov_mat = Matrix{T}((V_tot .+ V_tot') ./ T(2))
+            se = _safe_diag_se(vcov_mat)
+
+            w_ov = fill(one(T) / T(K), K)
+            overall_att = mean(att)
+            overall_se = sqrt(max(dot(w_ov, vcov_mat * w_ov), zero(T)))
+
+        else  # :dynamic
+            min_e <= max_e || throw(ArgumentError(
+                "min_e ($min_e) must be <= max_e ($max_e)."))
+            dt = _panel_time_step(all_times)
+            tpos = Dict{Int,Int}(tv => idx for (idx, tv) in enumerate(all_times))
+            allowed_ci = if balance_e === nothing
+                collect(1:n_cohorts)
+            else
+                balance_e >= 0 || throw(ArgumentError(
+                    "balance_e must be >= 0, got $balance_e."))
+                req_es = collect(0:dt:balance_e)
+                keep = Int[]
+                for ci in 1:n_cohorts
+                    ok = true
+                    for er in req_es
+                        ti = get(tpos, cohorts[ci] + er, nothing)
+                        if ti === nothing || !isfinite(gt_att[ci, ti]) || cell_ng[ci, ti] <= zero(T)
+                            ok = false
+                            break
+                        end
+                    end
+                    ok && push!(keep, ci)
+                end
+                isempty(keep) && throw(ArgumentError(
+                    "aggte: no cohorts are observed for all event times 0:$balance_e."))
+                keep
+            end
+            eff_max_e = balance_e === nothing ? max_e : min(max_e, balance_e)
+
+            cells_by_e = Dict{Int, Vector{Tuple{Int,Int}}}()
+            for ci in allowed_ci, ti in 1:n_times
+                (isfinite(gt_att[ci, ti]) && cell_ng[ci, ti] > zero(T)) || continue
+                e = all_times[ti] - cohorts[ci]
+                (min_e <= e <= eff_max_e) || continue
+                push!(get!(() -> Tuple{Int,Int}[], cells_by_e, e), (ci, ti))
+            end
+            isempty(cells_by_e) && throw(ArgumentError(
+                "aggte: no event-time cells match [min_e, max_e]" *
+                (balance_e === nothing ? "." : " and balance_e=$balance_e.")))
+
+            coords = sort(collect(keys(cells_by_e)))
+            K = length(coords)
+            att = zeros(T, K)
+            Phi_att = zeros(T, n_units, K)
+            cohort_s = zeros(T, n_cohorts, K)
+            for k in 1:K
+                e = coords[k]
+                if r.base_period === :universal && e == r.reference_period
+                    att[k] = zero(T)
+                    continue
+                end
+                ce_list = cells_by_e[e]
+                W_e = zero(T)
+                num_e = zero(T)
+                for (ci, ti) in ce_list
+                    ng = cell_ng[ci, ti]
+                    W_e += ng
+                    num_e += ng * gt_att[ci, ti]
+                end
+                att[k] = num_e / W_e
+                @inbounds for (ci, ti) in ce_list
+                    ng = cell_ng[ci, ti]
+                    w = ng / W_e
+                    col = (ci - 1) * n_times + ti
+                    for u in 1:n_units
+                        Phi_att[u, k] += w * cell_infl[u, col]
+                    end
+                    if cohort_n[ci] > 0
+                        cohort_s[ci, k] += (ng / (T(cohort_n[ci]) * W_e)) * (gt_att[ci, ti] - att[k])
+                    end
+                end
+            end
+            V_att = Phi_att' * Phi_att
+            V_w = if any(!iszero, cohort_s)
+                S_sc = cohort_s .* sqrt.(T.(cohort_n))
+                S_sc' * S_sc
+            else
+                zeros(T, K, K)
+            end
+            V_tot = V_att .+ V_w
+            vcov_mat = Matrix{T}((V_tot .+ V_tot') ./ T(2))
+            se = _safe_diag_se(vcov_mat)
+
+            post_k = findall(>=(0), coords)
+            if !isempty(post_k)
+                w_ov = fill(one(T) / T(length(post_k)), length(post_k))
+                overall_att = mean(att[post_k])
+                overall_se = sqrt(max(dot(w_ov, vcov_mat[post_k, post_k] * w_ov), zero(T)))
+            else
+                overall_att = T(NaN)
+                overall_se = T(NaN)
+            end
+        end
+    end
+
+    active = [k for k in eachindex(att) if isfinite(att[k]) && isfinite(se[k]) && se[k] > T(1e-12)]
+    crit_value, band_type = if cband && type !== :simple
+        _mammen_sup_t_crit(Phi_att, se, active, lv, n_boot, eff_rng;
+                           cohort_s=cohort_s, cohort_n=cohort_n)
+    else
+        (z_pw, :pointwise)
+    end
+    ci_lower = att .- crit_value .* se
+    ci_upper = att .+ crit_value .* se
+
+    overall_ci_lower = isfinite(overall_se) ? overall_att - z_pw * overall_se : T(NaN)
+    overall_ci_upper = isfinite(overall_se) ? overall_att + z_pw * overall_se : T(NaN)
+
+    man = capture_manifest(; seed=seed, rng=eff_rng, data=gt_att,
+        settings=Dict{String,Any}(
+            "type" => String(type), "cband" => cband,
+            "conf_level" => Float64(lv), "n_boot" => n_boot,
+            "balance_e" => (balance_e === nothing ? "none" : balance_e),
+            "min_e" => (isfinite(min_e) ? Float64(min_e) : string(min_e)),
+            "max_e" => (isfinite(max_e) ? Float64(max_e) : string(max_e)),
+            "method" => String(r.method)))
+
+    return DIDAggResult{T}(
+        type, overall_att, overall_se, overall_ci_lower, overall_ci_upper,
+        att, se, ci_lower, ci_upper, coords, vcov_mat,
+        band_type, crit_value, lv,
+        r.n_obs, r.n_groups, r.method, r.outcome_var, r.treatment_var, man)
 end

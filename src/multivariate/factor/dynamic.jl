@@ -584,7 +584,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
 
         F_se = Matrix{T}(undef, h, r)
         for step in 1:h
-            F_se[step, :] = sqrt.(max.(diag(factor_mse[step]), zero(T)))
+            F_se[step, :] = _safe_diag_se(factor_mse[step])
         end
         F_lo = F_fc .- z_val .* F_se
         F_hi = F_fc .+ z_val .* F_se

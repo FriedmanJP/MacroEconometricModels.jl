@@ -376,12 +376,13 @@ innovations ``\\varepsilon_{t+1}`` by delegating to `irf(to_abcd(innov), horizon
 - `horizon::Int=20`: positive impulse response horizon.
 
 # Keyword Arguments
-- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for analytical Wold-innovation IRFs; other values throw `ArgumentError`).
 
 # Returns
 - `ImpulseResponse{T}`: analytical Wold-innovation impulse response trajectories.
 """
 function irf(innov::InnovationsRepresentation{T}, horizon::Int=20;
              ci_method::Symbol=:none) where {T<:AbstractFloat}
+    validate_option(ci_method, "ci_method", (:none,))
     return irf(to_abcd(innov), horizon; ci_method=ci_method)
 end

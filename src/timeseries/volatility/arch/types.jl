@@ -285,8 +285,9 @@ function _show_volatility_model(io::IO, header::String, m;
     _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
 
     # Publication-quality coefficient table
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
 
     _sig_legend(io)
 end

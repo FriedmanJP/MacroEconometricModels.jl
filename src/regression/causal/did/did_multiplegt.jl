@@ -31,6 +31,7 @@ For each cohort g (switching at time g):
 Aggregates with cohort-size weights: ATT(e) = sum_g w_g * DID_g(e).
 
 Returns `(att, group_time_effects)` where `group_time_effects` is n_cohorts x n_events.
+Pass `return_counts=true` to also return the aligned `cell_obs_counts` matrix.
 """
 function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
                               timing::Dict{Int, Int},
@@ -41,7 +42,8 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
                               control_group::Symbol,
                               all_times::Vector{Int},
                               n_groups::Int;
-                              cov_panel::Union{Nothing, Dict{Int, Dict{Int, Vector{V}}}}=nothing) where {V}
+                              cov_panel::Union{Nothing, Dict{Int, Dict{Int, Vector{V}}}}=nothing,
+                              return_counts::Bool=false) where {V}
     # Infer float type from panel values
     T_type = if !isempty(panel)
         first_unit = first(panel)
@@ -174,7 +176,7 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
         end
     end
 
-    return (att, group_time_effects)
+    return return_counts ? (att, group_time_effects, cell_obs_counts) : (att, group_time_effects)
 end
 
 # =============================================================================
@@ -249,12 +251,26 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
     end
 
     # -----------------------------------------------------------------
-    # Point estimates
+    # Point estimates (map cohort × event-time onto calendar all_times axis)
     # -----------------------------------------------------------------
-    att, group_time_att = _dcdh_point_estimate(panel, timing, cohorts, never_treated,
-                                               event_times_all, reference_period,
-                                               control_group, all_times, pd.n_groups;
-                                               cov_panel=cov_panel)
+    att, group_time_evt, cell_counts_evt = _dcdh_point_estimate(
+        panel, timing, cohorts, never_treated,
+        event_times_all, reference_period,
+        control_group, all_times, pd.n_groups;
+        cov_panel=cov_panel, return_counts=true)
+    n_times = length(all_times)
+    tpos = Dict{Int,Int}(tv => k for (k, tv) in enumerate(all_times))
+    dt_cal = _panel_time_step(all_times)
+    group_time_att = fill(T(NaN), length(cohorts), n_times)
+    cell_ng_mat = zeros(T, length(cohorts), n_times)
+    for (ci, g_time) in enumerate(cohorts), (ei, e) in enumerate(event_times_all)
+        val = group_time_evt[ci, ei]
+        isnan(val) && continue
+        ti = get(tpos, g_time + e * dt_cal, nothing)
+        ti === nothing && continue
+        group_time_att[ci, ti] = val
+        cell_ng_mat[ci, ti] = cell_counts_evt[ci, ei]
+    end
     omitted_evt = [!isfinite(att[ei]) && event_times_all[ei] != reference_period for ei in 1:n_evt]
 
     # -----------------------------------------------------------------
@@ -332,14 +348,14 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
             end
             att_vcov = Matrix{T}((V_pw .+ V_pw') ./ 2)
         end
-        se = sqrt.(max.(diag(att_vcov), zero(T)))
+        se = _safe_diag_se(att_vcov)
     end
     for ei in 1:n_evt
         omitted_evt[ei] && (se[ei] = T(NaN))
     end
 
     # CIs
-    z = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
+    z = T(_conf_z(conf_level))
     ci_lower = att .- z .* se
     ci_upper = att .+ z .* se
 
@@ -364,5 +380,8 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :did_multiplegt, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal;
-                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col],
+                 band_type=:pointwise, crit_value=z,
+                 group_time_axis=:calendar, all_times=all_times,
+                 cell_ng=cell_ng_mat)
 end

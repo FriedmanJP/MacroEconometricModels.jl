@@ -512,7 +512,7 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     h < 1 && throw(ArgumentError("h must be ≥ 1"))
     p < 1 && throw(ArgumentError("p must be ≥ 1"))
     _validate_conf_level(conf_level)
-    ci_method ∈ (:none, :theoretical, :bootstrap) || throw(ArgumentError("ci_method must be :none, :theoretical, or :bootstrap"))
+    validate_option(ci_method, "ci_method", (:none, :theoretical, :bootstrap))
 
     r = m.r
     T_obs, N = size(m.X)
@@ -560,7 +560,7 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
 
         F_se = Matrix{T}(undef, h, r)
         for step in 1:h
-            F_se[step, :] = sqrt.(max.(diag(factor_mse[step]), zero(T)))
+            F_se[step, :] = _safe_diag_se(factor_mse[step])
         end
         F_lo = F_fc .- z_val .* F_se
         F_hi = F_fc .+ z_val .* F_se

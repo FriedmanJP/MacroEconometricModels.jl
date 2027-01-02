@@ -133,10 +133,15 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
                                  gid, tid, nothing, ["u$i" for i in 1:7],
                                  7, 2, 49, true, ["fx"], Dict{String,String}(), Symbol[])
         sa2 = estimate_did(pd2, "outcome", "treat_time"; method=:sun_abraham, leads=1, horizon=3)
-        # cohorts sorted [3, 5]; at l=3, g=3⇒t=6 (present), g=5⇒t=8 (absent, max period 7).
+        # cohorts sorted [3, 5]; group_time_att columns follow calendar all_times = 1:7.
+        # At l=3, g=3⇒t=6 (present), g=5⇒t=8 (absent, max period 7).
         r3 = findfirst(==(3), sa2.event_times)
-        @test isapprox(sa2.att[r3], sa2.group_time_att[1, r3]; atol=1e-10)  # weight 1 on g=3
-        @test sa2.group_time_att[2, r3] == 0.0                             # g=5 absent ⇒ no col
+        t6 = findfirst(==(6), sa2.all_times)
+        @test sa2.group_time_axis === :calendar
+        @test size(sa2.group_time_att) == (length(sa2.cohorts), length(sa2.all_times))
+        @test isapprox(sa2.att[r3], sa2.group_time_att[1, t6]; atol=1e-10)  # weight 1 on g=3
+        @test !(8 in sa2.all_times)                                        # g=5, l=3 out of range
+        @test isnan(sa2.group_time_att[2, findfirst(==(4), sa2.all_times)]) # g=5, l=-1 ref ⇒ NaN
 
         # --- Real-panel covariance invariants + overall/vcov wiring ---
         pd, _ = _make_did_panel(seed=3300, n_units=150, n_periods=25)

@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # Contract catalog for :regression, :teststat, and :io pillars
-# (122 serializable types including LeontiefModel and GhoshModel).
+# (123 serializable types including LeontiefModel, GhoshModel, and DIDAggResult).
 # Included inside `module TestFixtures`; lazy closures only.
 
 const _CAT_REG_XY = Base.OncePerProcess{Any}() do
@@ -115,7 +115,7 @@ const _CAT_REG_DID = Base.OncePerProcess{Any}() do
                  method=:callaway_santanna, leads=2, horizon=3, base_period=:universal)
 end
 
-# ── :regression (50) ─────────────────────────────────────────────────────────
+# ── :regression (51) ─────────────────────────────────────────────────────────
 register_contract!(:regression, "RegModel", fixture_reg;
                    serial_mode=:full, reporting=true, reporting_table=true)
 register_contract!(:regression, "LogitModel", _CAT_REG_LOGIT;
@@ -258,6 +258,7 @@ register_contract!(:regression, "HansenJTestResult", () -> HansenJTestResult{Flo
 register_contract!(:regression, "BrantTestResult", () -> BrantTestResult{Float64}(2.1, 0.35, 2, [0.32], ones(1, 2)))
 register_contract!(:regression, "HausmanIIAResult", () -> HausmanIIAResult{Float64}(0.8, 0.67, 2, 3))
 register_contract!(:regression, "DIDResult", _CAT_REG_DID; serial_mode=:full)
+register_contract!(:regression, "DIDAggResult", () -> aggte(_CAT_REG_DID(); type=:dynamic, n_boot=100, seed=780))
 register_contract!(:regression, "EventStudyLP", () -> estimate_did_event_study(
     _CAT_REG_DID_PD(), :y, :treat_time; horizon=3, leads=2, lags=1))
 register_contract!(:regression, "LPDiDResult", () -> estimate_did_lp(

@@ -139,6 +139,7 @@ in log-likelihood is below `tol * (|loglik| + 1)`.
 - `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required for `:cluster`)
 - `max_iter::Int=100` — maximum IRLS iterations
 - `tol::Real=default_abstol(T)` — convergence tolerance
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`)
 - `depvar::String="y"` — dependent variable name
 
 # Returns
@@ -169,6 +170,7 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
                          clusters::Union{Nothing,AbstractVector}=nothing,
                          max_iter::Int=100,
                          tol::Real=default_abstol(T),
+                         collinearity::Symbol=:omit,
                          depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
@@ -199,14 +201,22 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
     length(vn) == k || throw(ArgumentError("varnames must have length $k"))
 
     Xm = Matrix{T}(X)
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_probit")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_probit: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
 
     # ---- IRLS estimation ----
-    beta, mu, w, loglik_val, converged, iterations = _irls_probit(yv, Xm;
-                                                                    max_iter=max_iter, tol=T(tol))
+    beta_fit, mu, w, loglik_val, converged, iterations = _irls_probit(yv, X_fit;
+                                                                       max_iter=max_iter, tol=T(tol))
     converged || _warn_nonconvergence("estimate_probit", iterations, max_iter)
 
     # ---- Separation check (Albert & Anderson 1984) ----
-    if _detect_separation(yv, Xm * beta, mu, beta)
+    if _detect_separation(yv, X_fit * beta_fit, mu, beta_fit)
         converged = false
         @warn "perfect (quasi-)separation detected in probit estimation; the MLE does not exist or lies on the boundary — coefficients and standard errors are unreliable"
     end
@@ -220,12 +230,12 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
     pseudo_r2 = one(T) - loglik_val / loglik_null
 
     # ---- AIC / BIC ----
-    aic_val = -2 * loglik_val + 2 * T(k)
-    bic_val = -2 * loglik_val + log(T(n)) * T(k)
+    aic_val = -2 * loglik_val + 2 * T(k_eff)
+    bic_val = -2 * loglik_val + log(T(n)) * T(k_eff)
 
     # ---- Covariance matrix ----
     is_mle_cov = (cov_type === :ols || cov_type === :mle)
-    eta_hat = Xm * beta
+    eta_hat = X_fit * beta_fit
     score_resid = if !is_mle_cov || info_type === :oim
         dist = Normal(zero(T), one(T))
         sr = similar(mu)
@@ -259,16 +269,21 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
         wo
     end
 
-    XtWX = Xm' * Diagonal(w_info) * Xm
+    XtWX = X_fit' * Diagonal(w_info) * X_fit
     info_inv = robust_inv(XtWX)
 
-    if is_mle_cov
-        vcov_mat = info_inv
+    vcov_fit = if is_mle_cov
+        info_inv
     else
         # Sandwich: V = info_inv * S * info_inv using the probit score residual s_i.
         # HC2/HC3 leverage uses the active information weights: h_ii = w_i x_i'(X'WX)^{-1}x_i.
-        vcov_mat = _reg_vcov(Xm, score_resid, cov_type, info_inv; clusters=clusters, weights=w_info)
+        _reg_vcov(X_fit, score_resid, cov_type, info_inv; clusters=clusters, weights=w_info)
     end
+
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_fit
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_fit
 
     # ---- Deviance residuals (same formula as logit) ----
     dev_resid = _deviance_residuals(yv, mu)

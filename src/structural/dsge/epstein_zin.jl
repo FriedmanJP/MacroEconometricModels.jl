@@ -302,6 +302,7 @@ function _sss_irf(
     ci_method::Symbol=:none,
 ) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("irf: horizon must be >= 1, got $horizon."))
+    validate_option(ci_method, "ci_method", (:none,))
     sss = stochastic_steady_state(sol; method=sss_method)
     pss = pruned_state_space(sol)
     n = pss.n

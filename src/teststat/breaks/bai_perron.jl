@@ -514,7 +514,7 @@ function _segment_se(y::AbstractVector{T}, X::AbstractMatrix{T},
     b = XtX_inv * (X_seg' * y_seg)
     resid = y_seg - X_seg * b
     sigma2 = sum(resid .^ 2) / max(1, n_seg - k)
-    se = sqrt.(max.(diag(sigma2 * XtX_inv), zero(T)))
+    se = _safe_diag_se(sigma2 * XtX_inv)
     Vector{T}(se)
 end
 

@@ -207,7 +207,9 @@ for MT in (:SURModel, :ThreeSLSModel)
         StatsAPI.stderror(m::$MT) = reduce(vcat, m.ses)
         StatsAPI.nobs(m::$MT) = m.nobs
         StatsAPI.residuals(m::$MT) = m.residuals
-        StatsAPI.dof(m::$MT) = sum(length, m.betas)
+        StatsAPI.dof(m::$MT) = sum(om -> count(!, om),
+            _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat;
+                                        restricted=(m isa SURModel && m.restricted)))
         StatsAPI.dof_residual(m::$MT) = max(m.nobs * length(m.betas) - dof(m), 0)
         StatsAPI.r2(m::$MT) = m.mcelroy_r2
         StatsAPI.islinear(::$MT) = true
@@ -257,7 +259,7 @@ function StatsAPI.vcov(m::FAVARModel{T}) where {T}
     Sigma_dof = (m.U' * m.U) / T(df)
     return kron(Sigma_dof, robust_inv(X' * X))
 end
-StatsAPI.stderror(m::FAVARModel) = sqrt.(max.(diag(vcov(m)), zero(eltype(m.B))))
+StatsAPI.stderror(m::FAVARModel) = _safe_diag_se(vcov(m))
 function StatsAPI.confint(m::FAVARModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
     b, se = vec(m.B), stderror(m)
@@ -363,7 +365,7 @@ function StatsAPI.vcov(m::DSGEVARPosterior)
     return cov(_bdraws_matrix(m.B_draws, m.n))
 end
 function StatsAPI.stderror(m::DSGEVARPosterior)
-    return sqrt.(max.(diag(vcov(m)), zero(eltype(m.B_draws))))
+    return _safe_diag_se(vcov(m))
 end
 function StatsAPI.confint(m::DSGEVARPosterior; level::Real=DEFAULT_CI_MACRO)
     if m.theta_draws !== nothing && !isempty(m.param_names) &&

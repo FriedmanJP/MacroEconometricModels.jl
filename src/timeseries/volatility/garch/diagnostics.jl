@@ -317,7 +317,7 @@ function test_sign_bias(z::AbstractVector{T}) where {T<:AbstractFloat}
     kX = size(X, 2)
     sigma2 = max(ss_res / (neff - kX), zero(T))
     V = sigma2 * XtX_inv
-    se = sqrt.(max.(diag(V), zero(T)))
+    se = _safe_diag_se(V)
     tdist = TDist(neff - kX)
     tstat = Vector{T}(undef, kX)
     pind = Vector{T}(undef, kX)

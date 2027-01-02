@@ -393,6 +393,7 @@ fall *below 1* — that is the intended finite-sample correction and is **not** 
 - `cov_type::Symbol` — covariance estimator: `:ols`, `:hc0`, `:hc1` (default), `:hc2`, `:hc3`, or `:cluster`
 - `clusters::Union{Nothing,AbstractVector}` — cluster assignments (required when `cov_type == :cluster`; requires `>= 2` clusters)
 - `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
+- `collinearity::Symbol` — rank-deficiency handling for exogenous controls (`:omit`, default, or `:error` to throw `SingularSystemError`)
 - `depvar::String` — dependent variable name (default `"y"`)
 
 # Returns
@@ -440,6 +441,7 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
                      cov_type::Symbol=:hc1,
                      clusters::Union{Nothing,AbstractVector}=nothing,
                      varnames::Union{Nothing,Vector{String}}=nothing,
+                     collinearity::Symbol=:omit,
                      depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
@@ -489,13 +491,10 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     Zm = Matrix{T}(Z)
     yv = Vector{T}(y)
 
-    # ---- Collinear exogenous controls & IV rank condition (#980) ----
+    # ---- Collinear exogenous controls & IV rank condition (#980, #1181) ----
     incl = setdiff(1:k, endogenous)
     W_raw = Xm[:, incl]
-    keep_w, omit_w, _ = _detect_collinear_columns(W_raw, vn[incl])
-    for nm in omit_w
-        @info "Note: '$nm' omitted due to collinearity."
-    end
+    keep_w, _, _ = _resolve_collinearity(W_raw, vn[incl], collinearity; caller="estimate_iv")
     W_eff = W_raw[:, keep_w]
     kept_excl_orig = vcat(incl[keep_w], sort(unique(endogenous)))
     has_exog_omit = !all(keep_w)

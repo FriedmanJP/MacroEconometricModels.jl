@@ -9,7 +9,8 @@
 # p-value, 5% decision mirroring show() (critical-value comparison with the
 # show() tail when the type carries CVs, else p < 0.05), and 1/5/10% CVs.
 # Test-specific findings (breaks, ranks, estimates) ride in extra columns;
-# spec metadata (lags, df, nobs, kernels) stays in fields.
+# spec metadata (h0, h1, lags, df, nobs, kernels, cv_source, pvalue_method,
+# reference) is exposed via `metadata(r; style=false)` alongside struct fields.
 
 function _new_test_cols()
     return (
@@ -464,8 +465,9 @@ end
 
 function _coef_nt(r::NgPerronResult)
     c = _new_test_cols()
-    for (nm, st) in (("MZa", r.MZa), ("MZt", r.MZt), ("MSB", r.MSB), ("MPT", r.MPT))
-        _test_push!(c, "Ng-Perron $nm", st, missing, r.critical_values[Symbol(nm)], :left)
+    pvals = _ng_perron_pvalues(r)
+    for (i, (nm, st)) in enumerate((("MZa", r.MZa), ("MZt", r.MZt), ("MSB", r.MSB), ("MPT", r.MPT)))
+        _test_push!(c, "Ng-Perron $nm", st, pvals[i], r.critical_values[Symbol(nm)], :left)
     end
     return c
 end
@@ -474,8 +476,9 @@ function _coef_nt(r::DFGLSResult)
     c = _new_test_cols()
     _test_push!(c, "DF-GLS τ", r.statistic, r.pvalue, r.critical_values, :left)
     _test_push!(c, "ERS Pt", r.pt_statistic, r.pt_pvalue, r.pt_critical_values, :left)
-    for (nm, st) in (("MZa", r.MZa), ("MZt", r.MZt), ("MSB", r.MSB), ("MPT", r.MPT))
-        _test_push!(c, "DF-GLS $nm", st, missing, r.mgls_critical_values[Symbol(nm)], :left)
+    m_pvals = _dfgls_m_pvalues(r)
+    for (i, (nm, st)) in enumerate((("MZa", r.MZa), ("MZt", r.MZt), ("MSB", r.MSB), ("MPT", r.MPT)))
+        _test_push!(c, "DF-GLS $nm", st, m_pvals[i], r.mgls_critical_values[Symbol(nm)], :left)
     end
     return c
 end
@@ -547,14 +550,20 @@ end
 
 function _coef_nt(r::HEGYResult)
     c = _new_test_cols()
-    _test_push!(c, "HEGY t(0)", r.t_zero, missing, r.t_zero_cv, :left)
-    _test_push!(c, "HEGY t(π)", r.t_nyquist, missing, r.t_nyquist_cv, :left)
+    pvals = _hegy_pvalues(r)
+    idx = 1
+    _test_push!(c, "HEGY t(0)", r.t_zero, pvals[idx], r.t_zero_cv, :left)
+    idx += 1
+    _test_push!(c, "HEGY t(π)", r.t_nyquist, pvals[idx], r.t_nyquist_cv, :left)
+    idx += 1
     for (i, F) in enumerate(r.pair_F)
         freq_s = round(r.pair_freqs[i]; digits=3)
-        _test_push!(c, "HEGY F(ω=$freq_s)", F, missing, r.pair_F_cv, :right)
+        _test_push!(c, "HEGY F(ω=$freq_s)", F, pvals[idx], r.pair_F_cv, :right)
+        idx += 1
     end
-    _test_push!(c, "HEGY F seasonal", r.F_seasonal, missing, nothing, :p)
-    _test_push!(c, "HEGY F all", r.F_all, missing, nothing, :p)
+    _test_push!(c, "HEGY F seasonal", r.F_seasonal, idx <= length(pvals) ? pvals[idx] : missing, nothing, :p)
+    idx += 1
+    _test_push!(c, "HEGY F all", r.F_all, idx <= length(pvals) ? pvals[idx] : missing, nothing, :p)
     return c
 end
 
@@ -849,7 +858,7 @@ end
 const _COEF_TABLE_TYPES = (
     RegModel, LogitModel, ProbitModel, PanelRegModel, PanelIVModel,
     PanelLogitModel, PanelProbitModel, MarginalEffects, OrderedLogitModel,
-    OrderedProbitModel, MultinomialLogitModel, VARModel, DIDResult, PoissonModel,
+    OrderedProbitModel, MultinomialLogitModel, VARModel, DIDResult, DIDAggResult, PoissonModel,
     NegBinModel, QuantileRegModel, RDDResult, SURModel, ThreeSLSModel, EventStudyLP,
     LPDiDResult, BaconDecomposition, MultinomialMarginalEffects, ForecastEvaluation,
     ForecastCombination, PolicyCounterfactual, CounterfactualMoments,
@@ -864,6 +873,10 @@ const _COEF_TABLE_TYPES = (
 const _SIMPLE_COEF_SCHEMA = Tables.Schema(
     (:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
     (String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _SIMPLE_OMITTED_COEF_SCHEMA = Tables.Schema(
+    (:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper, :omitted),
+    (String, Float64, Float64, Float64, Float64, Float64, Float64, Bool),
 )
 const _VAR_COEF_SCHEMA = Tables.Schema(
     (:equation, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
@@ -885,6 +898,18 @@ const _EVENT_COEF_SCHEMA = Tables.Schema(
     (:event_time, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
     (Int, String, Float64, Float64, Float64, Float64, Float64, Float64),
 )
+const _EVENT_BAND_COEF_SCHEMA = Tables.Schema(
+    (:event_time, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper,
+     :omitted, :band_type, :crit_value, :conf_level),
+    (Int, String, Float64, Float64, Float64, Float64, Float64, Float64,
+     Bool, Symbol, Float64, Float64),
+)
+const _DID_AGG_COEF_SCHEMA = Tables.Schema(
+    (:type, :coord, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper,
+     :band_type, :crit_value, :conf_level),
+    (Symbol, Union{Missing,Int}, String, Float64, Float64, Float64, Float64, Float64, Float64,
+     Symbol, Float64, Float64),
+)
 const _RDD_COEF_SCHEMA = Tables.Schema(
     (:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper, :h, :b),
     (String, Float64, Float64, Float64, Float64, Float64, Float64, Float64, Float64),
@@ -903,8 +928,8 @@ const _THREESLS_COEF_SCHEMA = Tables.Schema(
 )
 
 const _STATIC_COEF_SCHEMAS = Dict{Type,Tables.Schema}(
-    RegModel => _SIMPLE_COEF_SCHEMA,
-    PanelRegModel => _SIMPLE_COEF_SCHEMA,
+    RegModel => _SIMPLE_OMITTED_COEF_SCHEMA,
+    PanelRegModel => _SIMPLE_OMITTED_COEF_SCHEMA,
     PanelIVModel => _SIMPLE_COEF_SCHEMA,
     LogitModel => _SIMPLE_COEF_SCHEMA,
     ProbitModel => _SIMPLE_COEF_SCHEMA,
@@ -918,7 +943,8 @@ const _STATIC_COEF_SCHEMAS = Dict{Type,Tables.Schema}(
     NegBinModel => _BLOCK_COEF_SCHEMA,
     MultinomialLogitModel => _ALT_COEF_SCHEMA,
     QuantileRegModel => _TAU_COEF_SCHEMA,
-    DIDResult => _EVENT_COEF_SCHEMA,
+    DIDResult => _EVENT_BAND_COEF_SCHEMA,
+    DIDAggResult => _DID_AGG_COEF_SCHEMA,
     EventStudyLP => _EVENT_COEF_SCHEMA,
     RDDResult => _RDD_COEF_SCHEMA,
     SURModel => _SUR_COEF_SCHEMA,

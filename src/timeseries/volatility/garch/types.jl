@@ -900,14 +900,15 @@ function _show_garch_midas_header(io::IO, m::GARCHMIDASModel{T}) where {T}
         (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     sr_names = String["μ (mean)", "α (ARCH)", "β (GARCH)"]
     sr_vals = T[m.mu, m.alpha, m.beta]
     _coef_table(io, "Short-run parameters", sr_names, sr_vals, se[1:3];
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     lr_names = String["m (LR const)", "θ (MIDAS)", "w (Beta shape)"]
     lr_vals = T[m.m_const, m.theta, m.w]
     _coef_table(io, "Long-run (MIDAS) parameters", lr_names, lr_vals, se[4:6];
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     _sig_legend(io)
 end
 
@@ -990,7 +991,8 @@ function _show_figarch_header(io::IO, m::FIGARCHModel{T}) where {T}
     for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
     for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
     push!(names, "d (frac. int.)"); push!(vals, m.d)
-    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=lv)
     m.n_neg_lambda > 0 && _show_note(io,
         "$(m.n_neg_lambda) negative λ-weight(s) — BBM non-negativity conditions violated.")
     _sig_legend(io)
@@ -1026,7 +1028,8 @@ function _show_fiegarch_header(io::IO, m::FIEGARCHModel{T}) where {T}
     for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
     for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
     push!(names, "d (frac. int.)"); push!(vals, m.d)
-    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=lv)
     _sig_legend(io)
 end
 
@@ -1421,7 +1424,8 @@ function _show_cgarch(io::IO, m::CGARCHModel{T}) where {T}
     names = String["μ (mean)", "ω (long-run σ²)", "ρ (perm. persist.)",
                    "φ (perm. loading)", "α (transitory)", "β (transitory)"]
     vals = T[m.mu, m.omega, m.rho, m.phi, m.alpha, m.beta]
-    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=lv)
     _sig_legend(io)
 end
 
@@ -1481,6 +1485,7 @@ function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     if !m.fixed_delta
         push!(names, "δ (power)"); push!(vals, m.delta); push!(se_disp, se[idx])
     end
-    _coef_table(io, "Parameter Estimates", names, vals, se_disp; dist=:z, level=DEFAULT_CI_MACRO)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+    _coef_table(io, "Parameter Estimates", names, vals, se_disp; dist=:z, level=lv)
     _sig_legend(io)
 end

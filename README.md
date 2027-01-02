@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.2.3` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.2.4` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -572,7 +572,7 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
   - Static and dynamic linear panel models (Wooldridge 2010): FE, RE, FD, Between, Mundlak (1978) / Chamberlain CRE, Arellano and Bond (1991) and Blundell and Bond (1998) dynamic GMM with Windmeijer (2005) finite-sample variance correction, one- and two-way cluster-robust, Driscoll–Kraay HAC, Beck–Katz PCSE, and Prais–Winsten AR(1) FGLS
   - Panel IV (including Hausman and Taylor 1981), Panel Logit/Probit (Pooled, Conditional FE, RE quadrature, CRE), Panel ARDL PMG/MG/DFE (Pesaran, Shin, and Smith 1999), and Panel FMOLS/DOLS (Pedroni 2000; Kao and Chiang 2000)
 - **Difference-in-Differences, Event Studies, and Regression Discontinuity**
-  - Staggered DiD: TWFE, Callaway and Sant'Anna (2021), Sun and Abraham (2021), Borusyak, Jaravel, and Spiess (2024), and de Chaisemartin and D'Haultfoeuille (2020), with Goodman-Bacon (2021) weight decompositions and Rambachan and Roth (2023) HonestDiD sensitivity bounds
+  - Staggered DiD: TWFE, Callaway and Sant'Anna (2021) with simultaneous uniform confidence bands and group-time ATT aggregations, Sun and Abraham (2021), Borusyak, Jaravel, and Spiess (2024), and de Chaisemartin and D'Haultfoeuille (2020), with Goodman-Bacon (2021) weight decompositions and Rambachan and Roth (2023) HonestDiD sensitivity bounds
   - Panel Event-Study LP (Acemoglu et al. 2019), Local Projection DiD (LP-DiD; Dube et al. 2025), and Sharp and Fuzzy Regression Discontinuity Designs (RDD)
 - **Generalized and Simulated Method of Moments (GMM and SMM)**
   - One-step, two-step, iterated, and continuously updated (CUE) GMM (Hansen 1982) and SMM with Newey and West (1987) HAC optimal weighting and Hansen J-tests (Windmeijer 2005 finite-sample variance correction is implemented for dynamic panel GMM and Panel VAR GMM)

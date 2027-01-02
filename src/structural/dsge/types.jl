@@ -591,7 +591,7 @@ StatsAPI.coef(m::DSGEEstimation) = m.theta
 StatsAPI.vcov(m::DSGEEstimation) = m.vcov
 StatsAPI.dof(m::DSGEEstimation) = length(m.theta)
 StatsAPI.islinear(::DSGEEstimation) = false
-StatsAPI.stderror(m::DSGEEstimation) = sqrt.(max.(diag(m.vcov), zero(eltype(m.theta))))
+StatsAPI.stderror(m::DSGEEstimation) = _safe_diag_se(m.vcov)
 
 function Base.show(io::IO, est::DSGEEstimation{T}) where {T}
     if get(io, :compact, false)
@@ -614,8 +614,9 @@ function Base.show(io::IO, est::DSGEEstimation{T}) where {T}
     # Coefficient table
     se = stderror(est)
     pnames = [string(s) for s in est.param_names]
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(est)))
     _coef_table(io, "Estimated Parameters", pnames, est.theta, se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     _sig_legend(io)
 end
 

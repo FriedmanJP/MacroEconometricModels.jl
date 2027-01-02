@@ -487,13 +487,14 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
     _pretty_table(io, spec; title="Nonlinear ARDL (NARDL)",
                   column_labels=["Specification", ""], alignment=[:l, :r])
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Coefficients (levels form, split regressors)",
                 a.coefnames, a.coef, stderror(a); dist=:t, dof_r=max(dof_residual(a), 1),
-                level=DEFAULT_CI_MACRO)
+                level=lv)
 
     lr = long_run(a)
     _coef_table(io, "Asymmetric long-run coefficients (θ⁺ / θ⁻)",
-                lr.varnames, lr.theta, lr.se; dist=:z, level=DEFAULT_CI_MACRO)
+                lr.varnames, lr.theta, lr.se; dist=:z, level=lv)
 
     # symmetry tests
     st = test_symmetry(m)
@@ -521,8 +522,10 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
     _sig_legend(io)
 end
 
-report(m::NARDLModel) = show(stdout, m)
-report(io::IO, m::NARDLModel) = show(io, m)
+report(m::NARDLModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::NARDLModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)
 
 function Base.show(io::IO, st::NARDLSymmetryTest{T}) where {T}
     tbl = Matrix{Any}(undef, length(st.reg_names), 8)

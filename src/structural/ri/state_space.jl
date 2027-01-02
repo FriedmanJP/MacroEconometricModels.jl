@@ -271,7 +271,7 @@ state-space representation of a steady-state or multi-block RI solution.
 
 # Keyword Arguments
 - `observables::Symbol=:all`: observable selection mode passed to [`to_abcd`](@ref).
-- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for deterministic RI IRFs; other values throw `ArgumentError`).
 """
 function irf(
     sol::SimsKalmanSolution{T},
@@ -280,6 +280,7 @@ function irf(
     ci_method::Symbol=:none,
 ) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("Horizon H must be >= 1, got $H"))
+    validate_option(ci_method, "ci_method", (:none,))
     sys = to_abcd(sol; observables=observables)
     return irf(sys, H; ci_method=ci_method)
 end
@@ -291,6 +292,7 @@ function irf(
     ci_method::Symbol=:none,
 ) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("Horizon H must be >= 1, got $H"))
+    validate_option(ci_method, "ci_method", (:none,))
     sys = to_abcd(r; observables=observables)
     return irf(sys, H; ci_method=ci_method)
 end

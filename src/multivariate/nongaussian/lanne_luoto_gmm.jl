@@ -186,7 +186,7 @@ function _llgmm_estimate_core(model::VARModel{T}, Y_eff::AbstractMatrix{T}, X::A
     info_sym = Matrix{T}((info_mat + transpose(info_mat)) .* T(0.5))
     V_asymp = _spd_inv(info_sym)  # (G' W G)^{-1}
     V_theta = Matrix{T}((V_asymp .+ transpose(V_asymp)) .* (T(0.5) / T(T_eff)))
-    se_theta = sqrt.(max.(diag(V_theta), zero(T)))
+    se_theta = _safe_diag_se(V_theta)
 
     n_pi = n * (1 + n * p)
     se_B0 = if form === :b_model
@@ -922,7 +922,7 @@ function _signed_perm_result(result::LanneLuotoGMMResult{T}, perm::Vector{Int},
         copy(result.vcov)
     end
     se_theta_new = size(vcov_new) == (k, k) ?
-        sqrt.(max.(diag(vcov_new), zero(T))) : copy(result.se_theta)
+        _safe_diag_se(vcov_new) : copy(result.se_theta)
     if result.form === :b_model && length(se_theta_new) == k
         se_B0_new = reshape(se_theta_new[(n_pi + 1):end], n, n)
     end

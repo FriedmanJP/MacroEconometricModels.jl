@@ -135,7 +135,7 @@ report(DataFrame(Result = ["ImpulseResponse (bootstrap)", "FEVD (point)"],
 
 ### Structural Consistency Across Tabular Sinks
 
-`coeftable(m; level=...)` delegates directly to `coef_table(m; conf_level=level)` and wraps the resulting column `NamedTuple` into a `ModelCoefTable` with detected `pvalcol` and `teststatcol` indices. Whenever an array-valued result carries no uncertainty intervals (`ci_type == :none` or `ci_method == :none`), `long_table` populates `lower` and `upper` with `missing` so downstream schemas stay invariant across inference settings.
+`coeftable(m; level=...)` delegates directly to `coef_table(m; conf_level=level)` and wraps the resulting column `NamedTuple` into a `ModelCoefTable` with detected `pvalcol` and `teststatcol` indices. Omitted or degenerate zero/non-finite standard-error rows emit `NaN` standard errors, test statistics, p-values, and confidence bounds rather than zero-width intervals; `RegModel`, `PanelRegModel`, `ARDLModel`, and `DIDResult` include an `omitted::Vector{Bool}` column, `DIDResult` and `DIDAggResult` include `band_type`, `crit_value`, and `conf_level` columns, `QuantileImpulseResponse` includes `ci_type` and `conf_level` columns, and hypothesis-test results propagate `DataFrames.metadata(r)` specification attributes onto `DataFrame(r)`. Whenever an array-valued result carries no uncertainty intervals (`ci_type == :none` or `ci_method == :none`), `long_table` populates `lower` and `upper` with `missing` so downstream schemas stay invariant across inference settings.
 
 ### Error Diagnostics
 

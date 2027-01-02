@@ -317,7 +317,7 @@ function Base.show(io::IO, m::ThresholdModel{T}) where {T}
     header = m.is_setar ? "SETAR(2; $(m.p), $(m.p)) Model  [delay d=$(m.d)]" :
                           "Two-Regime Threshold Regression"
     lvl = _ci_pct(m.gamma_ci_level)
-    ci_lv = default_ci_level(m)
+    ci_lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     lag_off = m.is_setar ? max(m.p, m.d, length(m.y_history)) : 0
 
     left_spec = Pair[
@@ -378,14 +378,16 @@ function Base.show(io::IO, f::ThresholdForecast{T}) where {T}
 end
 
 """
-    report(m::ThresholdModel)
+    report(m::ThresholdModel; conf_level=default_ci_level(m), repro=false)
 
 Print a two-block regime coefficient summary with the estimated threshold, its
 Hansen (2000) confidence interval, information criteria, and the Hansen (1996)
 linearity test.
 """
-report(m::ThresholdModel; repro::Bool=false) = report(stdout, m; repro=repro)
-report(io::IO, m::ThresholdModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), m); nothing)
+report(m::ThresholdModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)
+report(io::IO, m::ThresholdModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), m); nothing)
 report(f::ThresholdForecast; repro::Bool=false) = report(stdout, f; repro=repro)
 report(io::IO, f::ThresholdForecast; repro::Bool=false) = (show(IOContext(io, :repro => repro), f); nothing)
 
@@ -637,6 +639,7 @@ function _star_type_label(t::Symbol)
 end
 
 function Base.show(io::IO, m::STARModel{T}) where {T}
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     dof_r = max(m.n - (2 * m.k + 1 + length(m.c)), 1)
     lag_off = max(m.p, m.d)
     banner = m.converged ? nothing :
@@ -660,15 +663,15 @@ function Base.show(io::IO, m::STARModel{T}) where {T}
                        banner_warning=banner)
 
     _coef_table(io, "Regime 1 weight (1 − G): $(m.sname) low (n=$(m.n))",
-                m.znames, m.phi1, m.se_phi1; dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                m.znames, m.phi1, m.se_phi1; dist=:t, dof_r=dof_r, level=lv)
     _coef_table(io, "Regime 2 weight (G): $(m.sname) high",
-                m.znames, m.phi2, m.se_phi2; dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                m.znames, m.phi2, m.se_phi2; dist=:t, dof_r=dof_r, level=lv)
 
     # Transition block: γ̂, ĉ (delta-method SEs), selected type, LM3 p-value.
     cnames = length(m.c) == 1 ? ["c"] : ["c₁", "c₂"]
     _coef_table(io, "Transition parameters", vcat("γ", cnames),
                 vcat(m.gamma, m.c), vcat(m.se_gamma, m.se_c);
-                dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                dist=:t, dof_r=dof_r, level=lv)
 
     lm_data = Any[
         "LM3 linearity χ²"     _fmt(m.lm3_stat);
@@ -710,14 +713,16 @@ function Base.show(io::IO, f::STARForecast{T}) where {T}
 end
 
 """
-    report(m::STARModel)
+    report(m::STARModel; conf_level=default_ci_level(m), repro=false)
 
 Print two regime-coefficient blocks (`1−G` and `G` weighted), the transition
 parameters (γ̂, ĉ) with delta-method standard errors, the selected transition
 type, and the LM3 linearity test.
 """
-report(m::STARModel; repro::Bool=false) = report(stdout, m; repro=repro)
-report(io::IO, m::STARModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), m); nothing)
+report(m::STARModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)
+report(io::IO, m::STARModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), m); nothing)
 report(f::STARForecast; repro::Bool=false) = report(stdout, f; repro=repro)
 report(io::IO, f::STARForecast; repro::Bool=false) = (show(IOContext(io, :repro => repro), f); nothing)
 
@@ -891,6 +896,7 @@ function _with_dates(m::MSModel{T}, dts::Union{Nothing,Vector{String}}) where {T
 end
 
 function Base.show(io::IO, m::MSModel{T}) where {T}
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     K = m.k_regimes
     header = m.model_type === :ms_ar ?
         "Markov-Switching AR($(m.p)) — $(K) regimes (Hamilton 1989)" :
@@ -920,26 +926,26 @@ function Base.show(io::IO, m::MSModel{T}) where {T}
         for k in 1:K
             lbl = k == 1 ? "low" : (k == K ? "high" : "mid-$k")
             _coef_table(io, "Regime $k ($lbl): μ (level)",
-                        ["μ"], [m.mu[k]], [m.se_coefs[1, k]]; dist=:z, level=DEFAULT_CI_MACRO)
+                        ["μ"], [m.mu[k]], [m.se_coefs[1, k]]; dist=:z, level=lv)
         end
         if m.p > 0
             _coef_table(io, "Common AR coefficients (φ)",
                         ["L$i.$(m.yname)" for i in 1:m.p], m.ar, m.se_ar;
-                        dist=:z, level=DEFAULT_CI_MACRO)
+                        dist=:z, level=lv)
         end
     else
         for k in 1:K
             lbl = k == 1 ? "low" : (k == K ? "high" : "mid-$k")
             _coef_table(io, "Regime $k ($lbl)",
                         m.xnames, m.coefs[:, k], m.se_coefs[:, k];
-                        dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                        dist=:t, dof_r=dof_r, level=lv)
         end
     end
 
     # Regime variances.
     _coef_table(io, "Regime variances (σ²)",
                 ["σ²[$k]" for k in 1:K], m.sigma2, m.se_sigma2;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
 
     # Transition matrix + ergodic + durations.
     _matrix_table(io, m.P, "Transition matrix P (rows = from, cols = to)";
@@ -962,14 +968,16 @@ function Base.show(io::IO, m::MSModel{T}) where {T}
 end
 
 """
-    report(m::MSModel)
+    report(m::MSModel; conf_level=default_ci_level(m))
 
 Print per-regime coefficient (or switching-mean) blocks, regime variances, the
 Markov transition matrix with its ergodic distribution and expected regime
 durations, and the log-likelihood / information criteria.
 """
-report(m::MSModel) = show(stdout, m)
-report(io::IO, m::MSModel) = show(io, m)
+report(m::MSModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::MSModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)
 
 StatsAPI.nobs(m::MSModel) = m.n
 StatsAPI.residuals(m::MSModel) = m.residuals

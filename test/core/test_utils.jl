@@ -455,4 +455,79 @@ const _MEM_U = MacroEconometricModels
         output = String(take!(buf))
         @test !isempty(output)
     end
+
+    @testset "_safe_diag_se & equilibrated collinearity detection (#1181)" begin
+        # Positive entries match sqrt exactly
+        se_pos = _MEM_U._safe_diag_se([4.0, 9.0, 0.0])
+        @test se_pos == [2.0, 3.0, 0.0]
+        @test _MEM_U._safe_diag_se([4.0 0.5; 0.5 9.0]) == [2.0, 3.0]
+        @test _MEM_U._safe_diag_se(Diagonal([16, 25])) == [4.0, 5.0]
+        @test _MEM_U._safe_diag_se(Float64[]) == Float64[]
+
+        # Tiny negative round-off clamps to 0 with zero warning (scale-relative)
+        se_ro = @test_nowarn _MEM_U._safe_diag_se([1.0, -1e-16]; warn_caller="probe")
+        @test se_ro == [1.0, 0.0]
+        se_ro_big = @test_nowarn _MEM_U._safe_diag_se([1e6, -1e-9]; warn_caller="probe")
+        @test se_ro_big == [1e3, 0.0]
+
+        # Genuine negative variance returns NaN and warns once when warn_caller is set
+        se_neg = @test_logs (:warn, r"probe: 1 diagonal variance estimate") _MEM_U._safe_diag_se(
+            [1.0, -0.05]; warn_caller="probe")
+        @test se_neg[1] == 1.0
+        @test isnan(se_neg[2])
+        se_neg_quiet = @test_nowarn _MEM_U._safe_diag_se([1.0, -0.05])
+        @test isnan(se_neg_quiet[2])
+
+        # Non-finite entries return NaN without negative-variance warning
+        se_nf = @test_nowarn _MEM_U._safe_diag_se([4.0, NaN, Inf, -Inf]; warn_caller="probe")
+        @test se_nf[1] == 2.0
+        @test all(isnan, se_nf[2:4])
+
+        # Float32 element type preservation
+        se32 = _MEM_U._safe_diag_se(Float32[4.0f0 0.0f0; 0.0f0 -1.0f-7])
+        @test se32 isa Vector{Float32}
+        @test se32 == Float32[2.0f0, 0.0f0]
+        se32_neg = _MEM_U._safe_diag_se(Float32[4.0f0, -0.1f0])
+        @test se32_neg[1] == 2.0f0
+        @test isnan(se32_neg[2])
+
+        # Near-singular design from #1181 caught by eff_rtol = max(rtol, sqrt(eps(T)))
+        x1 = [1.0, 2.0, 3.0, 4.0, 5.0]
+        x2 = [2.0, 4.0, 6.0, 8.0000001, 10.0]
+        X_ns = hcat(ones(5), x1, x2)
+        @test_throws SingularSystemError _MEM_U._resolve_collinearity(
+            X_ns, ["const", "x1", "x2"], :error; caller="unit_probe")
+        keep_ns, omit_ns, cond_ns = @test_logs(
+            (:warn, r"Collinearity detected in unit_probe: omitted x2 \(equilibrated cond"),
+            _MEM_U._resolve_collinearity(X_ns, ["const", "x1", "x2"], :omit; caller="unit_probe"))
+        @test keep_ns == [true, true, false]
+        @test omit_ns == ["x2"]
+        @test cond_ns > 1e7
+
+        # Even if caller passes a tighter rtol=1e-12, sqrt(eps(T)) floor still catches #1181
+        @test_throws SingularSystemError _MEM_U._resolve_collinearity(
+            X_ns, ["const", "x1", "x2"], :error; caller="unit_probe", rtol=1e-12)
+
+        # Pure unit scaling on orthogonal regressors does NOT false-trigger
+        let rng = Xoshiro(1181)
+            u1 = randn(rng, 40)
+            u1 .-= mean(u1)
+            u2 = randn(rng, 40)
+            u2 .-= mean(u2)
+            u2 .-= (dot(u1, u2) / dot(u1, u1)) .* u1
+            X_sc = hcat(ones(40), 1e6 .* u1, 1e-6 .* u2)
+            keep_sc, omit_sc, cond_sc = @test_nowarn _MEM_U._resolve_collinearity(
+                X_sc, ["const", "big", "small"], :error; caller="scale_probe")
+            @test keep_sc == [true, true, true]
+            @test isempty(omit_sc)
+            @test cond_sc < 10.0
+        end
+
+        # Underdetermined matrix reports Inf condition number and invalid mode throws
+        @test _MEM_U._equilibrated_cond(randn(Xoshiro(1182), 2, 5)) == Inf
+        @test_throws ArgumentError _MEM_U._resolve_collinearity(X_ns, ["c", "x1", "x2"], :invalid)
+        _, omit_z, cond_z = _MEM_U._detect_collinear_columns(hcat(ones(5), zeros(5)), ["c", "z"])
+        @test omit_z == ["z"]
+        @test cond_z == Inf
+    end
 end

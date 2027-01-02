@@ -21,6 +21,7 @@ Routes to internal implementations based on `method` keyword.
                  conf_level::Real=DEFAULT_CI_MICRO,
                  n_boot::Int=200,
                  base_period::Symbol=:varying,
+                 cband::Bool=(method === :callaway_santanna),
                  collinearity::Symbol=:omit,
                  seed::Union{Integer,Nothing}=nothing,
                  rng::AbstractRNG=Random.default_rng()) where {T}
@@ -50,6 +51,10 @@ Estimate a Difference-in-Differences model.
 - `base_period::Symbol=:varying`: `:varying` (default) or `:universal`. For `:callaway_santanna` only.
   `:varying` uses adjacent-period comparisons for pre-treatment cells;
   `:universal` always uses `g-1` as base period.
+- `cband::Bool=(method === :callaway_santanna)`: compute simultaneous uniform sup-`t`
+  confidence bands via the Mammen (1993) multiplier bootstrap (`:callaway_santanna`
+  only; defaults to `true` for `:callaway_santanna` and `false` otherwise). Passing
+  `cband=false` returns pointwise normal confidence intervals.
 - `collinearity::Symbol=:omit`: collinearity handling (`:omit` to drop rank-deficient columns, or `:error` to throw).
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng` for bootstrap estimators.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for bootstrap inference (`:did_multiplegt`).
@@ -81,6 +86,7 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
                       conf_level::Real=DEFAULT_CI_MICRO,
                       n_boot::Int=200,
                       base_period::Symbol=:varying,
+                      cband::Bool=(method === :callaway_santanna),
                       collinearity::Symbol=:omit,
                       seed::Union{Integer,Nothing}=nothing,
                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
@@ -88,6 +94,11 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
     _validate_conf_level(conf_level)
     collinearity in (:omit, :error) || throw(ArgumentError(
         "estimate_did: collinearity must be :omit or :error, got :$collinearity."))
+    if cband && method !== :callaway_santanna
+        throw(ArgumentError(
+            "cband=true is only supported for method=:callaway_santanna (got method=:$method). " *
+            "Use method=:callaway_santanna or pass cband=false."))
+    end
     # Validate inputs
     outcome_col = _resolve_varindex(pd, outcome)
     treat_col = _resolve_varindex(pd, treatment)
@@ -120,6 +131,7 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
                                     control_group=control_group,
                                     cluster=cluster, conf_level=conf_level,
                                     base_period=base_period,
+                                    cband=cband,
                                     n_boot=n_boot, rng=rng)
     elseif method == :sun_abraham
         _estimate_sun_abraham(pd_clean, outcome_col, treat_col;
@@ -150,6 +162,7 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
             "covariates" => copy(covariates), "control_group" => String(control_group),
             "cluster" => String(cluster), "conf_level" => Float64(conf_level),
             "n_boot" => n_boot, "base_period" => String(base_period),
+            "cband" => cband,
             "outcome" => string(outcome), "treatment" => string(treatment))))
 end
 

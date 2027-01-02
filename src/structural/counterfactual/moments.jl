@@ -187,8 +187,8 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
                _vma_band_covariance(Th, band[1], band[2])
     Sigma_base = _mom(Theta_base)
     Sigma_cf = _mom(Theta_cf)
-    sd_base = sqrt.(max.(diag(Sigma_base), zero(T)))
-    sd_cf = sqrt.(max.(diag(Sigma_cf), zero(T)))
+    sd_base = _safe_diag_se(Sigma_base)
+    sd_cf = _safe_diag_se(Sigma_cf)
     _corr(S, sd) = [sd[i] > 0 && sd[j] > 0 ? S[i, j] / (sd[i] * sd[j]) : zero(T)
                     for i in 1:n_vars, j in 1:n_vars]
     corr_base = _corr(Sigma_base, sd_base)
@@ -225,7 +225,7 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
             Tw_d = draw_source == :ce ? wold.Theta : wold.draws[:, :, :, d]
             try
                 Tcf_d = _solve_columns(Tw_d, ce_d)
-                s = sqrt.(max.(diag(_mom(Tcf_d)), zero(T)))
+                s = _safe_diag_se(_mom(Tcf_d))
                 if all(isfinite, s)
                     sds[:, d] = s
                     keep[d] = true

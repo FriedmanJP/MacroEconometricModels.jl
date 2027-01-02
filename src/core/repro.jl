@@ -41,7 +41,7 @@ verify and audit how a published number was produced.
   passed an `rng` directly rather than an explicit `seed`).
 - `rng_type::String`: concrete RNG type name (e.g. `"Xoshiro"`, `"TaskLocalRNG"`).
 - `n_threads::Int`: `Threads.nthreads()` at compute time.
-- `blas_config::String`: active BLAS/LAPACK backend configuration (`BLAS.get_config()`).
+- `blas_config::String`: active BLAS/LAPACK backend configuration (`BLAS.lbt_get_config()` / `BLAS.get_config()`).
 - `blas_threads::Int`: `BLAS.get_num_threads()` at compute time.
 - `julia_version::String`: Julia runtime version string.
 - `package_version::String`: `MacroEconometricModels` package version string.
@@ -49,7 +49,7 @@ verify and audit how a published number was produced.
 - `os::String`: operating system kernel (`Sys.KERNEL`).
 - `machine::String`: host machine architecture (`Sys.MACHINE`).
 - `timestamp::String`: UTC ISO-8601 capture timestamp.
-- `git_sha::String`: package git commit SHA (`"unknown"` outside a git checkout).
+- `git_sha::String`: package git commit SHA, registry tree digest (`"tree:<sha1>"`), or `"unknown"`.
 - `git_dirty::Bool`: whether the package working tree had uncommitted modifications.
 - `data_sha256::Union{String,Nothing}`: optional canonical SHA-256 hex digest of the input
   data or source model.
@@ -83,40 +83,209 @@ struct ReproManifest
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Environment capture (memoized — session-constant, so an estimator pays for it once)
+# Environment capture (compile-time fallbacks + memoized runtime capture, #1185)
 # ─────────────────────────────────────────────────────────────────────────────
+
+const _REPRO_PKG_UUID = "14a6ec33-bcac-448e-845f-2fb6769698f1"
+const _REPRO_SRC_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+
+struct _ReproAutoVal end
+
+function _read_project_version(proj_path::Union{AbstractString,Nothing})::String
+    (proj_path !== nothing && isfile(proj_path)) || return ""
+    try
+        proj = TOML.parsefile(proj_path)
+        v = get(proj, "version", "")
+        return v isa AbstractString ? String(strip(v)) : string(v)
+    catch
+        return ""
+    end
+end
+
+function _read_project_deps(proj_path::Union{AbstractString,Nothing})::Dict{String,String}
+    out = Dict{String,String}()
+    (proj_path !== nothing && isfile(proj_path)) || return out
+    try
+        proj = TOML.parsefile(proj_path)
+        deps = get(proj, "deps", Dict{String,Any}())
+        for (name, uuid_str) in deps
+            out[String(name)] = String(uuid_str)
+        end
+    catch
+    end
+    return out
+end
+
+function _capture_dep_versions_from_map(deps::AbstractDict{String,String})::Dict{String,String}
+    out = Dict{String,String}()
+    for (name_s, uuid_s) in deps
+        ver = "unknown"
+        try
+            pid = Base.PkgId(Base.UUID(uuid_s), name_s)
+            mod = get(Base.loaded_modules, pid, nothing)
+            if mod !== nothing
+                v = Base.pkgversion(mod)
+                ver = v === nothing ? "stdlib" : string(v)
+            end
+        catch
+        end
+        out[name_s] = ver
+    end
+    return out
+end
+
+function _default_manifest_candidates()::Vector{String}
+    out = String[]
+    try
+        ap = Base.active_project()
+        if ap !== nothing
+            pdir = dirname(ap)
+            push!(out, joinpath(pdir, "Manifest-v$(VERSION.major).$(VERSION.minor).toml"))
+            push!(out, joinpath(pdir, "Manifest.toml"))
+        end
+    catch
+    end
+    return out
+end
+
+function _discover_git_tree_sha1(dir::Union{AbstractString,Nothing};
+                                 manifest_paths::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)::Union{String,Nothing}
+    paths = if manifest_paths !== nothing
+        String[String(p) for p in manifest_paths]
+    elseif dir !== nothing && isdir(dir)
+        _default_manifest_candidates()
+    else
+        String[]
+    end
+    for mp in paths
+        isfile(mp) || continue
+        try
+            parsed = TOML.parsefile(mp)
+            entries = let d = get(parsed, "deps", nothing)
+                if d isa AbstractDict && haskey(d, "MacroEconometricModels")
+                    d["MacroEconometricModels"]
+                elseif haskey(parsed, "MacroEconometricModels")
+                    parsed["MacroEconometricModels"]
+                else
+                    nothing
+                end
+            end
+            entries === nothing && continue
+            list = entries isa AbstractDict ? Any[entries] :
+                   (entries isa AbstractVector ? entries : Any[])
+            for entry in list
+                entry isa AbstractDict || continue
+                if haskey(entry, "uuid") && String(entry["uuid"]) != _REPRO_PKG_UUID
+                    continue
+                end
+                tsha = get(entry, "git-tree-sha1", nothing)
+                if tsha isa AbstractString
+                    s = String(strip(tsha))
+                    !isempty(s) && return "tree:" * s
+                end
+            end
+        catch
+        end
+    end
+    return nothing
+end
+
+function _discover_pkg_slug(dir::Union{AbstractString,Nothing})::Union{String,Nothing}
+    dir === nothing && return nothing
+    parts = splitpath(normpath(String(dir)))
+    if length(parts) >= 3 &&
+       parts[end - 2] == "packages" &&
+       parts[end - 1] == "MacroEconometricModels" &&
+       occursin(r"^[A-Za-z0-9]{4,8}$", parts[end])
+        return "slug:" * parts[end]
+    end
+    return nothing
+end
+
+function _probe_git_info(dir::Union{AbstractString,Nothing};
+                         manifest_paths::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)::Tuple{String,Bool}
+    if dir !== nothing && isdir(dir) && ispath(joinpath(dir, ".git"))
+        sha = try
+            strip(read(pipeline(`git -C $dir rev-parse HEAD`; stderr=devnull), String))
+        catch
+            ""
+        end
+        if !isempty(sha)
+            dirty = try
+                !isempty(strip(read(pipeline(`git -C $dir status --porcelain`; stderr=devnull), String)))
+            catch
+                false
+            end
+            return (String(sha), dirty)
+        end
+    end
+    tree_sha = _discover_git_tree_sha1(dir; manifest_paths=manifest_paths)
+    tree_sha !== nothing && return (tree_sha, false)
+    slug = _discover_pkg_slug(dir)
+    slug !== nothing && return (slug, false)
+    return ("unknown", false)
+end
+
+# Captured at precompile/include time so relocated PackageCompiler binaries
+# (where Project.toml and .git/ are absent at runtime) preserve provenance (#1185).
+# Register Project.toml as a precompile dependency so version/[deps] bumps invalidate .ji.
+let _p = joinpath(_REPRO_SRC_ROOT, "Project.toml")
+    isfile(_p) && Base.include_dependency(_p)
+end
+const _REPRO_COMPILED_PKG_VERSION::String =
+    _read_project_version(joinpath(_REPRO_SRC_ROOT, "Project.toml"))
+const _REPRO_COMPILED_DEPS::Dict{String,String} =
+    _read_project_deps(joinpath(_REPRO_SRC_ROOT, "Project.toml"))
+const _REPRO_COMPILED_DEP_VERSIONS::Dict{String,String} =
+    _capture_dep_versions_from_map(_REPRO_COMPILED_DEPS)
+const _REPRO_COMPILED_GIT_INFO::Tuple{String,Bool} =
+    _probe_git_info(_REPRO_SRC_ROOT)
 
 _repro_verstr(m::Module) = (v = try Base.pkgversion(m) catch; nothing end;
                             v === nothing ? "unknown" : string(v))
 
-function _repro_package_version()
-    v = try Base.pkgversion(@__MODULE__) catch; nothing end
-    return v === nothing ? "unknown" : string(v)
+function _repro_package_version(; runtime_ver=_ReproAutoVal(),
+                                  compiled_ver::AbstractString=_REPRO_COMPILED_PKG_VERSION)
+    rv = runtime_ver isa _ReproAutoVal ?
+         (try Base.pkgversion(@__MODULE__) catch; nothing end) : runtime_ver
+    if rv !== nothing
+        rs = String(string(rv))
+        !isempty(rs) && return rs
+    end
+    cs = String(strip(compiled_ver))
+    return isempty(cs) ? "unknown" : cs
 end
 
-# Auto-discover active `[deps]` versions from Project.toml + Base.loaded_modules.
-function _repro_dependency_versions()
+# Auto-discover active `[deps]` versions from Project.toml if present, falling
+# back to compile-time `_REPRO_COMPILED_DEPS` / `_REPRO_COMPILED_DEP_VERSIONS`
+# for relocated apps lacking Project.toml at runtime.
+function _repro_dependency_versions(; dir=_ReproAutoVal(),
+                                    compiled_deps::AbstractDict{String,String}=_REPRO_COMPILED_DEPS,
+                                    compiled_versions::AbstractDict{String,String}=_REPRO_COMPILED_DEP_VERSIONS)
     out = Dict{String,String}()
     try
-        dir = pkgdir(@__MODULE__)
-        proj_path = dir === nothing ? nothing : joinpath(dir, "Project.toml")
-        if proj_path !== nothing && isfile(proj_path)
-            proj = TOML.parsefile(proj_path)
-            deps = get(proj, "deps", Dict{String,Any}())
-            for (name, uuid_str) in deps
-                name_s = String(name)
-                ver = "unknown"
-                try
-                    pid = Base.PkgId(Base.UUID(String(uuid_str)), name_s)
-                    mod = get(Base.loaded_modules, pid, nothing)
-                    if mod !== nothing
-                        v = Base.pkgversion(mod)
-                        ver = v === nothing ? "stdlib" : string(v)
+        d = dir isa _ReproAutoVal ? (try pkgdir(@__MODULE__) catch; nothing end) : dir
+        proj_path = d === nothing ? nothing : joinpath(String(d), "Project.toml")
+        deps = _read_project_deps(proj_path)
+        if isempty(deps) && !isempty(compiled_deps)
+            deps = Dict{String,String}(compiled_deps)
+        end
+        for (name_s, uuid_s) in deps
+            ver = get(compiled_versions, name_s, "unknown")
+            try
+                pid = Base.PkgId(Base.UUID(uuid_s), name_s)
+                mod = get(Base.loaded_modules, pid, nothing)
+                if mod !== nothing
+                    v = Base.pkgversion(mod)
+                    if v !== nothing
+                        ver = string(v)
+                    elseif ver == "unknown"
+                        ver = "stdlib"
                     end
-                catch
                 end
-                out[name_s] = ver
+            catch
             end
+            out[name_s] = ver
         end
     catch
     end
@@ -124,6 +293,13 @@ function _repro_dependency_versions()
 end
 
 function _repro_blas_config()
+    if isdefined(LinearAlgebra.BLAS, :lbt_get_config)
+        try
+            cfg = replace(strip(string(LinearAlgebra.BLAS.lbt_get_config())), r"\s+" => " ")
+            !isempty(cfg) && return cfg
+        catch
+        end
+    end
     try
         cfg = replace(strip(string(LinearAlgebra.BLAS.get_config())), r"\s+" => " ")
         return isempty(cfg) ? "unknown" : cfg
@@ -150,24 +326,15 @@ function _repro_rng_type(rng, seed)
     end
 end
 
-# Package git revision + dirty flag, via `git -C <pkgdir>`. Returns
-# ("unknown", false) outside a checkout; never throws. stderr is discarded so a
-# non-git directory produces no console noise.
-function _compute_git_info()
-    dir = try pkgdir(@__MODULE__) catch; nothing end
-    (dir === nothing || !isdir(dir)) && return ("unknown", false)
-    sha = try
-        strip(read(pipeline(`git -C $dir rev-parse HEAD`; stderr=devnull), String))
-    catch
-        return ("unknown", false)
-    end
-    isempty(sha) && return ("unknown", false)
-    dirty = try
-        !isempty(strip(read(pipeline(`git -C $dir status --porcelain`; stderr=devnull), String)))
-    catch
-        false
-    end
-    return (String(sha), dirty)
+# Package git revision + dirty flag, via `git -C <pkgdir>`. Falls back to
+# Manifest.toml `git-tree-sha1`, Pkg directory slug, and compile-time
+# `_REPRO_COMPILED_GIT_INFO` outside a checkout; never throws.
+function _compute_git_info(; dir=_ReproAutoVal(),
+                           fallback::Tuple{String,Bool}=_REPRO_COMPILED_GIT_INFO,
+                           manifest_paths::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)
+    d = dir isa _ReproAutoVal ? (try pkgdir(@__MODULE__) catch; nothing end) : dir
+    sha, dirty = _probe_git_info(d; manifest_paths=manifest_paths)
+    return sha == "unknown" ? fallback : (sha, dirty)
 end
 
 # Session-constant environment (versions/os/git/blas_config — NOT thread counts,

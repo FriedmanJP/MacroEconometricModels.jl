@@ -16,7 +16,8 @@ ir    = irf(lp_iv; conf_level=0.68)
 mop   = montiel_olea_pflueger_f(lp_iv; tau=0.10, bandwidth=0)
 ar_b  = lp_iv_ar_band(lp_iv; conf_level=0.68, n_grid=401, span=20,
                       bandwidth=0, responses=nothing)
-wk    = test_weak_instruments(lp_iv; threshold=10.0)
+wk    = test_weak_instruments(lp_iv; threshold=nothing, cv_type=nothing,
+                              max_bias=0.10, max_size=0.10)
 sg    = test_sargan(lp_iv, h)
 ```
 
@@ -112,7 +113,10 @@ report(montiel_olea_pflueger_f(lp_iv2; tau=0.10))
 | `n_grid` | `Int` | `401` | Grid resolution per `(horizon, response)` cell for Anderson–Rubin test inversion. |
 | `span` | `Real` | `20` | Half-width of the Anderson–Rubin search grid measured in 2SLS standard errors. |
 | `responses` | `Union{Nothing,Vector{Int}}` | `nothing` | Subset of response columns to invert in `lp_iv_ar_band` (`nothing` inverts all). |
-| `threshold` | `Real` | `10.0` | First-stage ``F`` screening threshold in `test_weak_instruments`. |
+| `threshold` | `Union{Nothing,Real}` | `nothing` | Fallback or rule-of-thumb first-stage ``F`` threshold in `test_weak_instruments` (defaults to `10.0` when `cv_type` is supplied or on vector input; passing `threshold` alone on `LPIVModel` selects `:staiger_stock`). |
+| `cv_type` | `Union{Nothing,Symbol}` | `nothing` | Critical-value rule in `test_weak_instruments`: `:staiger_stock`, `:stock_yogo_size`, `:stock_yogo_bias`, or `:mop_effective` (defaults to `:stock_yogo_size` on `LPIVModel` when `threshold === nothing`). |
+| `max_bias` | `Real` | `0.10` | Maximal 2SLS relative bias for `cv_type=:stock_yogo_bias` (`0.05`, `0.10`, `0.20`, `0.30`). |
+| `max_size` | `Real` | `0.10` | Maximal 5% 2SLS Wald size distortion for `cv_type=:stock_yogo_size` (`0.10`, `0.15`, `0.20`, `0.25`). |
 
 ## Stored Results
 
@@ -126,7 +130,7 @@ report(montiel_olea_pflueger_f(lp_iv2; tau=0.10))
 
 At each horizon ``h``, `estimate_lp_iv` runs the first-stage OLS projection on the exact horizon-``h`` active window ``[p + 1, T - h]`` and evaluates second-stage 2SLS residuals using actual (not fitted) ``x_t`` inside the sandwich variance matrix [jorda2005](@cite), [stock_watson2018](@cite).
 
-For weak-instrument diagnostics, `montiel_olea_pflueger_f` computes the heteroskedasticity- and autocorrelation-robust effective ``F_{\text{eff}} = \hat{\pi}' (\tilde{Z}' \tilde{Z}) \hat{\pi} / \mathrm{tr}(\hat{W}_2)`` of Montiel Olea and Pflueger (2013) alongside Patnaik two-moment noncentral-``\chi^2`` critical values for worst-case relative bias `tau`. In `lp_iv_ar_band`, each candidate value ``\beta_0`` forms the null-restricted outcome ``y_{t+h} - \beta_0 x_t``, partials out controls ``W_t``, and tests ``H_0: \gamma(\beta_0) = 0`` in the reduced-form projection onto ``\tilde{Z}_t`` with horizon-scaled HAC covariance; cells touching either edge of the `±span` SE grid are flagged as `bounded = false`.
+For weak-instrument diagnostics, `test_weak_instruments` distinguishes the heuristic ``F = 10`` benchmark of [staiger_stock1997](@cite) (`:staiger_stock`), the conditionally homoskedastic 2SLS relative-bias and 5%-Wald-size-distortion critical-value tables of [stock_yogo2005](@cite) Tables 5.1 and 5.2 (`stock_yogo_bias_cv`, `stock_yogo_size_cv`), and the heteroskedasticity- and autocorrelation-robust effective ``F`` of [montiel_olea_pflueger2013](@cite) (`effective_F`, `mop_cv_10pct`, reducing to the robust Wald first-stage ``F`` when ``k_z = 1``). Standalone `montiel_olea_pflueger_f` computes the effective ``F_{\text{eff}} = \hat{\pi}' (\tilde{Z}' \tilde{Z}) \hat{\pi} / \mathrm{tr}(\hat{W}_2)`` alongside Patnaik two-moment noncentral-``\chi^2`` critical values for worst-case relative bias `tau`. In `lp_iv_ar_band`, each candidate value ``\beta_0`` forms the null-restricted outcome ``y_{t+h} - \beta_0 x_t``, partials out controls ``W_t``, and tests ``H_0: \gamma(\beta_0) = 0`` in the reduced-form projection onto ``\tilde{Z}_t`` with horizon-scaled HAC covariance; cells touching either edge of the `±span` SE grid are flagged as `bounded = false`.
 
 ### Error Diagnostics
 

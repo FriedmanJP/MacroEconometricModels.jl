@@ -189,5 +189,43 @@ using Test, MacroEconometricModels, Random, StatsAPI
             r1.statistic < r1.critical_values[5] && (rej_h1 += 1)
         end
         @test rej_h1 / 50 >= 0.80
+
+        # #1182: _dfgls_m_pvalues anchoring, strict monotonicity & parity with _ng_perron_pvalues
+        for reg in (:constant, :trend)
+            r_ref = test_dfgls(y_rw; trend=reg)
+            ps_df = M._dfgls_m_pvalues(r_ref)
+            @test ps_df isa NTuple{4,Float64}
+            @test all(p -> isfinite(p) && 0.0 < p < 1.0, ps_df)
+            r_np_eq = NgPerronResult(r_ref.MZa, r_ref.MZt, r_ref.MSB, r_ref.MPT,
+                                     reg, r_ref.mgls_critical_values, r_ref.nobs)
+            @test ps_df == M._ng_perron_pvalues(r_np_eq)
+
+            mcvs = r_ref.mgls_critical_values
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                r_at = DFGLSResult(r_ref.statistic, r_ref.pvalue, r_ref.pt_statistic, r_ref.pt_pvalue,
+                                   mcvs[:MZa][lvl], mcvs[:MZt][lvl], mcvs[:MSB][lvl], mcvs[:MPT][lvl],
+                                   r_ref.lags, reg, r_ref.critical_values, r_ref.pt_critical_values,
+                                   mcvs, r_ref.nobs)
+                ps_at = M._dfgls_m_pvalues(r_at)
+                for p in ps_at
+                    @test isapprox(p, alpha; atol=1e-12)
+                end
+                r_lo = DFGLSResult(r_ref.statistic, r_ref.pvalue, r_ref.pt_statistic, r_ref.pt_pvalue,
+                                   mcvs[:MZa][lvl] - 1e-3, mcvs[:MZt][lvl] - 1e-3,
+                                   mcvs[:MSB][lvl] - 1e-4, mcvs[:MPT][lvl] - 1e-3,
+                                   r_ref.lags, reg, r_ref.critical_values, r_ref.pt_critical_values,
+                                   mcvs, r_ref.nobs)
+                r_hi = DFGLSResult(r_ref.statistic, r_ref.pvalue, r_ref.pt_statistic, r_ref.pt_pvalue,
+                                   mcvs[:MZa][lvl] + 1e-3, mcvs[:MZt][lvl] + 1e-3,
+                                   mcvs[:MSB][lvl] + 1e-4, mcvs[:MPT][lvl] + 1e-3,
+                                   r_ref.lags, reg, r_ref.critical_values, r_ref.pt_critical_values,
+                                   mcvs, r_ref.nobs)
+                ps_lo = M._dfgls_m_pvalues(r_lo)
+                ps_hi = M._dfgls_m_pvalues(r_hi)
+                for j in 1:4
+                    @test ps_lo[j] < alpha < ps_hi[j]
+                end
+            end
+        end
     end
 end

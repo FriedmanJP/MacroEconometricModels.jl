@@ -59,6 +59,19 @@ group-time ATTs for Callaway-Sant'Anna. All DiD methods return this type.
   ATT(g,g−1) vs base g−2 and is reported like any other event time)
 - `omitted::Vector{Bool}` — collinearity-omitted event-time flags
 - `depvar::String` — dependent variable name
+- `band_type::Symbol` — confidence-band type (`:uniform` for simultaneous sup-`t`
+  bands or `:pointwise` for marginal intervals)
+- `crit_value::T` — stored critical value used to construct `[ci_lower, ci_upper]`
+- `group_time_axis::Symbol` — column axis of `group_time_att` (`:calendar` when
+  populated, `:none` when `group_time_att === nothing`)
+- `all_times::Union{Vector{Int},Nothing}` — sorted calendar time grid matching
+  columns `1:size(group_time_att, 2)` when `group_time_att !== nothing`, else `nothing`
+- `group_time_se::Union{Matrix{T},Nothing}` — `n_cohorts x n_periods` standard-error
+  matrix aligned with `group_time_att`, or `nothing`
+- `cell_ng::Union{Matrix{T},Nothing}` — `n_cohorts x n_periods` treated cell-size
+  weights aligned with `group_time_att`, or `nothing`
+- `cell_infl::Union{Matrix{T},Nothing}` — `n_units x (n_cohorts * n_periods)` unit-level
+  influence-function matrix ordered by `(g_idx - 1) * n_periods + t_idx`, or `nothing`
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest (trailing)
 
 # References
@@ -90,6 +103,13 @@ struct DIDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     base_period::Symbol
     omitted::Vector{Bool}
     depvar::String
+    band_type::Symbol
+    crit_value::T
+    group_time_axis::Symbol
+    all_times::Union{Vector{Int}, Nothing}
+    group_time_se::Union{Matrix{T}, Nothing}
+    cell_ng::Union{Matrix{T}, Nothing}
+    cell_infl::Union{Matrix{T}, Nothing}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -99,12 +119,69 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                       treatment_var, control_group, cluster, conf_level,
                       att_vcov, base_period;
                       omitted=fill(false, length(att)), depvar="y",
+                      band_type=:pointwise,
+                      crit_value=(isfinite(conf_level) && 0 < conf_level < 1 ?
+                                  T(_conf_z(conf_level)) : T(NaN)),
+                      group_time_axis=(group_time_att === nothing ? :none : :calendar),
+                      all_times=nothing,
+                      group_time_se=nothing,
+                      cell_ng=nothing,
+                      cell_infl=nothing,
                       manifest=nothing) where {T<:AbstractFloat}
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
                  treatment_var, control_group, cluster, conf_level, att_vcov,
+                 base_period, omitted, depvar,
+                 band_type, T(crit_value), group_time_axis, all_times,
+                 group_time_se, cell_ng, cell_infl, manifest)
+end
+
+function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                      group_time_att, cohorts, overall_att, overall_se, n_obs,
+                      n_groups, n_treated, n_control, method, outcome_var,
+                      treatment_var, control_group, cluster, conf_level,
+                      att_vcov, base_period, omitted, depvar,
+                      manifest) where {T<:AbstractFloat}
+    cv = (isfinite(conf_level) && 0 < conf_level < 1) ? T(_conf_z(conf_level)) : T(NaN)
+    gt_axis = group_time_att === nothing ? :none : :calendar
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                 group_time_att, cohorts, overall_att, overall_se, n_obs,
+                 n_groups, n_treated, n_control, method, outcome_var,
+                 treatment_var, control_group, cluster, conf_level, att_vcov,
+                 base_period, omitted, depvar,
+                 :pointwise, cv, gt_axis, nothing, nothing, nothing, nothing,
+                 manifest)
+end
+
+function DIDResult(att::AbstractVector{T}, se, ci_lower, ci_upper, event_times, reference_period,
+                   group_time_att, cohorts, overall_att, overall_se, n_obs,
+                   n_groups, n_treated, n_control, method, outcome_var,
+                   treatment_var, control_group, cluster, conf_level,
+                   att_vcov, base_period, omitted, depvar,
+                   manifest) where {T<:AbstractFloat}
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                 group_time_att, cohorts, overall_att, overall_se, n_obs,
+                 n_groups, n_treated, n_control, method, outcome_var,
+                 treatment_var, control_group, cluster, conf_level, att_vcov,
                  base_period, omitted, depvar, manifest)
+end
+
+function DIDResult(att::AbstractVector{T}, se, ci_lower, ci_upper, event_times, reference_period,
+                   group_time_att, cohorts, overall_att, overall_se, n_obs,
+                   n_groups, n_treated, n_control, method, outcome_var,
+                   treatment_var, control_group, cluster, conf_level,
+                   att_vcov, base_period, omitted, depvar,
+                   band_type, crit_value, group_time_axis, all_times,
+                   group_time_se, cell_ng, cell_infl,
+                   manifest) where {T<:AbstractFloat}
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                 group_time_att, cohorts, overall_att, overall_se, n_obs,
+                 n_groups, n_treated, n_control, method, outcome_var,
+                 treatment_var, control_group, cluster, conf_level, att_vcov,
+                 base_period, omitted, depvar,
+                 band_type, crit_value, group_time_axis, all_times,
+                 group_time_se, cell_ng, cell_infl, manifest)
 end
 
 function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
@@ -125,24 +202,32 @@ function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
     return hcat(est .- z .* se, est .+ z .* se)
 end
 
-function _did_cs_confint_rescale(r::DIDResult{T}, level::Union{Nothing,Real}) where {T}
-    level === nothing && return hcat(r.ci_lower, r.ci_upper)
+function _did_uniform_confint_rescale(est::Vector{T}, se::Vector{T},
+                                      ci_lo::Vector{T}, ci_hi::Vector{T},
+                                      V::Union{Matrix{T},Nothing},
+                                      band_type::Symbol, crit_value::T,
+                                      stored_level::T,
+                                      level::Union{Nothing,Real}) where {T}
+    level === nothing && return hcat(ci_lo, ci_hi)
     lv = _validate_conf_level(level)
-    isapprox(lv, Float64(r.conf_level); atol=1e-12) && return hcat(r.ci_lower, r.ci_upper)
-    for i in eachindex(r.att)
-        if isfinite(r.att[i]) && !isfinite(r.se[i])
+    isapprox(lv, Float64(stored_level); atol=1e-12) && return hcat(ci_lo, ci_hi)
+    for i in eachindex(est)
+        if isfinite(est[i]) && !isfinite(se[i])
             throw(ArgumentError(
                 "cannot rescale DiD confidence intervals analytically to level=$level " *
                 "because standard error at index $i is non-finite"))
         end
     end
     z_lv = T(_conf_z(lv))
-    active = findall(i -> isfinite(r.att[i]) && isfinite(r.se[i]) && r.se[i] > zero(T),
-                     eachindex(r.att))
-    if r.method === :callaway_santanna && r.att_vcov !== nothing && length(active) >= 2
+    if band_type === :pointwise
+        return hcat(est .- z_lv .* se, est .+ z_lv .* se)
+    end
+    active = findall(i -> isfinite(est[i]) && isfinite(se[i]) && se[i] > zero(T),
+                     eachindex(est))
+    if band_type === :uniform && V !== nothing && length(active) >= 2
         n_act = length(active)
-        V_act = Matrix{T}(r.att_vcov[active, active])
-        inv_d = T[one(T) / r.se[i] for i in active]
+        V_act = Matrix{T}(V[active, active])
+        inv_d = T[one(T) / se[i] for i in active]
         C = Matrix{T}(undef, n_act, n_act)
         @inbounds for j in 1:n_act, i in 1:n_act
             C[i, j] = V_act[i, j] * inv_d[i] * inv_d[j]
@@ -166,16 +251,22 @@ function _did_cs_confint_rescale(r::DIDResult{T}, level::Union{Nothing,Real}) wh
             sup_t[b] = mval
         end
         c_sim_lv = T(quantile(sup_t, Float64(lv)))
-        c_sim_st = T(quantile(sup_t, Float64(r.conf_level)))
-        c_ratios = T[(r.ci_upper[i] - r.ci_lower[i]) / (T(2) * r.se[i]) for i in active]
-        c_stored = median(c_ratios)
+        c_sim_st = T(quantile(sup_t, Float64(stored_level)))
+        c_stored = (isfinite(crit_value) && crit_value > zero(T)) ? crit_value : begin
+            c_ratios = T[(ci_hi[i] - ci_lo[i]) / (T(2) * se[i]) for i in active]
+            median(c_ratios)
+        end
         anchor = (isfinite(c_stored) && c_stored > zero(T) && c_sim_st > zero(T)) ?
                  (c_stored / c_sim_st) : one(T)
         c_unif = max(c_sim_lv * anchor, z_lv)
-        return hcat(r.att .- c_unif .* r.se, r.att .+ c_unif .* r.se)
+        return hcat(est .- c_unif .* se, est .+ c_unif .* se)
     end
-    return hcat(r.att .- z_lv .* r.se, r.att .+ z_lv .* r.se)
+    return hcat(est .- z_lv .* se, est .+ z_lv .* se)
 end
+
+_did_cs_confint_rescale(r::DIDResult{T}, level::Union{Nothing,Real}) where {T} =
+    _did_uniform_confint_rescale(r.att, r.se, r.ci_lower, r.ci_upper, r.att_vcov,
+                                 r.band_type, r.crit_value, r.conf_level, level)
 
 # StatsAPI interface
 StatsAPI.nobs(r::DIDResult) = r.n_obs
@@ -184,6 +275,82 @@ StatsAPI.stderror(r::DIDResult) = r.se
 StatsAPI.confint(r::DIDResult; level::Union{Nothing,Real}=nothing) =
     _did_cs_confint_rescale(r, level)
 StatsAPI.vcov(r::DIDResult) = r.att_vcov
+
+# =============================================================================
+# DIDAggResult — Callaway & Sant'Anna (2021) Table 1 Aggregations
+# =============================================================================
+
+"""
+    DIDAggResult{T<:AbstractFloat} <: AbstractFrequentistResult
+
+Aggregated treatment-effect result produced by [`aggte`](@ref) from a
+[`DIDResult`](@ref) carrying cell-level group-time ATTs and influence functions.
+
+# Fields
+- `type::Symbol` — aggregation scheme (`:simple`, `:group`, `:calendar`, or `:dynamic`)
+- `overall_att::T` — scalar summary ATT for the chosen aggregation
+- `overall_se::T` — standard error of `overall_att`
+- `overall_ci_lower::T` — pointwise lower confidence bound for `overall_att`
+- `overall_ci_upper::T` — pointwise upper confidence bound for `overall_att`
+- `att::Vector{T}` — component ATT estimates (length 1 for `:simple`)
+- `se::Vector{T}` — standard errors of `att`
+- `ci_lower::Vector{T}` — lower confidence bounds for `att`
+- `ci_upper::Vector{T}` — upper confidence bounds for `att`
+- `coords::Vector{Int}` — component coordinates (`[0]` for `:simple`, cohorts `g` for
+  `:group`, calendar periods `t` for `:calendar`, event times `e` for `:dynamic`)
+- `vcov_mat::Matrix{T}` — full covariance matrix of `att`
+- `band_type::Symbol` — `:uniform` (simultaneous sup-`t`) or `:pointwise`
+- `crit_value::T` — critical value used to form `[ci_lower, ci_upper]`
+- `conf_level::T` — confidence level
+- `n_obs::Int` — total panel observations from the parent `DIDResult`
+- `n_groups::Int` — number of panel units from the parent `DIDResult`
+- `method::Symbol` — estimation method from the parent `DIDResult`
+- `outcome_var::String` — outcome variable name
+- `treatment_var::String` — treatment variable name
+- `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest (trailing)
+
+# References
+- Callaway, B. & Sant'Anna, P. H. C. (2021). *JoE* 225(2), 200-230.
+- Mammen, E. (1993). *Annals of Statistics* 21(1), 255-285.
+"""
+struct DIDAggResult{T<:AbstractFloat} <: AbstractFrequentistResult
+    type::Symbol
+    overall_att::T
+    overall_se::T
+    overall_ci_lower::T
+    overall_ci_upper::T
+    att::Vector{T}
+    se::Vector{T}
+    ci_lower::Vector{T}
+    ci_upper::Vector{T}
+    coords::Vector{Int}
+    vcov_mat::Matrix{T}
+    band_type::Symbol
+    crit_value::T
+    conf_level::T
+    n_obs::Int
+    n_groups::Int
+    method::Symbol
+    outcome_var::String
+    treatment_var::String
+    manifest::Union{ReproManifest,Nothing}
+end
+
+StatsAPI.nobs(r::DIDAggResult) = r.n_obs
+StatsAPI.coef(r::DIDAggResult) = r.att
+StatsAPI.stderror(r::DIDAggResult) = r.se
+StatsAPI.vcov(r::DIDAggResult) = r.vcov_mat
+StatsAPI.confint(r::DIDAggResult; level::Union{Nothing,Real}=nothing) =
+    _did_uniform_confint_rescale(r.att, r.se, r.ci_lower, r.ci_upper, r.vcov_mat,
+                                 r.band_type, r.crit_value, r.conf_level, level)
+StatsAPI.coefnames(r::DIDAggResult) =
+    r.type === :simple ? String["ATT"] :
+    r.type === :group ? String["g=$c" for c in r.coords] :
+    r.type === :calendar ? String["t=$c" for c in r.coords] :
+    String["e=$c" for c in r.coords]
+StatsAPI.islinear(::DIDAggResult) = true
+default_ci_level(::Type{<:DIDAggResult}) = DEFAULT_CI_MICRO
+default_ci_level(r::DIDAggResult) = Float64(r.conf_level)
 
 # =============================================================================
 # EventStudyLP — LP-based event study with panel FE
@@ -496,6 +663,9 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
                _label(r.control_group)
     base_str = r.base_period == :varying ? "Varying (adjacent)" :
                "Universal (e=$(r.reference_period))"
+    band_str = r.band_type === :uniform ?
+               "Simultaneous (sup-t, crit = $(_fmt(r.crit_value; digits=4)))" :
+               "Pointwise (z = $(_fmt(r.crit_value; digits=4)))"
 
     left = Pair{String,Any}[
         "Dependent variable" => r.depvar,
@@ -505,6 +675,7 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
         "Control group"      => ctrl_str,
         "Cov. type"          => _did_cluster_label(r.cluster),
         "Base period"        => base_str,
+        "Band type"          => band_str,
     ]
     right = Pair{String,Any}[
         "Number of obs"     => r.n_obs,
@@ -523,7 +694,7 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
     evt_names = ["e=" * string(e) for e in r.event_times]
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
-    use_simult_ci = (r.method === :callaway_santanna) &&
+    use_simult_ci = (r.band_type === :uniform) &&
                     length(r.ci_lower) == length(r.att) &&
                     length(r.ci_upper) == length(r.att) &&
                     (isapprox(lv, Float64(r.conf_level); atol=1e-12) ||
@@ -561,6 +732,75 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
+    _sig_legend(io)
+    _manifest_footer(io, r.manifest)
+end
+
+function Base.show(io::IO, r::DIDAggResult{T}; conf_level::Real=r.conf_level) where {T}
+    lv = _validate_conf_level(conf_level)
+    type_str = r.type === :simple ? "Simple (overall post-ATT)" :
+               r.type === :group ? "Group / Cohort" :
+               r.type === :calendar ? "Calendar time" :
+               r.type === :dynamic ? "Dynamic (event study)" :
+               string(r.type)
+    band_str = r.band_type === :uniform ?
+               "Simultaneous (sup-t, crit = $(_fmt(r.crit_value; digits=4)))" :
+               "Pointwise (z = $(_fmt(r.crit_value; digits=4)))"
+    left = Pair{String,Any}[
+        "Dependent variable" => r.outcome_var,
+        "Aggregation"        => type_str,
+        "Outcome"            => r.outcome_var,
+        "Treatment"          => r.treatment_var,
+        "Band type"          => band_str,
+    ]
+    right = Pair{String,Any}[
+        "Number of obs"    => r.n_obs,
+        "Number of groups" => r.n_groups,
+        "Components"       => length(r.att),
+        "Overall ATT"      => _fmt(r.overall_att),
+    ]
+    _estimation_header(io, "DiD Aggregation (aggte) — $type_str", left, right)
+
+    use_simult_ci = (r.band_type === :uniform) &&
+                    length(r.ci_lower) == length(r.att) &&
+                    length(r.ci_upper) == length(r.att) &&
+                    (isapprox(lv, Float64(r.conf_level); atol=1e-12) ||
+                     count(i -> isfinite(r.att[i]) && isfinite(r.se[i]) && r.se[i] > zero(T),
+                           eachindex(r.att)) >= 2)
+    ci_disp = use_simult_ci ? confint(r; level=lv) : nothing
+    ref_rows = r.type === :dynamic ?
+        findall(i -> r.coords[i] < 0 && r.se[i] == zero(T) && r.att[i] == zero(T),
+                eachindex(r.coords)) : Int[]
+    _coef_table(io, "Aggregated ATT Estimates", StatsAPI.coefnames(r),
+                T.(r.att), T.(r.se); dist=:z, level=lv, ref_rows=ref_rows,
+                ci_lower=ci_disp !== nothing ? T.(ci_disp[:, 1]) : nothing,
+                ci_upper=ci_disp !== nothing ? T.(ci_disp[:, 2]) : nothing)
+    if use_simult_ci
+        _show_note(io, "Note: Component CIs are simultaneous uniform confidence bands (Callaway & Sant'Anna 2021 multiplier bootstrap).")
+    end
+
+    if r.type !== :simple
+        println(io)
+        has_ov_se = isfinite(r.overall_se) && r.overall_se > zero(T)
+        z_ov = has_ov_se ? r.overall_att / r.overall_se : T(NaN)
+        p_ov = isnan(z_ov) ? T(NaN) : 2 * (1 - cdf(Normal(), abs(z_ov)))
+        z_crit = T(_conf_z(lv))
+        ov_lo = has_ov_se ? r.overall_att - z_crit * r.overall_se : T(NaN)
+        ov_hi = has_ov_se ? r.overall_att + z_crit * r.overall_se : T(NaN)
+        pct = _ci_pct(lv)
+        overall = Any[
+            "Overall ATT"  _fmt(r.overall_att);
+            "SE"           _fmt(r.overall_se);
+            "z"            _fmt(z_ov);
+            "P>|z|"        _format_pvalue(p_ov);
+            "$(pct)% CI"   (has_ov_se ? "[$(_fmt(ov_lo)), $(_fmt(ov_hi))]" : "—");
+        ]
+        _pretty_table(io, overall;
+            title = "Overall Summary ATT",
+            column_labels = ["", ""],
+            alignment = [:l, :r],
+        )
+    end
     _sig_legend(io)
     _manifest_footer(io, r.manifest)
 end

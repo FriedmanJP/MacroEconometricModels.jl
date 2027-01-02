@@ -372,7 +372,7 @@ end
 StatsAPI.coef(m::HeckmanModel) = m.beta
 StatsAPI.vcov(m::HeckmanModel) = m.vcov_beta
 StatsAPI.stderror(m::HeckmanModel) =
-    sqrt.(max.(diag(m.vcov_beta), zero(eltype(m.beta))))
+    _safe_diag_se(m.vcov_beta)
 StatsAPI.nobs(m::HeckmanModel) = m.n_selected
 StatsAPI.dof(m::HeckmanModel) = length(m.beta) + length(m.gamma) + 2
 StatsAPI.dof_residual(m::HeckmanModel) = m.n_selected - length(m.beta)
@@ -398,7 +398,7 @@ end
 
 # Selection-equation (probit) standard errors.
 _selection_stderror(m::HeckmanModel{T}) where {T} =
-    sqrt.(max.(diag(m.vcov_gamma), zero(T)))
+    _safe_diag_se(m.vcov_gamma)
 
 # =============================================================================
 # Display

@@ -775,7 +775,7 @@ function _coef_nt(r::RIEstimationResult; level::Real=default_ci_level(r))
         se = Float64.(r.stderr)
         ci_lo = Float64[Float64(quantile(@view(r.draws[:, j]), alpha_lv / 2)) for j in 1:k]
         ci_hi = Float64[Float64(quantile(@view(r.draws[:, j]), 1.0 - alpha_lv / 2)) for j in 1:k]
-        stat = [se[j] > 0.0 ? est[j] / se[j] : NaN for j in 1:k]
+        stat = Float64[(!isfinite(se[j]) || se[j] <= 0.0 || !isfinite(est[j])) ? NaN : est[j] / se[j] for j in 1:k]
         pval = [isfinite(stat[j]) ? 2.0 * ccdf(Normal(), abs(stat[j])) : NaN for j in 1:k]
         return (
             term=copy(r.param_names),
@@ -791,7 +791,7 @@ function _coef_nt(r::RIEstimationResult; level::Real=default_ci_level(r))
 end
 
 function _coef_nt(r::CGTestResult)
-    t_alpha = Float64(r.alpha / r.se_alpha)
+    t_alpha = (!isfinite(r.se_alpha) || r.se_alpha <= 0.0 || !isfinite(r.alpha)) ? NaN : Float64(r.alpha / r.se_alpha)
     dof_r = max(1, r.n_obs - 2)
     p_alpha = isfinite(t_alpha) ? 2.0 * ccdf(TDist(dof_r), abs(t_alpha)) : NaN
     return (
@@ -858,7 +858,7 @@ function _coef_nt(m::RILogitModel; level::Real=default_ci_level(m))
     names = vcat(_safe_labels(m.varnames, K, "x"), ["omega"])
     est = vcat(Float64.(m.beta), [Float64(m.omega)])
     se = size(m.vcov_mat) == (Kp1, Kp1) ?
-        Float64[sqrt(max(Float64(m.vcov_mat[i, i]), 0.0)) for i in 1:Kp1] :
+        _diag_se(m.vcov_mat, Kp1) :
         fill(NaN, Kp1)
     return _coef_nt_simple(names, est, se, :z, 0; level=level)
 end
@@ -902,10 +902,13 @@ function coef_table(m; conf_level::Real=default_ci_level(m))
     else
         # Fallback for any StatsAPI model implementing coef/stderror/confint
         b = Float64.(vec(collect(coef(m))))
-        s = Float64.(vec(collect(stderror(m))))
+        s_raw = Float64.(vec(collect(stderror(m))))
+        s = Float64[(!isfinite(s_raw[i]) || s_raw[i] <= 0.0) ? NaN : s_raw[i] for i in eachindex(s_raw)]
         ci = StatsAPI.confint(m; level=lv)
-        stat = b ./ s
-        pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+        stat = Float64[(!isfinite(s[i]) || !isfinite(b[i])) ? NaN : b[i] / s[i] for i in eachindex(b)]
+        pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+        ci_lo = Float64[(!isfinite(s[i]) || !isfinite(b[i])) ? NaN : Float64(ci[i, 1]) for i in eachindex(b)]
+        ci_hi = Float64[(!isfinite(s[i]) || !isfinite(b[i])) ? NaN : Float64(ci[i, 2]) for i in eachindex(b)]
         names = hasproperty(m, :varnames) && getproperty(m, :varnames) isa AbstractVector{<:AbstractString} &&
                 length(getproperty(m, :varnames)) == length(b) ?
                 String.(getproperty(m, :varnames)) :
@@ -916,8 +919,8 @@ function coef_table(m; conf_level::Real=default_ci_level(m))
             std_error=s,
             stat=stat,
             p_value=pval,
-            ci_lower=Float64.(ci[:, 1]),
-            ci_upper=Float64.(ci[:, 2]),
+            ci_lower=ci_lo,
+            ci_upper=ci_hi,
         )
     end
 end
@@ -1289,14 +1292,17 @@ function long_table(irf::QuantileImpulseResponse)
     has_ci = irf.ci_type != :none
     horizon = Int[]; variable = String[]; shock = String[]; tau = Float64[]
     value = Float64[]; lower = Union{Missing,Float64}[]; upper = Union{Missing,Float64}[]
+    ci_type = Symbol[]; conf_level = Float64[]
     for h in 1:H, v in 1:nv, s in 1:ns
         push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
         push!(tau, Float64(irf.tau_profile[min(h, end)]))
         push!(value, Float64(irf.values[h, v, s]))
         push!(lower, has_ci ? Float64(irf.ci_lower[h, v, s]) : missing)
         push!(upper, has_ci ? Float64(irf.ci_upper[h, v, s]) : missing)
+        push!(ci_type, irf.ci_type)
+        push!(conf_level, Float64(irf.conf_level))
     end
-    return DataFrame(; horizon, variable, shock, tau, value, lower, upper)
+    return DataFrame(; horizon, variable, shock, tau, value, lower, upper, ci_type, conf_level)
 end
 
 long_table(m::QuantileFactorModel) = DataFrame(_coef_nt(m))

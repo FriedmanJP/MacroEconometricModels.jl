@@ -12,7 +12,17 @@ Convenience functions: unit_root_summary(), test_all_variables().
 """
     unit_root_summary(y; tests=[:adf, :kpss, :pp], trend=:constant) -> NamedTuple
 
-Run multiple unit root tests and return summary with PrettyTables output.
+Run multiple unit root and stationarity tests and return a summary.
+
+Note on null-hypothesis directions and deterministic specifications:
+- Unit-root null (H₀: unit root; low p-value rejects in favor of stationarity):
+  `:adf`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`.
+- Stationarity null (H₀: stationary; low p-value rejects in favor of a unit root):
+  `:kpss`.
+- When `trend=:none`, tests that lack a no-constant specification (`:kpss`, `:za`,
+  `:ng_perron`, `:fourier_adf`, `:dfgls`) fall back to `trend=:constant`. Inspect
+  `metadata(r)` on each returned result for its exact `h0`, `h1`, `tail`, and
+  `deterministic` specification.
 
 # Arguments
 - `y::AbstractVector`: Time series vector
@@ -66,6 +76,8 @@ function unit_root_summary(y::AbstractVector{T};
     has_kpss = haskey(results, :kpss)
     has_pp   = haskey(results, :pp)
 
+    # Mixed H₀ directions: unit-root tests reject when p <= 0.05; KPSS flips H₀
+    # (stationarity null) and rejects stationarity when p <= 0.05.
     ur_adf  = has_adf  && results[:adf].pvalue  > 0.05   # fail to reject unit root
     ur_pp   = has_pp   && results[:pp].pvalue   > 0.05
     st_kpss = has_kpss && results[:kpss].pvalue > 0.05   # fail to reject stationarity

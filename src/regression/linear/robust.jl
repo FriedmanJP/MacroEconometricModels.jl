@@ -264,6 +264,7 @@ Fit an outlier-resistant linear regression by M- or MM-estimation.
 - `seed::Union{Integer,Nothing}=nothing` — optional integer seed overriding `rng`.
 - `n_resample::Int=500` — number of fast-S random p-subsets (MM only).
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names.
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 - `depvar::String="y"` — dependent variable name.
 
 # Estimation
@@ -306,6 +307,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                          seed::Union{Integer,Nothing}=nothing,
                          n_resample::Int=500,
                          varnames::Union{Nothing,Vector{String}}=nothing,
+                         collinearity::Symbol=:omit,
                          depvar::String="y") where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_data(y, "y")
@@ -328,26 +330,36 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                               for j in 1:p])
     length(vn) == p || throw(ArgumentError("varnames must have length $p"))
 
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_robust")
+    keep_idx = findall(keep_mask)
+    p_eff = length(keep_idx)
+    p_eff == 0 && throw(SingularSystemError(
+        "estimate_robust: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    n > p_eff || throw(ArgumentError("Need n > p_eff (n=$n, p_eff=$p_eff)"))
+    X_fit = p_eff == p ? Xm : Xm[:, keep_idx]
+
     tolT = T(tol)
 
     if method == :mm
         # MM: forced bisquare, high-efficiency tuning; S-scale held fixed in the M-step.
         psi = :bisquare
         c = k === nothing ? T(4.685) : T(k)
-        beta, s_scale = _fast_s(Xm, yv; rng=rng, n_resample=n_resample)
-        beta = Vector{T}(beta)
+        beta_fit, s_scale = _fast_s(X_fit, yv; rng=rng, n_resample=n_resample)
+        beta_fit = Vector{T}(beta_fit)
         converged = false
         iters = 0
         delta = T(Inf)
-        r = yv .- Xm * beta
+        r = yv .- X_fit * beta_fit
         for it in 1:max_iter
             iters = it
             u = r ./ s_scale
             w = _rw_bisq.(u, c)
-            beta_new = _wls_beta(Xm, yv, w)
-            r_new = yv .- Xm * beta_new
+            beta_new = _wls_beta(X_fit, yv, w)
+            r_new = yv .- X_fit * beta_new
             delta = sqrt(sum(abs2, r_new .- r) / max(T(1e-20), sum(abs2, r)))
-            beta = beta_new; r = r_new
+            beta_fit = beta_new; r = r_new
             if delta <= tolT
                 converged = true
                 break
@@ -363,7 +375,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         rho_used = uu -> _rho_bisq(uu, c)
     else
         # M-estimation via IRLS, LS start (reuse estimate_reg), MAD (or Proposal-2) scale.
-        beta = Vector{T}(estimate_reg(yv, Xm; cov_type=:ols).beta)
+        beta_fit = Vector{T}(estimate_reg(yv, X_fit; cov_type=:ols, collinearity=collinearity).beta)
         c = if k !== nothing
             T(k)
         else
@@ -373,24 +385,24 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         converged = false
         iters = 0
         delta = T(Inf)
-        r = yv .- Xm * beta
+        r = yv .- X_fit * beta_fit
         s = _mad_scale(r)
         for it in 1:max_iter
             iters = it
-            s = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p, psi) : _mad_scale(r)
+            s = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p_eff, psi) : _mad_scale(r)
             u = r ./ s
             w = rwfun.(u)
-            beta_new = _wls_beta(Xm, yv, w)
-            r_new = yv .- Xm * beta_new
+            beta_new = _wls_beta(X_fit, yv, w)
+            r_new = yv .- X_fit * beta_new
             delta = sqrt(sum(abs2, r_new .- r) / max(T(1e-20), sum(abs2, r)))
-            beta = beta_new; r = r_new
+            beta_fit = beta_new; r = r_new
             if delta <= tolT
                 converged = true
                 break
             end
         end
         converged || _warn_nonconvergence("estimate_robust (:m)", iters, max_iter; metric=delta)
-        scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p, psi) : _mad_scale(r)
+        scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p_eff, psi) : _mad_scale(r)
         tuning = c
         u = r ./ scale
         if psi == :huber
@@ -406,34 +418,39 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         end
     end
 
-    fitted = Xm * beta
+    fitted = X_fit * beta_fit
     resid = yv .- fitted
 
     # High-breakdown Huber–Ronchetti / Koller–Stahel sandwich covariance:
-    # V = ŝ² · (n/(n-p)) · κ_HR² · J⁻¹ M J⁻¹
+    # V = ŝ² · (n/(n-p_eff)) · κ_HR² · J⁻¹ M J⁻¹
     # where M = Σ ψ(uᵢ)² xᵢxᵢ', J = Σ ψ'(uᵢ) xᵢxᵢ' (falling back to the SPD weighted bread
     # (mean(ψ')/mean(w))·Σ wᵢ xᵢxᵢ' if redescending ψ' makes J indefinite), and
-    # κ_HR = 1 + (p/n)·Var(ψ')/mean(ψ')² (Huber 1981 eq. 7.6.9; Huber & Ronchetti 2009).
+    # κ_HR = 1 + (p_eff/n)·Var(ψ')/mean(ψ')² (Huber 1981 eq. 7.6.9; Huber & Ronchetti 2009).
     # Zero-weight leverage outliers contribute zero to both J and M (no breakdown collapse).
     mean_psip = mean(psip)
-    vcov_mat = if mean_psip > eps(T)
+    vcov_fit = if mean_psip > eps(T)
         var_psip = sum(abs2, psip .- mean_psip) / T(n)
-        kappa_hr = one(T) + (T(p) / T(n)) * (var_psip / mean_psip^2)
-        M_mat = Matrix{T}(Symmetric((Xm .* (psival .^ 2))' * Xm))
-        J_raw = Matrix{T}(Symmetric((Xm .* psip)' * Xm))
+        kappa_hr = one(T) + (T(p_eff) / T(n)) * (var_psip / mean_psip^2)
+        M_mat = Matrix{T}(Symmetric((X_fit .* (psival .^ 2))' * X_fit))
+        J_raw = Matrix{T}(Symmetric((X_fit .* psip)' * X_fit))
         ev_J = eigvals(Symmetric(J_raw))
         J_use = if !isempty(ev_J) && minimum(ev_J) > T(1e-8) * max(maximum(ev_J), one(T))
             J_raw
         else
             mean_w = max(mean(weights), eps(T))
-            (mean_psip / mean_w) .* Matrix{T}(Symmetric((Xm .* weights)' * Xm))
+            (mean_psip / mean_w) .* Matrix{T}(Symmetric((X_fit .* weights)' * X_fit))
         end
         Jinv = Matrix{T}(robust_inv(Hermitian(J_use)))
-        V = (scale^2 * (T(n) / T(n - p)) * kappa_hr^2) .* (Jinv * M_mat * Jinv)
+        V = (scale^2 * (T(n) / T(n - p_eff)) * kappa_hr^2) .* (Jinv * M_mat * Jinv)
         Matrix{T}(T(0.5) .* (V .+ V'))
     else
-        fill(T(NaN), p, p)
+        fill(T(NaN), p_eff, p_eff)
     end
+
+    beta = zeros(T, p)
+    beta[keep_idx] .= beta_fit
+    vcov_mat = zeros(T, p, p)
+    vcov_mat[keep_idx, keep_idx] .= vcov_fit
 
     # Robust R² = 1 − Σρ(rᵢ/ŝ)/Σρ((yᵢ−median y)/ŝ).
     ymed = median(yv)

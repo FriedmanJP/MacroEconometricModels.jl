@@ -279,8 +279,8 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
     # Classical per-regime standard errors.
     s2_1 = ssr1 / max(n1 - k, 1)
     s2_2 = ssr2 / max(n2 - k, 1)
-    se1 = sqrt.(max.(s2_1 .* diag(XtXinv1), zero(T)))
-    se2 = sqrt.(max.(s2_2 .* diag(XtXinv2), zero(T)))
+    se1 = _safe_diag_se(s2_1 .* diag(XtXinv1))
+    se2 = _safe_diag_se(s2_2 .* diag(XtXinv2))
 
     # Pooled residuals in the original observation order.
     resid = zeros(T, n)

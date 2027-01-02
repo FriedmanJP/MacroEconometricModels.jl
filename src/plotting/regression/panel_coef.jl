@@ -59,8 +59,8 @@ _coef_plot_json(names::AbstractVector, est::AbstractVector, se::AbstractVector;
                 z::Real=_conf_z(DEFAULT_CI_MICRO)) =
     _coef_ci_json(names, est, est .- z .* se, est .+ z .* se)
 
-# Diagonal standard errors from a covariance matrix (nonnegative-clamped sqrt).
-_diag_se(V::AbstractMatrix) = sqrt.(max.(diag(V), zero(eltype(V))))
+# Diagonal standard errors from a covariance matrix (roundoff-safe sqrt; NaN on genuine negative variance).
+_diag_se(V::AbstractMatrix) = _safe_diag_se(V)
 
 # Build a single coef panel from an est/se pair.
 function _coef_panel(prefix::String, names::AbstractVector, est::AbstractVector,

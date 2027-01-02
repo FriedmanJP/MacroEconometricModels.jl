@@ -105,7 +105,7 @@ effective_nobs(r::LMSSVARResult) = size(r.shocks, 1)
 StatsAPI.nobs(r::LMSSVARResult) = size(r.shocks, 1)
 StatsAPI.coef(r::LMSSVARResult) = r.theta
 StatsAPI.vcov(r::LMSSVARResult) = r.vcov
-StatsAPI.stderror(r::LMSSVARResult{T}) where {T} = sqrt.(max.(diag(r.vcov), zero(T)))
+StatsAPI.stderror(r::LMSSVARResult{T}) where {T} = _safe_diag_se(r.vcov)
 StatsAPI.residuals(r::LMSSVARResult) = r.shocks
 StatsAPI.loglikelihood(r::LMSSVARResult) = r.loglik
 StatsAPI.aic(r::LMSSVARResult) = r.aic
@@ -1331,7 +1331,7 @@ function estimate_lms_svar(model::VARModel{T};
         Matrix{T}((V_raw .+ V_raw') .* T(0.5))
     end
 
-    se_theta = sqrt.(max.(diag(V_theta), zero(T)))
+    se_theta = _safe_diag_se(V_theta)
     se_pi_vec = @view se_theta[1:n_pi]
     se_Pi = Matrix{T}(transpose(reshape(se_pi_vec, n, k)))
     se_beta_vec = n_beta > 0 ? @view(se_theta[(n_pi + 1):(n_pi + n_beta)]) : T[]
@@ -1461,7 +1461,7 @@ function _signed_perm_result(result::LMSSVARResult{T}, perm::Vector{Int}, signs:
         end
 
         se_theta_new = size(vcov_new) == (n_total, n_total) ?
-            sqrt.(max.(diag(vcov_new), zero(T))) : fill(T(NaN), n_total)
+            _safe_diag_se(vcov_new) : fill(T(NaN), n_total)
         se_B_new = zeros(T, n, n)
         if n_beta > 0
             idx_k = 0

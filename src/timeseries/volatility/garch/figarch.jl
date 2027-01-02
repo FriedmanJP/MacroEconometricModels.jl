@@ -818,8 +818,9 @@ function _show_figarch(io::IO, m::FIGARCHModel{T}) where {T}
     for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
     for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
     push!(names, "d (frac. int.)"); push!(vals, m.d)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "FIGARCH($(m.p),d,$(m.q)) Model  [ARCH(∞) truncation K=$(m.truncation)]",
-                names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+                names, vals, se; dist=:z, level=lv)
 
     fit_data = Any[
         "Observations"       length(m.y);
@@ -849,8 +850,9 @@ function _show_fiegarch(io::IO, m::FIEGARCHModel{T}) where {T}
     for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
     for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
     push!(names, "d (frac. int.)"); push!(vals, m.d)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "FIEGARCH($(m.p),d,$(m.q)) Model  [MA(∞) truncation K=$(m.truncation)]",
-                names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+                names, vals, se; dist=:z, level=lv)
 
     fit_data = Any[
         "Observations"       length(m.y);

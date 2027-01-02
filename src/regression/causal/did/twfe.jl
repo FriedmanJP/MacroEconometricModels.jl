@@ -262,9 +262,10 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                       n_absorbed_unit=n_u_abs, n_absorbed_time=n_t_abs)
     beta = zeros(T, size(X_dm, 2))
     beta[keep_idx] .= beta_red
+    # Event-time covariance & SEs
     V = zeros(T, size(X_dm, 2), size(X_dm, 2))
     V[keep_idx, keep_idx] .= V_red
-    se_all = sqrt.(max.(diag(V), zero(T)))
+    se_all = _safe_diag_se(V)
 
     # Extract event-time coefficients
     att_est = beta[1:n_dummies]
@@ -312,7 +313,9 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                  N_obs, pd.n_groups, n_treated, n_control,
                  :twfe, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal,
-                 omitted_evt, pd.varnames[outcome_col], nothing)
+                 omitted_evt, pd.varnames[outcome_col],
+                 :pointwise, z, :none, nothing, nothing, nothing, nothing,
+                 nothing)
 end
 
 # =============================================================================

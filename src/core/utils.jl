@@ -950,16 +950,92 @@ function _sparse_lu_reuse!(F_ref::Base.RefValue{Any},
 end
 
 # =============================================================================
-# Collinearity Detection & IV Rank Condition (#980)
+# Safe Diagonal Standard Errors & Collinearity Detection (#980, #1181)
 # =============================================================================
 
 """
-    _detect_collinear_columns(X, varnames; rtol=1e-10) -> (keep_mask, omitted_names, cond_est)
+    _safe_diag_se(V::AbstractMatrix{T}; warn_caller=nothing) -> Vector{float(T)}
+    _safe_diag_se(d::AbstractVector{T}; warn_caller=nothing) -> Vector{float(T)}
 
-Order-preserving two-pass modified Gram–Schmidt collinearity detection. Columns
-are orthogonalized sequentially in user order `1:k`, so earlier columns (such
-as an intercept and primary regressors) are retained while trailing zero or
-linearly dependent columns are flagged in `keep_mask` (`false`).
+Compute standard errors from covariance diagonal entries without silently masking
+genuinely negative variances as zero. Negative entries within floating-point
+round-off (`v >= -1000 * eps(float(T)) * max(scale, 1)`, where `scale` is the
+maximum finite `abs(d_i)`) clamp to `0`; strictly more negative or non-finite
+entries return `NaN` (emitting a single warning when `warn_caller !== nothing`).
+"""
+function _safe_diag_se(d::AbstractVector{T};
+                       warn_caller::Union{Nothing,AbstractString}=nothing) where {T<:Real}
+    Tf = float(T)
+    scale = max(maximum(x -> isfinite(x) ? abs(Tf(x)) : zero(Tf), d; init=zero(Tf)), one(Tf))
+    tol = Tf(1000) * eps(Tf) * scale
+    out = Vector{Tf}(undef, length(d))
+    n_neg = 0
+    min_neg = zero(Tf)
+    @inbounds for (idx, raw) in enumerate(d)
+        v = Tf(raw)
+        if !isfinite(v)
+            out[idx] = Tf(NaN)
+        elseif v >= zero(Tf)
+            out[idx] = sqrt(v)
+        elseif v >= -tol
+            out[idx] = zero(Tf)
+        else
+            out[idx] = Tf(NaN)
+            n_neg += 1
+            if n_neg == 1 || v < min_neg
+                min_neg = v
+            end
+        end
+    end
+    if n_neg > 0 && warn_caller !== nothing
+        @warn "$warn_caller: $n_neg diagonal variance estimate(s) are negative (min = $min_neg, tol = -$tol); returning NaN standard error(s)."
+    end
+    return out
+end
+
+function _safe_diag_se(V::AbstractMatrix{T};
+                       warn_caller::Union{Nothing,AbstractString}=nothing) where {T<:Real}
+    return _safe_diag_se(diag(V); warn_caller=warn_caller)
+end
+
+# Compute the 2-norm condition number of column-equilibrated `X` (non-zero
+# columns scaled to unit norm) so pure unit-scale mismatches do not inflate κ.
+function _equilibrated_cond(X::AbstractMatrix{T}) where {T<:AbstractFloat}
+    n, k = size(X)
+    k == 0 && return 1.0
+    (n == 0 || n < k) && return Inf
+    X_eq = Matrix{Float64}(undef, n, k)
+    @inbounds for j in 1:k
+        col = @view X[:, j]
+        cn = norm(col)
+        if !isfinite(cn)
+            return Inf
+        elseif cn == zero(T)
+            fill!(@view(X_eq[:, j]), 0.0)
+        else
+            cn64 = Float64(cn)
+            for i in 1:n
+                v = Float64(col[i])
+                isfinite(v) || return Inf
+                X_eq[i, j] = v / cn64
+            end
+        end
+    end
+    sv = svdvals(X_eq)
+    return isempty(sv) ? 1.0 : (sv[end] > 0.0 ? sv[1] / sv[end] : Inf)
+end
+
+"""
+    _detect_collinear_columns(X, varnames; rtol=sqrt(eps(T))) -> (keep_mask, omitted_names, cond_est)
+
+Order-preserving two-pass modified Gram–Schmidt collinearity detection on
+column-equilibrated columns. Columns are orthogonalized sequentially in user
+order `1:k`, so earlier columns (such as an intercept and primary regressors)
+are retained while trailing zero or linearly dependent columns are flagged in
+`keep_mask` (`false`). The effective orthogonalization threshold is
+`max(T(rtol), sqrt(eps(T)))` so designs where `X'X` loses full precision are
+detected reliably, and `cond_est` reports the column-equilibrated 2-norm
+condition number.
 """
 function _detect_collinear_columns(X::AbstractMatrix{T},
                                    varnames::AbstractVector{<:AbstractString};
@@ -974,7 +1050,7 @@ function _detect_collinear_columns(X::AbstractMatrix{T},
     keep_mask = trues(k)
     Q = Matrix{T}(undef, n, k)
     ncols = 0
-    rtol_T = T(rtol)
+    eff_rtol = max(T(rtol), sqrt(eps(T)))
     v = Vector{T}(undef, n)
 
     for j in 1:k
@@ -983,7 +1059,13 @@ function _detect_collinear_columns(X::AbstractMatrix{T},
             keep_mask[j] = false
             continue
         end
-        copyto!(v, @view(X[:, j]))
+        @inbounds for i in 1:n
+            v[i] = X[i, j] / cnorm
+        end
+        if !all(isfinite, v)
+            keep_mask[j] = false
+            continue
+        end
         # Second pass preserves orthogonality under finite-precision arithmetic
         for _pass in 1:2
             for i in 1:ncols
@@ -992,7 +1074,7 @@ function _detect_collinear_columns(X::AbstractMatrix{T},
             end
         end
         res_norm = norm(v)
-        if !isfinite(res_norm) || res_norm <= rtol_T * cnorm
+        if !isfinite(res_norm) || res_norm <= eff_rtol
             keep_mask[j] = false
         else
             ncols += 1
@@ -1001,20 +1083,17 @@ function _detect_collinear_columns(X::AbstractMatrix{T},
     end
 
     omitted_names = String[String(varnames[j]) for j in 1:k if !keep_mask[j]]
-    cond_est = if n == 0
-        Inf
-    else
-        sv = svdvals(Matrix{Float64}(X))
-        isempty(sv) ? 1.0 : (sv[end] > 0.0 ? sv[1] / sv[end] : Inf)
-    end
+    cond_est = _equilibrated_cond(X)
     return keep_mask, omitted_names, cond_est
 end
 
 """
     _resolve_collinearity(X, varnames, collinearity; caller="estimation", rtol=1e-10, emit_notes=true)
 
-Validate `collinearity` (`:omit` or `:error`), run order-preserving QR detection
-on `X`, and either emit diagnostic notes (`:omit`) or throw `SingularSystemError` (`:error`).
+Validate `collinearity` (`:omit` or `:error`), run order-preserving equilibrated
+MGS collinearity detection on `X`, and either emit a `@warn` diagnostic (`:omit`)
+or throw `SingularSystemError` (`:error`). Also rejects kept submatrices whose
+column-equilibrated condition number exceeds `1 / sqrt(eps(T))` under `:error`.
 """
 function _resolve_collinearity(X::AbstractMatrix{T},
                                varnames::AbstractVector{<:AbstractString},
@@ -1032,12 +1111,128 @@ function _resolve_collinearity(X::AbstractMatrix{T},
                 "$(join(omitted_names, ", "))); remove redundant regressors or pass collinearity=:omit.";
                 cond=cond_est, collinear_vars=omitted_names))
         elseif emit_notes
-            for nm in omitted_names
-                @info "Note: '$nm' omitted due to collinearity."
-            end
+            @warn "Collinearity detected in $caller: omitted $(join(omitted_names, ", ")) (equilibrated cond ≈ $(round(cond_est; sigdigits=3)))."
+        end
+    elseif collinearity === :error
+        cond_kept = _equilibrated_cond(@view X[:, keep_mask])
+        cond_limit = Float64(one(T) / sqrt(eps(T)))
+        if !isfinite(cond_kept) || cond_kept > cond_limit
+            throw(SingularSystemError(
+                "$caller: design matrix is numerically near-singular after column equilibration " *
+                "(equilibrated cond ≈ $(round(cond_kept; sigdigits=3)) > $(round(cond_limit; sigdigits=3))); " *
+                "remove nearly collinear regressors or pass collinearity=:omit.";
+                cond=cond_kept, collinear_vars=String[]))
         end
     end
     return keep_mask, omitted_names, cond_est
+end
+
+"""
+    _infer_omitted_mask(X, beta, vcov_mat=nothing) -> BitVector
+
+Recover the collinearity-omitted regressor mask for model structs that do not store
+an `omitted` field (preserving JLD2 v2 struct layouts). Uses an O(k) fast path when
+no entry has `iszero(beta[j])` (and `iszero(vcov_mat[j, j])` when provided), and
+otherwise delegates to [`_detect_collinear_columns`](@ref) so noiseless full-rank
+fits (`y = X * β` with true `β_j == 0` and `vcov == 0`) preserve full `dof = k`.
+"""
+function _infer_omitted_mask(X::AbstractMatrix{T},
+                             beta::AbstractVector,
+                             vcov_mat::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
+    k = length(beta)
+    (k == 0 || size(X, 2) != k) && return falses(k)
+    has_candidate = false
+    @inbounds for j in 1:k
+        v_zero = vcov_mat === nothing ||
+                 (size(vcov_mat, 1) >= j && size(vcov_mat, 2) >= j && iszero(vcov_mat[j, j]))
+        if iszero(beta[j]) && v_zero
+            has_candidate = true
+            break
+        end
+    end
+    has_candidate || return falses(k)
+    names = String["x$j" for j in 1:k]
+    keep_mask, _, _ = _detect_collinear_columns(X, names)
+    om = .!keep_mask
+    @inbounds for j in 1:k
+        if om[j]
+            v_zero = vcov_mat === nothing ||
+                     (size(vcov_mat, 1) >= j && size(vcov_mat, 2) >= j && iszero(vcov_mat[j, j]))
+            om[j] = iszero(beta[j]) && v_zero
+        end
+    end
+    return om
+end
+
+function _infer_omitted_mask(X::AbstractMatrix{T},
+                             beta::AbstractMatrix,
+                             stderr::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
+    k = size(beta, 1)
+    (k == 0 || size(X, 2) != k) && return falses(k)
+    has_candidate = false
+    @inbounds for j in 1:k
+        s_zero = stderr === nothing ||
+                 (size(stderr, 1) >= j && all(iszero, @view stderr[j, :]))
+        if all(iszero, @view beta[j, :]) && s_zero
+            has_candidate = true
+            break
+        end
+    end
+    has_candidate || return falses(k)
+    names = String["x$j" for j in 1:k]
+    keep_mask, _, _ = _detect_collinear_columns(X, names)
+    om = .!keep_mask
+    @inbounds for j in 1:k
+        if om[j]
+            s_zero = stderr === nothing ||
+                     (size(stderr, 1) >= j && all(iszero, @view stderr[j, :]))
+            om[j] = all(iszero, @view beta[j, :]) && s_zero
+        end
+    end
+    return om
+end
+
+"""
+    _infer_system_omitted_masks(betas, ses, vcov_mat; restricted=false) -> Vector{BitVector}
+
+Recover per-equation collinearity-omitted column masks for multi-equation system
+models (`SURModel`, `ThreeSLSModel`) that do not store design matrices or `omitted`
+fields. Restricted SUR forbids collinearity (`restricted=true`) and noiseless fits
+(`all(iszero, diag(vcov_mat))` or zero-SE equations/non-zero coefficients) return
+all-`false` masks to preserve full `dof`.
+"""
+function _infer_system_omitted_masks(betas::AbstractVector{<:AbstractVector},
+                                     ses::AbstractVector{<:AbstractVector},
+                                     vcov_mat::AbstractMatrix;
+                                     restricted::Bool=false)
+    M = length(betas)
+    if restricted || all(iszero, diag(vcov_mat))
+        return BitVector[falses(length(betas[j])) for j in 1:M]
+    end
+    masks = Vector{BitVector}(undef, M)
+    g_off = 0
+    for j in 1:M
+        bj = betas[j]
+        sj = ses[j]
+        kj = length(bj)
+        om = falses(kj)
+        # Every equation retains >= 1 regressor; all-zero SE or any nonzero coef with
+        # zero SE signals a noiseless equation rather than collinear omission.
+        has_nz_zero_se = any(i -> !iszero(bj[i]) && iszero(sj[i]), 1:kj)
+        if !all(iszero, sj) && !has_nz_zero_se
+            @inbounds for i in 1:kj
+                g = g_off + i
+                if iszero(bj[i]) && iszero(sj[i]) &&
+                   g <= size(vcov_mat, 1) && g <= size(vcov_mat, 2) &&
+                   iszero(@view vcov_mat[g, :]) && iszero(@view vcov_mat[:, g])
+                    om[i] = true
+                end
+            end
+        end
+        masks[j] = om
+        g_off += kj
+    end
+    return masks
 end
 
 """

@@ -1946,7 +1946,7 @@ end
 StatsAPI.coef(m::RILogitModel) = vcat(m.beta, m.omega)
 StatsAPI.coefnames(m::RILogitModel) = vcat(copy(m.varnames), ["omega"])
 StatsAPI.vcov(m::RILogitModel) = copy(m.vcov_mat)
-StatsAPI.stderror(m::RILogitModel{T}) where {T} = sqrt.(max.(diag(m.vcov_mat), zero(T)))
+StatsAPI.stderror(m::RILogitModel{T}) where {T} = _safe_diag_se(m.vcov_mat)
 StatsAPI.loglikelihood(m::RILogitModel) = m.loglik
 StatsAPI.nobs(m::RILogitModel) = m.n_obs
 StatsAPI.dof(m::RILogitModel) = m.normalize === :none ? length(m.beta) + 1 : length(m.beta)

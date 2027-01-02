@@ -37,7 +37,7 @@ function _sel_ols(y::Vector{T}, X::Matrix{T}, cols::Vector{Int}) where {T<:Abstr
     pvals = fill(one(T), k)
     if dfr >= 1 && ssr > zero(T)
         sigma2 = ssr / T(dfr)
-        se = sqrt.(max.(sigma2 .* diag(XtXinv), zero(T)))
+        se = _safe_diag_se(sigma2 .* diag(XtXinv))
         for j in 1:k
             if se[j] > zero(T)
                 tstat = abs(beta[j] / se[j])

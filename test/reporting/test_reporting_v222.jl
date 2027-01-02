@@ -41,13 +41,20 @@ const _MEM = MacroEconometricModels
         for m in (m_arch, m_garch, m_egarch, m_gjr, m_igarch, m_aparch,
                   m_figarch, m_fiegarch, m_cgarch, m_gmidas)
             ct = coef_table(m)
+            se_raw = Float64.(stderror(m))
             @test ct.term == coefnames(m)
             @test ct.estimate ≈ coef(m) atol=1e-12
-            @test isequal(ct.std_error, Float64.(stderror(m))) ||
-                  all(i -> isfinite(ct.std_error[i]) && isapprox(ct.std_error[i], Float64(stderror(m)[i]); atol=1e-12),
+            @test all(i -> (se_raw[i] <= 0.0 || !isfinite(se_raw[i])) ?
+                           (isnan(ct.std_error[i]) && isnan(ct.ci_lower[i]) && isnan(ct.ci_upper[i])) :
+                           (isfinite(ct.std_error[i]) && isapprox(ct.std_error[i], se_raw[i]; atol=1e-12)),
                       eachindex(ct.std_error))
             @test Tables.istable(typeof(m))
         end
+
+        ct_ap = coef_table(m_aparch)
+        @test isnan(ct_ap.std_error[end])
+        @test isnan(ct_ap.ci_lower[end])
+        @test isnan(ct_ap.ci_upper[end])
 
         @test all(isfinite, coef_table(m_arch).std_error)
         @test all(isfinite, coef_table(m_igarch).std_error)

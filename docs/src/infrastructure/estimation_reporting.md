@@ -106,7 +106,7 @@ report(DataFrame(Object = ["VARModel (macro)", "ImpulseResponse (macro)", "RegMo
                                "DEFAULT_CI_MICRO (90%)"]))
 ```
 
-For results that persist an estimation-time confidence level (`RDDResult`, `DIDResult`, `EventStudyLP`, `LPDiDResult`, `HonestDiDResult`, `MarginalEffects`, `OddsRatio`, `QuantileRegModel`, `ThresholdModel`, `BaiPerronResult`, `CorTestResult`), `default_ci_level(m)` returns the stored level automatically.
+For results that persist an estimation-time confidence level (`RDDResult`, `DIDResult`, `DIDAggResult`, `EventStudyLP`, `LPDiDResult`, `HonestDiDResult`, `MarginalEffects`, `OddsRatio`, `QuantileRegModel`, `ThresholdModel`, `BaiPerronResult`, `CorTestResult`), `default_ci_level(m)` returns the stored level automatically. Every `report` method supporting confidence or credible intervals accepts `conf_level` symmetrically across 1-arg and 2-arg signatures (forwarding `:conf_level` through `IOContext` into `Base.show` across univariate time-series, volatility, ARDL/PMG/MIDAS, cointegrating-regression, factor, non-Gaussian GMM, PVAR, SVAR, QVAR, FAVAR, and `DSGEEstimation` summaries).
 
 ### Reproducibility Footer Opt-In
 

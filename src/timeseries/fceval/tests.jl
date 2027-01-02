@@ -275,7 +275,7 @@ function test_mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVecto
     u = y .- X * beta
     V = _mz_vcov(X, u, lags, kernel)
     a, b = beta[1], beta[2]
-    se = sqrt.(diag(V))
+    se = _safe_diag_se(V)
     d = T[a - 0, b - 1]
     wald = (d' * robust_inv(Matrix{T}(V)) * d)
     fstat = wald / 2
@@ -399,9 +399,10 @@ function Base.show(io::IO, r::ClarkWestResult{T}) where {T}
 end
 
 function Base.show(io::IO, r::MincerZarnowitzResult{T}) where {T}
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(r)))
     _coef_table(io, "Mincer–Zarnowitz Efficiency Regression (actual = a + b·fc)",
                 ["a (intercept)", "b (slope)"], T[r.a, r.b], r.se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     f_stars = _significance_stars(r.pvalue_f)
     f_cell = isempty(f_stars) ? _fmt(r.fstat) : string(_fmt(r.fstat), " ", f_stars)
     _hypothesis_test_table(io, "Mincer–Zarnowitz Joint Efficiency Test";

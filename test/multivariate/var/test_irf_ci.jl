@@ -573,3 +573,55 @@ end
     @test sd_ratio_on < sd_ratio_off
     @test abs(sd_ratio_on - 1.0) < 0.15
 end
+
+@testset "#1180 & #1181: fail-closed ci_method and _safe_diag_se" begin
+    rng = Xoshiro(11801)
+    Y_s = randn(rng, 80, 2)
+    m_s = estimate_var(Y_s, 1; check_stability=false)
+
+    # Unknown / unsupported ci_method must throw ArgumentError (never fall through to zeros)
+    for bad in (:banana, :analytical, :credible, :bogus)
+        err = try
+            irf(m_s, 4; ci_method=bad)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin(string(bad), sprint(showerror, err))
+    end
+    # Direct _simulate_irfs guard replaces silent zero-array fallback
+    @test_throws ArgumentError MacroEconometricModels._simulate_irfs(
+        m_s, :cholesky, 4, nothing, nothing, :banana, 10; rng=Xoshiro(11802))
+
+    # Set-identified default (:none) remains valid and returns :identified_set
+    chk_s(ir_arr) = ir_arr[1, 1, 1] > 0
+    ir_sign = irf(m_s, 4; method=:sign, check_func=chk_s, max_draws=200, rng=Xoshiro(11803))
+    @test ir_sign.ci_type === :identified_set
+    @test_throws ArgumentError irf(m_s, 4; method=:sign, check_func=chk_s, ci_method=:banana)
+
+    # VECM SVEC rejects unknown ci_method before rotation extraction
+    Y_v = dgp_vecm(Xoshiro(11804); alpha=[0.0; 0.35], beta=[1.0; -1.0],
+                   Gamma=Matrix(0.15 * I, 2, 2), T=80).Y
+    m_v = estimate_vecm(Y_v, 2; rank=1)
+    @test_throws ArgumentError irf(m_v, 4; method=:svec, ci_method=:banana)
+
+    # _safe_diag_se: genuine negative variance -> NaN; tiny negative roundoff -> 0.0
+    V_mixed = Diagonal([4.0, -1e-16, -0.05, NaN, Inf]) |> Matrix
+    se_m = @test_logs (:warn, r"diagonal variance estimate\(s\) are negative") MacroEconometricModels._safe_diag_se(
+        V_mixed; warn_caller="test_probe")
+    @test se_m[1] ≈ 2.0 atol = 1e-12
+    @test se_m[2] == 0.0
+    @test isnan(se_m[3])
+    @test isnan(se_m[4])
+    @test isnan(se_m[5])
+
+    # Vector method matches matrix diagonal behavior (including Float32 scale tolerance)
+    se_v = MacroEconometricModels._safe_diag_se([9.0, -1e-15, -1e-3])
+    @test isequal(se_v, [3.0, 0.0, NaN])
+    se_v32 = MacroEconometricModels._safe_diag_se(Float32[4.0, -1f-6, -0.1f0])
+    @test se_v32 isa Vector{Float32}
+    @test se_v32[1] ≈ 2.0f0 atol = 1f-6
+    @test se_v32[2] == 0.0f0
+    @test isnan(se_v32[3])
+end

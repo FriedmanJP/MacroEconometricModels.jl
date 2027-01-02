@@ -10,7 +10,7 @@ Phillips-Perron unit root test.
 
 
 """
-    test_pp(y; trend=:constant, bandwidth=:auto) -> PPResult
+    test_pp(y; trend=:constant, bandwidth=:auto, cv_method=:cheung_lai) -> PPResult
 
 Phillips-Perron test for unit root with non-parametric correction.
 
@@ -22,6 +22,9 @@ Tests H₀: y has a unit root against H₁: y is stationary.
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
 - `bandwidth::Union{Int,Symbol}=:auto`: Newey-West bandwidth, or `:auto` for automatic selection
+- `cv_method::Symbol=:cheung_lai`: Critical-value and p-value surface:
+  - `:cheung_lai` (default): MacKinnon (1996) asymptotic quantiles with Cheung and Lai (1995) finite-sample `1/T` adjustment (`lags = 0`), aligned so `stat < cv[α] ⟺ pvalue < α`.
+  - `:mackinnon2010`: MacKinnon (2010) finite-sample response-surface critical values (`β_∞ + β_1/T + β_2/T² + β_3/T³`, Tables 2–3, `N = 1`) with asymptotic MacKinnon (1994, 1996) p-values.
 
 # Returns
 `PPResult` containing test statistic (Zt), p-value, critical values, etc.
@@ -34,15 +37,25 @@ result.pvalue > 0.05  # Should fail to reject H₀
 ```
 
 # References
-- Phillips, P. C., & Perron, P. (1988). Testing for a unit root in time
-  series regression. Biometrika, 75(2), 335-346.
+- Cheung, Y.-W., and Lai, K. S. (1995). "Lag Order and Critical Values of the
+  Augmented Dickey-Fuller Test." *Journal of Business & Economic Statistics* 13 (3): 277–280.
+- MacKinnon, J. G. (1994). "Approximate Asymptotic Distribution Functions for Unit-Root
+  and Cointegration Tests." *Journal of Business & Economic Statistics* 12 (2): 167–176.
+- MacKinnon, J. G. (1996). "Numerical Distribution Functions for Unit Root and
+  Cointegration Tests." *Journal of Applied Econometrics* 11 (6): 601–618.
+- MacKinnon, J. G. (2010). "Critical Values for Cointegration Tests."
+  Queen's Economics Department Working Paper No. 1227.
+- Phillips, P. C., and Perron, P. (1988). "Testing for a Unit Root in Time
+  Series Regression." *Biometrika* 75 (2): 335–346.
 """
 function test_pp(y::AbstractVector{T};
                  trend::Symbol=:constant,
-                 bandwidth::Union{Int,Symbol}=:auto) where {T<:AbstractFloat}
+                 bandwidth::Union{Int,Symbol}=:auto,
+                 cv_method::Symbol=:cheung_lai) where {T<:AbstractFloat}
 
     trend ∈ (:none, :constant, :trend) ||
         throw(ArgumentError("trend must be :none, :constant, or :trend; got :$trend"))
+    validate_option(cv_method, "cv_method", (:cheung_lai, :mackinnon2010))
     regression = trend
 
     n = length(y)
@@ -110,8 +123,8 @@ function test_pp(y::AbstractVector{T};
            (lambda2 - gamma0) * nobs / (2 * sqrt(lambda2) * sqrt(Sll_eff))
 
     # Critical values (same as ADF with 0 lags)
-    cv = adf_critical_values(regression, nobs, 0, T)
-    pval = adf_pvalue(stat, regression, nobs, 0)
+    cv = adf_critical_values(regression, nobs, 0, T; cv_method=cv_method)
+    pval = adf_pvalue(stat, regression, nobs, 0; cv_method=cv_method)
 
     PPResult(stat, pval, regression, cv, bw, nobs)
 end

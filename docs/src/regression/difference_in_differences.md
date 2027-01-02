@@ -11,8 +11,16 @@ res = estimate_did(pd, outcome, treatment;
                    method=:twfe, leads=0, horizon=5,
                    covariates=String[], control_group=:never_treated,
                    cluster=:unit, conf_level=0.90, n_boot=200,
-                   base_period=:varying, collinearity=:omit,
+                   base_period=:varying,
+                   cband=(method === :callaway_santanna),
+                   collinearity=:omit,
                    seed=nothing, rng=Random.default_rng())
+
+# Group-time ATT aggregations (Callaway-Sant'Anna Table 1)
+agg = aggte(res; type=:dynamic, cband=(res.band_type === :uniform),
+            conf_level=res.conf_level, n_boot=1000,
+            balance_e=nothing, min_e=-Inf, max_e=Inf,
+            rng=nothing, seed=nothing)
 
 # Diagnostics and parallel-trends sensitivity
 bd  = bacon_decomposition(pd, outcome, treatment)
@@ -26,7 +34,7 @@ hd0 = sensitivity_honest_did(betahat, sigma; num_pre=p, num_post=q,
 
 ## Quick Start
 
-Load the Callaway–Sant'Anna US county minimum-wage panel (`load_example(:mpdta)`: 500 counties observed annually from 2003 to 2007 with staggered adoption cohorts in 2004, 2006, and 2007; [callaway_santanna2021](@cite)), estimate dynamic teen-employment effects with `:callaway_santanna` using universal base period ``g - 1``, and inspect the event-study table:
+Load the Callaway–Sant'Anna US county minimum-wage panel (`load_example(:mpdta)`: 500 counties observed annually from 2003 to 2007 with staggered adoption cohorts in 2004, 2006, and 2007; [callaway_santanna2021](@cite)), estimate dynamic teen-employment effects with `:callaway_santanna` using universal base period ``g - 1`` (with simultaneous sup-``t`` uniform confidence bands by default and cohort-size-weighted `overall_att`), and inspect the event-study table:
 
 ```@example did_stag
 using MacroEconometricModels, Random
@@ -92,13 +100,26 @@ All four heterogeneity-robust estimators agree on a negative post-adoption teen-
 ![Event-study dynamic ATT estimates with confidence bands](../assets/plots/did_event_study.svg)
 ![Event-study dynamic ATT estimates with confidence bands (dark)](../assets/plots/did_event_study_dark.svg)
 
+### Group-Time ATT Aggregations
+
+Use [`aggte`](@ref) to aggregate stored `(g, t)` estimates and unit-level doubly-robust influence functions into the four Callaway–Sant'Anna summary schemes (`:simple`, `:group`, `:calendar`, and `:dynamic`), optionally toggling `cband=false` for pointwise intervals:
+
+```@example did_stag
+agg_simple = aggte(did_cs; type=:simple, seed=42)
+agg_group  = aggte(did_cs; type=:group, seed=42)
+agg_cal    = aggte(did_cs; type=:calendar, seed=42)
+report(agg_simple)
+report(agg_group)
+report(agg_cal)
+```
+
 ### Two-Way Fixed-Effects Decomposition
 
 Under heterogeneous dynamic effects, static TWFE aggregates all ``2 \times 2`` cohort comparisons—including forbidden comparisons using already-treated units as controls—which can induce negative weights on some cohort-time cells ([goodman_bacon2021](@cite); [dechaisemartin_dhaultfoeuille2020](@cite)). Diagnose TWFE contamination directly with [`bacon_decomposition`](@ref) and [`test_negative_weights`](@ref):
 
 ```@example did_stag
 did_twfe = estimate_did(mpdta, :lemp, :first_treat;
-                        method=:twfe, leads=3, horizon=3, covariates=["lpop"])
+                        method=:twfe, leads=3, horizon=3)
 bd = bacon_decomposition(mpdta, :lemp, :first_treat)
 nw = test_negative_weights(mpdta, :first_treat)
 fig_bacon = plot_result(bd)
@@ -142,11 +163,26 @@ The `breakdown_value` summarizes robustness in a single threshold: the smallest 
 | `control_group` | `Symbol` | `:never_treated` | Comparison pool: `:never_treated` or `:not_yet_treated`. |
 | `cluster` | `Symbol` | `:unit` | Standard error clustering: `:unit`, `:time`, or `:twoway` ([cameron_gelbach_miller2011](@cite)). |
 | `conf_level` | `Real` | `0.90` | Confidence interval coverage probability (`DEFAULT_CI_MICRO`). |
-| `n_boot` | `Int` | `200` | Unit-level block bootstrap replications for `method=:did_multiplegt`. |
+| `n_boot` | `Int` | `200` | Bootstrap replications for `method=:did_multiplegt` (unit-level block bootstrap) and `method=:callaway_santanna` with `cband=true` (Mammen multiplier bootstrap). |
 | `base_period` | `Symbol` | `:varying` | Pre-period baseline for `:callaway_santanna`: `:varying` (adjacent) or `:universal` (``g - 1``). |
+| `cband` | `Bool` | `(method === :callaway_santanna)` | Simultaneous uniform sup-``t`` bands via the multiplier bootstrap of [mammen1993](@cite) (`:callaway_santanna` only); `false` yields pointwise intervals. |
 | `collinearity` | `Symbol` | `:omit` | Handling of collinear event-time indicators in `:twfe`: `:omit` or `:error`. |
-| `seed` | `Union{Integer,Nothing}` | `nothing` | Optional integer seed recorded in `manifest` for `:did_multiplegt`. |
-| `rng` | `AbstractRNG` | `Random.default_rng()` | Random number generator for `:did_multiplegt` bootstrap resampling. |
+| `seed` | `Union{Integer,Nothing}` | `nothing` | Optional integer seed recorded in `manifest` for `:did_multiplegt` and `:callaway_santanna` (`cband=true`). |
+| `rng` | `AbstractRNG` | `Random.default_rng()` | Random number generator for bootstrap resampling (`:did_multiplegt` and `:callaway_santanna` with `cband=true`). |
+
+### `aggte` Keywords
+
+| Keyword | Type | Default | Description |
+|:--------|:-----|:--------|:------------|
+| `type` | `Symbol` | `:dynamic` | Aggregation scheme: `:simple`, `:group`, `:calendar`, or `:dynamic`. |
+| `cband` | `Bool` | `(r.band_type === :uniform)` | Simultaneous uniform sup-``t`` bands via the multiplier bootstrap of [mammen1993](@cite) when at least two active coordinates exist; `false` yields pointwise normal intervals. |
+| `conf_level` | `Real` | `r.conf_level` | Confidence interval coverage probability in `(0, 1)`. |
+| `n_boot` | `Int` | `1000` | Number of multiplier-bootstrap draws for simultaneous bands (`>= 1`). |
+| `balance_e` | `Union{Nothing,Int}` | `nothing` | For `:dynamic`, keep only cohorts observed across `0:dt:balance_e` and cap event time at `balance_e`. |
+| `min_e` | `Real` | `-Inf` | Lower event-time bound for `:dynamic`. |
+| `max_e` | `Real` | `Inf` | Upper event-time bound for `:dynamic`. |
+| `rng` | `Union{Nothing,AbstractRNG}` | `nothing` | Optional random number generator for bootstrap draws. |
+| `seed` | `Union{Nothing,Integer}` | `nothing` | Optional integer seed overriding `rng`. |
 
 ### `sensitivity_honest_did` Keywords
 
@@ -165,8 +201,9 @@ The `breakdown_value` summarizes robustness in a single threshold: the smallest 
 | Result Type | Key Fields | Description |
 |:------------|:-----------|:------------|
 | `DIDResult{T}` | `att`, `se`, `ci_lower`, `ci_upper`, `event_times`, `reference_period` | Dynamic event-study estimates, standard errors, intervals, and relative horizons. |
-| `DIDResult{T}` | `group_time_att`, `cohorts`, `overall_att`, `overall_se`, `att_vcov` | Full ``(g, t)`` matrix, cohort labels, aggregate ATT, and full cross-horizon covariance. |
-| `DIDResult{T}` | `method`, `control_group`, `base_period`, `cluster`, `conf_level`, `omitted`, `n_obs`, `n_groups`, `n_treated`, `n_control`, `manifest` | Specification metadata, sample counts, collinearity flags, and reproducibility manifest. |
+| `DIDResult{T}` | `group_time_att`, `cohorts`, `group_time_axis`, `all_times`, `group_time_se`, `cell_ng`, `cell_infl`, `overall_att`, `overall_se`, `att_vcov` | Calendar-indexed ``(g, t)`` matrix (`group_time_axis == :calendar`), cohort/time grids, cell SEs, weights, unit-level influence functions, aggregate ATT, and full cross-horizon covariance. |
+| `DIDResult{T}` | `method`, `control_group`, `base_period`, `cluster`, `band_type`, `crit_value`, `conf_level`, `omitted`, `n_obs`, `n_groups`, `n_treated`, `n_control`, `manifest` | Specification metadata, uniform/pointwise band descriptor and critical value, sample counts, collinearity flags, and reproducibility manifest. |
+| `DIDAggResult{T}` | `type`, `overall_att`, `overall_se`, `overall_ci_lower`, `overall_ci_upper`, `att`, `se`, `ci_lower`, `ci_upper`, `coords`, `vcov_mat`, `band_type`, `crit_value`, `conf_level`, `n_obs`, `n_groups`, `method`, `outcome_var`, `treatment_var`, `manifest` | Summary aggregation from [`aggte`](@ref) with component estimates, covariance matrix, simultaneous/pointwise band metadata, and `StatsAPI`/`Tables.jl` accessors. |
 | `BaconDecomposition{T}` | `estimates`, `weights`, `comparison_type`, `cohort_i`, `cohort_j`, `overall_att` | Pairwise ``2 \times 2`` DiD estimates, variance weights, pair labels, and static TWFE average. |
 | `PretrendTestResult{T}` | `statistic`, `pvalue`, `df`, `pre_coefficients`, `pre_se`, `test_type` | Joint covariance-aware Wald test of zero pre-treatment coefficients (`<: StatsAPI.HypothesisTest`). |
 | `NegativeWeightResult{T}` | `has_negative_weights`, `n_negative`, `total_negative_weight`, `weights`, `cohort_time_pairs` | TWFE cell weights and negative-weight summary. |
@@ -177,10 +214,10 @@ The `breakdown_value` summarizes robustness in a single threshold: the smallest 
 ### Estimator Mechanics
 
 Each heterogeneity-robust estimator prevents already-treated units from acting as controls ([callaway_santanna2021](@cite); [sun_abraham2021](@cite); [borusyak_jaravel_spiess2024](@cite); [dechaisemartin_dhaultfoeuille2020](@cite)):
-- **Callaway–Sant'Anna (`:callaway_santanna`)**: computes ``\widehat{\mathrm{ATT}}(g, t)`` from clean ``2 \times 2`` differences against `:never_treated` or `:not_yet_treated` units, flags unobserved event-time horizons in `omitted` with `NaN` estimates and bounds (preserving `reference_period` under `base_period=:universal`), and obtains exact cross-horizon covariance `att_vcov = Φ'Φ` from unit-level influence functions.
-- **Sun–Abraham (`:sun_abraham`)**: estimates a single saturated TWFE model with cohort-by-event-time indicators and propagates the full clustered covariance ``V`` through cohort-share aggregation weights ``\Omega`` (`att_vcov = Ω V Ω'`).
-- **Borusyak–Jaravel–Spiess (`:bjs`)**: fits unit and time fixed effects solely on untreated observations, imputes ``\hat{Y}_{it}(0) = \hat{\alpha}_i + \hat{\gamma}_t`` for treated cells, and aggregates treated-cell residuals with clustered influence-function covariances.
-- **de Chaisemartin–D'Haultfoeuille (`:did_multiplegt`)**: aggregates cohort-switching differences against clean controls using unit-level block bootstrap (`n_boot`) for full cross-horizon covariance.
+- **Callaway–Sant'Anna (`:callaway_santanna`)**: computes ``\widehat{\mathrm{ATT}}(g, t)`` from clean ``2 \times 2`` differences against `:never_treated` or `:not_yet_treated` units, stores unit-level doubly-robust influence functions (including covariate adjustment and cohort-share weight uncertainty) in `cell_infl`, computes cohort-size-weighted post-treatment `overall_att`/`overall_se`, forms simultaneous uniform sup-``t`` bands via the two-point multiplier bootstrap of [mammen1993](@cite) when `cband=true`, flags unobserved event-time horizons in `omitted` with `NaN` estimates and bounds (preserving `reference_period` under `base_period=:universal`), and exposes full cross-horizon covariance `att_vcov`.
+- **Sun–Abraham (`:sun_abraham`)**: estimates a single saturated TWFE model with cohort-by-event-time indicators, maps `group_time_att` onto the unified sorted `:calendar` `all_times` grid (marking unobserved cells `NaN`), and propagates the full clustered covariance ``V`` through cohort-share aggregation weights ``\Omega`` (`att_vcov = Ω V Ω'`).
+- **Borusyak–Jaravel–Spiess (`:bjs`)**: fits unit and time fixed effects solely on untreated observations, imputes ``\hat{Y}_{it}(0) = \hat{\alpha}_i + \hat{\gamma}_t`` for treated cells, and aggregates treated-cell residuals with clustered influence-function covariances on the same `:calendar` `all_times` grid.
+- **de Chaisemartin–D'Haultfoeuille (`:did_multiplegt`)**: aggregates cohort-switching differences against clean controls using unit-level block bootstrap (`n_boot`) for full cross-horizon covariance and maps `group_time_att` onto the unified `:calendar` `all_times` grid.
 
 ### Sensitivity Bounds
 
@@ -199,7 +236,7 @@ where:
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown for unrecognized `method`, `control_group`, `cluster`, `base_period`, `collinearity`, or `restriction` tokens; negative `leads` or `horizon`; missing `outcome`/`treatment` columns; `n_boot < 1`; or calling `sensitivity_honest_did` without at least one pre-treatment and one post-treatment horizon.
+- `ArgumentError`: thrown for unrecognized `method`, `control_group`, `cluster`, `base_period`, `collinearity`, `restriction`, or `aggte` `type` tokens; `cband=true` with a non-`:callaway_santanna` estimator; calling `aggte` on a `DIDResult` without `group_time_att` and `cell_infl`; negative `leads` or `horizon`; missing `outcome`/`treatment` columns; `n_boot < 1`; or calling `sensitivity_honest_did` without at least one pre-treatment and one post-treatment horizon.
 - Specification warnings: `sensitivity_honest_did` warns when applied to `base_period=:varying` (where the adjacent-period ``e = -1`` placebo differs from universal normalization) or when `att_vcov === nothing`; use `base_period=:universal` with `:callaway_santanna` prior to sensitivity analysis.
 
 ## References

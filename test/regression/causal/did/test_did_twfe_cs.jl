@@ -385,10 +385,10 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         @test Vr === did.att_vcov
         @test isapprox(Vr, Vr'; atol=1e-10)
         @test isapprox(sqrt.(max.(diag(Vr), 0.0)), did.se; atol=1e-10)
-        post_idx = findall(>=(0), did.event_times)
-        vp = post_idx[did.se[post_idx] .> 0]
-        wv = fill(1.0 / length(vp), length(vp))
-        @test isapprox(did.overall_se, sqrt(max(dot(wv, Vr[vp, vp] * wv), 0.0)); atol=1e-10)
+        # overall_att & overall_se follow CS (2021) simple post-(g, t) cohort-size-weighted aggregation
+        agg_s = aggte(did; type=:simple)
+        @test isapprox(did.overall_att, agg_s.overall_att; atol=1e-12)
+        @test isapprox(did.overall_se, agg_s.overall_se; atol=1e-12)
     end
 
     # =========================================================================

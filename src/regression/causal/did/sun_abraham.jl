@@ -165,6 +165,9 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
     n_treated = length(treated_groups)
     n_control = length(never_treated)
 
+    all_times = sort(unique(pd.time_id))
+    n_times = length(all_times)
+
     # Event-time grid respecting panel cadence dt (matches twfe.jl / callaway_santanna.jl / bjs.jl)
     grid_vals = sort(unique(vcat(unique(pd.time_id), cohorts)))
     dt = _panel_time_step(grid_vals)
@@ -284,11 +287,16 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
                                                     sub_group_id, sub_time_id, cluster,
                                                     n_u_abs, n_t_abs, Phi_w, unit_pos)
 
-        group_time_att = zeros(T, n_cohorts, n_evt_all)
+        group_time_att = fill(T(NaN), n_cohorts, n_times)
+        cell_ng_mat = zeros(T, n_cohorts, n_times)
         for (ci, e) in enumerate(cohorts)
-            for (ri, l) in enumerate(event_times_all)
+            for (ti, t) in enumerate(all_times)
+                l = t - e
                 k = get(col_of, (e, l), 0)
-                k > 0 && (group_time_att[ci, ri] = beta[k])
+                if k > 0
+                    group_time_att[ci, ti] = beta[k]
+                    cell_ng_mat[ci, ti] = T(cell_counts[(e, l)])
+                end
             end
         end
     else
@@ -344,7 +352,8 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
         att = zeros(T, n_evt_all)
         omitted_evt = fill(false, n_evt_all)
         Omega_post = zeros(T, n_evt_all, K_post + n_cov)
-        group_time_att = zeros(T, n_cohorts, n_evt_all)
+        group_time_att = fill(T(NaN), n_cohorts, n_times)
+        cell_ng_mat = zeros(T, n_cohorts, n_times)
 
         for (ri, l) in enumerate(event_times_all)
             l < 0 && continue
@@ -361,10 +370,14 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
                 Omega_post[ri, k] = w[m]
             end
         end
-        for (ci, e) in enumerate(cohorts), (ri, l) in enumerate(event_times_all)
+        for (ci, e) in enumerate(cohorts), (ti, t) in enumerate(all_times)
+            l = t - e
             l >= 0 || continue
             k = get(post_col_of, (e, l), 0)
-            k > 0 && (group_time_att[ci, ri] = beta_post[k])
+            if k > 0
+                group_time_att[ci, ti] = beta_post[k]
+                cell_ng_mat[ci, ti] = T(post_counts[(e, l)])
+            end
         end
 
         # Stacked observation-level influence matrix across post & pre equations (N_sub × n_evt_all)
@@ -450,10 +463,14 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
                             Omega_pre[ri, k] = w[m]
                         end
                     end
-                    for (ci, e) in enumerate(cohorts), ri in pre_ris
-                        l = event_times_all[ri]
+                    for (ci, e) in enumerate(cohorts), (ti, t) in enumerate(all_times)
+                        l = t - e
+                        (l < 0 && l != reference_period) || continue
                         k = get(pre_col_of, (e, l), 0)
-                        k > 0 && (group_time_att[ci, ri] = beta_pre[k])
+                        if k > 0
+                            group_time_att[ci, ti] = beta_pre[k]
+                            cell_ng_mat[ci, ti] = T(pre_counts[(e, l)])
+                        end
                     end
                     M_pre = Omega_pre * XtX_pre_inv
                     S_pre_local = (X_pre_dm * M_pre') .* resid_pre
@@ -574,13 +591,13 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
     end
 
     att_vcov = Matrix{T}((att_vcov .+ att_vcov') ./ 2)
-    se = sqrt.(max.(diag(att_vcov), zero(T)))
+    se = _safe_diag_se(att_vcov)
     for ri in 1:n_evt_all
         omitted_evt[ri] && (se[ri] = T(NaN))
     end
 
     # Confidence intervals
-    z = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
+    z = T(_conf_z(conf_level))
     ci_lower = att .- z .* se
     ci_upper = att .+ z .* se
 
@@ -603,5 +620,8 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
                  N_sub, pd.n_groups, n_treated, n_control,
                  :sun_abraham, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal;
-                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col],
+                 band_type=:pointwise, crit_value=z,
+                 group_time_axis=:calendar, all_times=all_times,
+                 cell_ng=cell_ng_mat)
 end

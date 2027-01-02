@@ -835,6 +835,7 @@ the upper tail. `tau` may be a scalar or a vector; one fit is returned per quant
 - `rng=Random.default_rng()` — random number generator for the bootstrap
 - `conf_level::Real=DEFAULT_CI_MICRO` — confidence level (default `0.90`; sets `alpha = 1 - conf_level` for the Hall–Sheather bandwidth, `Tables.jl`, `confint(m)`, and `report(m)`)
 - `max_iter::Union{Nothing,Int}=nothing` — maximum solver iterations (defaults to `60` for `:ipm`, `200` for `:irls`)
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`)
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names
 
 # Returns
@@ -865,7 +866,8 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
                        seed::Union{Integer,Nothing}=nothing,
                        rng=Random.default_rng(),
                        conf_level::Real=DEFAULT_CI_MICRO,
-                       max_iter::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
+                       max_iter::Union{Nothing,Int}=nothing,
+                       collinearity::Symbol=:omit) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     lv = _validate_conf_level(conf_level)
     alpha_val = T(1 - lv)
@@ -891,6 +893,17 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
 
     Xm = Matrix{T}(X)
     yv = Vector{T}(y)
+    names = varnames === nothing ? ["x$i" for i in 1:k] : varnames
+    length(names) == k || throw(ArgumentError("varnames must have length $k"))
+
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, names, collinearity;
+                                                               caller="estimate_qreg")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_qreg: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
     nt = length(taus)
 
     beta = zeros(T, k, nt)
@@ -902,23 +915,23 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     pr2 = zeros(T, nt)
     conv = Vector{Bool}(undef, nt)
 
-    ws = solver === :ipm ? _QRegWorkspace{T}(n, k) : nothing
+    ws = solver === :ipm ? _QRegWorkspace{T}(n, k_eff) : nothing
 
     for (j, t) in enumerate(taus)
-        b, ok = if solver === :ipm
-            bj = Vector{T}(undef, k)
-            _, conv_j = _qreg_ipm!(bj, Xm, yv, t, ws; maxit=maxit_use)
+        b_fit, ok = if solver === :ipm
+            bj = Vector{T}(undef, k_eff)
+            _, conv_j = _qreg_ipm!(bj, X_fit, yv, t, ws; maxit=maxit_use)
             bj, conv_j
         else
-            _qreg_fit(Xm, yv, t; maxit=maxit_use)
+            _qreg_fit(X_fit, yv, t; maxit=maxit_use)
         end
         ok || _warn_nonconvergence("estimate_qreg (tau = $(round(t; digits=3)))",
                                    solver === :ipm ? ws.iters : maxit_use,
                                    maxit_use;
                                    metric=(solver === :ipm ? ws.gap : nothing))
-        beta[:, j] = b
+        beta[keep_idx, j] .= b_fit
         conv[j] = ok
-        f = Xm * b
+        f = X_fit * b_fit
         r = yv .- f
         fit[:, j] = f
         resid[:, j] = r
@@ -930,17 +943,21 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
         v0 = _check_loss(r0, t)
         pr2[j] = v0 > zero(T) ? one(T) - obj[j] / v0 : zero(T)
 
-        V = if cov_type === :bootstrap
-            _qreg_boot_vcov(Xm, yv, t, n_boot, rng; solver=solver)
+        V_fit = if cov_type === :bootstrap
+            _qreg_boot_vcov(X_fit, yv, t, n_boot, rng; solver=solver)
         else
-            _qreg_vcov(Xm, r, t, cov_type; alpha=alpha_val)
+            _qreg_vcov(X_fit, r, t, cov_type; alpha=alpha_val)
         end
-        vcovs[j] = V
-        stderr[:, j] = sqrt.(max.(diag(V), zero(T)))
+        if k_eff == k
+            vcovs[j] = V_fit
+            stderr[:, j] .= _safe_diag_se(V_fit)
+        else
+            V_full = zeros(T, k, k)
+            V_full[keep_idx, keep_idx] .= V_fit
+            vcovs[j] = V_full
+            stderr[keep_idx, j] .= _safe_diag_se(V_fit)
+        end
     end
-
-    names = varnames === nothing ? ["x$i" for i in 1:k] : varnames
-    length(names) == k || throw(ArgumentError("varnames must have length $k"))
 
     result = QuantileRegModel{T}(yv, Xm, taus, beta, vcovs, stderr, resid, fit,
                                  obj, pr2, names, cov_type, n, conv; alpha=alpha_val)
@@ -1034,20 +1051,20 @@ StatsAPI.residuals(m::QuantileRegModel) = size(m.residuals, 2) == 1 ? vec(m.resi
 StatsAPI.nobs(m::QuantileRegModel) = m.n_obs
 StatsAPI.vcov(m::QuantileRegModel) = length(m.vcov_mats) == 1 ? m.vcov_mats[1] : m.vcov_mats
 StatsAPI.stderror(m::QuantileRegModel) = size(m.stderr, 2) == 1 ? vec(m.stderr) : m.stderr
-StatsAPI.dof(m::QuantileRegModel) = size(m.X, 2)
-StatsAPI.dof_residual(m::QuantileRegModel) = max(m.n_obs - size(m.X, 2), 1)
+StatsAPI.dof(m::QuantileRegModel) = count(!, _infer_omitted_mask(m.X, m.beta, m.stderr))
+StatsAPI.dof_residual(m::QuantileRegModel) = max(m.n_obs - StatsAPI.dof(m), 1)
 
 """
     StatsAPI.confint(m::QuantileRegModel; level=1 - m.alpha) -> Matrix{T}
 
 Confidence intervals (`(k * n_tau) × 2` matrix `[lower upper]`, stacked column-major
-across quantiles matching `vec(m.beta)` and `DataFrame(m)`) using the `t(n - k)` distribution.
+across quantiles matching `vec(m.beta)` and `DataFrame(m)`) using the `t(n - k_eff)` distribution.
 Defaults to `1 - m.alpha` (`0.90` under default `alpha = 0.10`).
 """
 function StatsAPI.confint(m::QuantileRegModel{T};
                           level::Real=default_ci_level(m)) where {T}
     lv = _validate_conf_level(level)
-    dof_r = max(size(m.X, 1) - size(m.X, 2), 1)
+    dof_r = StatsAPI.dof_residual(m)
     crit = T(quantile(TDist(dof_r), 1 - (1 - lv) / 2))
     b = vec(m.beta)
     s = vec(m.stderr)
@@ -1091,7 +1108,11 @@ Koenker-Machado pseudo-`R¹`.
 function report(io::IO, m::QuantileRegModel{T};
                 conf_level::Real=default_ci_level(m),
                 repro::Bool=false) where {T}
-    n, k = size(m.X)
+    n, _ = size(m.X)
+    om = _infer_omitted_mask(m.X, m.beta, m.stderr)
+    k_act = count(!, om)
+    dof_r = max(n - k_act, 1)
+    om_rows = any(om) ? findall(om) : nothing
     se_label = m.se_type === :iid ? "Sparsity (i.i.d.)" :
                m.se_type === :sandwich ? "Powell kernel (sandwich)" : "xy-pair bootstrap"
     banner = all(m.converged) ? nothing :
@@ -1104,7 +1125,7 @@ function report(io::IO, m::QuantileRegModel{T};
     ]
     right_pairs = Pair{String,Any}[
         "Number of obs" => n,
-        "Coefficients"  => k,
+        "Coefficients"  => k_act,
         "Quantiles"     => join([_fmt(t; digits=3) for t in m.taus], ", "),
     ]
     _estimation_header(io, "Quantile Regression (Koenker-Bassett)",
@@ -1117,7 +1138,7 @@ function report(io::IO, m::QuantileRegModel{T};
                         "pseudo R1 = $(_fmt(m.pseudo_r2[j]; digits=4)))",
                     _display_intercept.(m.varnames), Vector{T}(m.beta[:, j]),
                     Vector{T}(m.stderr[:, j]);
-                    dist=:t, dof_r=max(n - k, 1), level=conf_level)
+                    dist=:t, dof_r=dof_r, level=conf_level, omitted_rows=om_rows)
     end
     _sig_legend(io)
     _manifest_footer(IOContext(io, :repro => repro), m.manifest)

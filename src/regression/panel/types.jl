@@ -389,7 +389,7 @@ function StatsAPI.dof_residual(m::PanelRegModel)
 end
 
 function StatsAPI.stderror(m::PanelRegModel{T}) where {T}
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    _safe_diag_se(m.vcov_mat)
 end
 
 """Confidence intervals for PanelRegModel coefficients (t-distribution, default 90%)."""
@@ -422,7 +422,7 @@ function StatsAPI.dof_residual(m::PanelIVModel)
 end
 
 function StatsAPI.stderror(m::PanelIVModel{T}) where {T}
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    _safe_diag_se(m.vcov_mat)
 end
 
 """Confidence intervals for PanelIVModel coefficients (t-distribution, default 90%)."""
@@ -459,7 +459,7 @@ StatsAPI.bic(m::PanelLogitModel) = m.bic
 StatsAPI.islinear(::PanelLogitModel) = false
 
 function StatsAPI.stderror(m::PanelLogitModel{T}) where {T}
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    _safe_diag_se(m.vcov_mat)
 end
 
 """Confidence intervals for PanelLogitModel coefficients (normal distribution, default 90%)."""
@@ -486,7 +486,7 @@ StatsAPI.bic(m::PanelProbitModel) = m.bic
 StatsAPI.islinear(::PanelProbitModel) = false
 
 function StatsAPI.stderror(m::PanelProbitModel{T}) where {T}
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    _safe_diag_se(m.vcov_mat)
 end
 
 """Confidence intervals for PanelProbitModel coefficients (normal distribution, default 90%)."""

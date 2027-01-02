@@ -160,7 +160,7 @@ function StatsAPI.loglikelihood(model::VARModel{T}) where {T}
     -T(T_eff * n / 2) * log(T(2π)) - T(T_eff / 2) * logdet_safe(model.Sigma) - T(T_eff * n / 2)
 end
 
-StatsAPI.stderror(model::VARModel) = sqrt.(diag(vcov(model)))
+StatsAPI.stderror(model::VARModel) = _safe_diag_se(vcov(model))
 
 """Confidence intervals at given level (default 68%, `DEFAULT_CI_MACRO`)."""
 function StatsAPI.confint(model::VARModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}

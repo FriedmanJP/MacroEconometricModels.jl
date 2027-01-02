@@ -90,12 +90,13 @@ Returns an `ImpulseResponse{T}` compatible with `plot_result()`.
 - `horizon`: number of IRF periods
 
 # Keyword Arguments
-- `ci_method::Symbol=:none`: confidence interval method (`:none` for analytical DSGE)
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for analytical DSGE IRFs; other values throw `ArgumentError`).
 - `allow_indeterminate::Bool=false`: allow evaluating impulse responses on non-unique or non-existent (`eu != [1, 1]`) linear solutions rather than throwing `SpecificationError`
 """
 function irf(sol::DSGESolution{T}, horizon::Int;
              ci_method::Symbol=:none,
              allow_indeterminate::Bool=false, kwargs...) where {T<:AbstractFloat}
+    validate_option(ci_method, "ci_method", (:none,))
     _check_dsge_sol_determinacy(sol, "irf", allow_indeterminate)
     n = nvars(sol)
     n_e = nshocks(sol)
@@ -374,13 +375,14 @@ future shocks cancel identically and the GIRF reduces to the analytical `DSGESol
 # Keyword Arguments
 - `n_sim::Int=500`: number of GIRF replications to average
 - `shock_size::Real=1.0`: impulse size in standard deviations
-- `ci_method::Symbol=:none`: confidence interval type (bands are zero unless `:none`)
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for projection GIRFs; other values throw `ArgumentError`).
 - `rng`: random number generator; results are reproducible for a fixed `rng`
 """
 function irf(sol::ProjectionSolution{T}, horizon::Int;
              n_sim::Int=500, shock_size::Real=1.0,
              ci_method::Symbol=:none, rng=Random.default_rng(),
              seed::Union{Integer,Nothing}=nothing, kwargs...) where {T<:AbstractFloat}
+    validate_option(ci_method, "ci_method", (:none,))
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(sol)
     n_eps = nshocks(sol)

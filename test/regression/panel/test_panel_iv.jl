@@ -472,4 +472,51 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test occursin("Dependent variable", sprint(show, m_27))
     end
 
+    @testset "Issue #1181: Panel IV collinearity=:error and :omit" begin
+        rng = Xoshiro(118106)
+        N_g = 20
+        T_p = 8
+        n = N_g * T_p
+        ids = repeat(1:N_g, inner=T_p)
+        ts = repeat(1:T_p, N_g)
+        x1 = randn(rng, n)
+        x_col = 2.0 .* x1 .+ 1e-8 .* randn(rng, n)
+        z = randn(rng, n)
+        ti_ex = repeat(randn(rng, N_g), inner=T_p)
+        ti_en = repeat(randn(rng, N_g), inner=T_p)
+        u = randn(rng, n)
+        x_end = 0.7 .* z .+ 0.5 .* u
+        y = repeat(randn(rng, N_g), inner=T_p) .+ 1.2 .* x1 .+ 1.5 .* x_end .+ 0.5 .* ti_ex .+ u
+        df = DataFrame(id=ids, t=ts, y=y, x1=x1, x_col=x_col, x_end=x_end, z=z,
+                       ti_ex=ti_ex, ti_en=ti_en)
+        pd = xtset(df, :id, :t)
+
+        for mod in (:fe, :re, :fd)
+            @test_throws SingularSystemError estimate_panel_iv(
+                pd, :y, [:x1, :x_col], [:x_end], [:z]; model=mod, collinearity=:error)
+            m_ref = estimate_panel_iv(pd, :y, [:x1], [:x_end], [:z]; model=mod)
+            m_om = @test_logs (:warn, r"Collinearity detected") match_mode=:any estimate_panel_iv(
+                pd, :y, [:x1, :x_col], [:x_end], [:z]; model=mod, collinearity=:omit)
+            @test m_om.varnames == m_ref.varnames
+            @test isapprox(coef(m_om), coef(m_ref); atol=1e-8)
+            @test isapprox(stderror(m_om), stderror(m_ref); atol=1e-8)
+            @test isapprox(m_om.first_stage_f, m_ref.first_stage_f; rtol=1e-8)
+        end
+
+        @test_throws SingularSystemError estimate_panel_iv(
+            pd, :y, [:x1, :x_col], [:x_end]; model=:hausman_taylor,
+            time_invariant_exog=[:ti_ex], time_invariant_endog=[:ti_en],
+            collinearity=:error)
+        m_ht_ref = estimate_panel_iv(
+            pd, :y, [:x1], [:x_end]; model=:hausman_taylor,
+            time_invariant_exog=[:ti_ex], time_invariant_endog=[:ti_en])
+        m_ht_om = @test_logs (:warn, r"Collinearity detected") match_mode=:any estimate_panel_iv(
+            pd, :y, [:x1, :x_col], [:x_end]; model=:hausman_taylor,
+            time_invariant_exog=[:ti_ex], time_invariant_endog=[:ti_en],
+            collinearity=:omit)
+        @test m_ht_om.varnames == m_ht_ref.varnames
+        @test isapprox(coef(m_ht_om), coef(m_ht_ref); atol=1e-8)
+        @test isapprox(stderror(m_ht_om), stderror(m_ht_ref); atol=1e-8)
+    end
+
 end

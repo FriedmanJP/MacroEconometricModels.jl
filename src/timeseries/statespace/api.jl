@@ -45,7 +45,7 @@ function forecast(ss::StateSpaceModel{T}, h::Integer;
             state_cov[:, :, i] = P
             mean[i, :] = ŷ
             obs_cov[:, :, i] = Fy
-            se[i, :] = sqrt.(max.(diag(Fy), zero(T)))
+            se[i, :] = _safe_diag_se(Fy)
         end
     else
         # Compute exact (a_{T+1|T}, P_{T+1|T}) accounting for Cov(R η_T, ε_T) = R * G in O(1)
@@ -116,7 +116,7 @@ function forecast(ss::StateSpaceModel{T}, h::Integer;
             state_cov[:, :, i] = P
             mean[i, :] = ŷ
             obs_cov[:, :, i] = Fy
-            se[i, :] = sqrt.(max.(diag(Fy), zero(T)))
+            se[i, :] = _safe_diag_se(Fy)
         end
     end
     z = T(_conf_z(lv))

@@ -570,3 +570,19 @@ end
     @test all(isfinite, fc_fh_b.factors_se) && all(fc_fh_b.factors_se .> 0)
     @test all(isfinite, fc_fh_b.observables_se) && all(fc_fh_b.observables_se .> 0)
 end
+
+@testset "#1180: FactorModel forecast rejects unknown ci_method" begin
+    rng = Xoshiro(11805)
+    X_f = dgp_dynamic_factors(rng; N=8, T=60).X
+    fm_v = estimate_factors(X_f, 2)
+    for bad in (:banana, :analytical, :simulation, :bogus)
+        err = try
+            forecast(fm_v, 4; ci_method=bad)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin(string(bad), sprint(showerror, err))
+    end
+end

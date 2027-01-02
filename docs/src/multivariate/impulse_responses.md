@@ -178,7 +178,7 @@ When `bias_correct=true`, an inner bootstrap estimates the finite-sample bias ``
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown when `horizon < 1`, `conf_level ∉ (0, 1)`, `bias_correct=true` is combined with `ci_method != :bootstrap`, `ci_method=:theoretical` is requested on residual-dependent or set-identified methods, `ci_method=:bootstrap` is requested on VECM `:svec` (which would hold the SVEC rotation fixed across resamples), `normalize=:unit_effect` omits `shock_size`, or `shock_names` length mismatches `n`.
+- `ArgumentError`: thrown when `horizon < 1`, `conf_level ∉ (0, 1)`, an unsupported `ci_method` token is supplied (on `VARModel`, `FactorModel` `forecast`, or deterministic structural `irf` dispatches accepting `:none` only), `bias_correct=true` is combined with `ci_method != :bootstrap`, `ci_method=:theoretical` is requested on residual-dependent or set-identified methods (while non-`:cholesky`, `stationary_only=true`, or `apply_unit_effect=true` routes through the asymptotic Monte Carlo `:theoretical` simulator), `ci_method=:bootstrap` is requested on VECM `:svec` (which would hold the SVEC rotation fixed across resamples), `normalize=:unit_effect` omits `shock_size`, or `shock_names` length mismatches `n`.
 - `IdentificationError`: thrown when zero valid orthogonal rotations satisfy the supplied sign, zero, or narrative restrictions within `max_draws` or when all posterior draws fail identification.
 
 ## References

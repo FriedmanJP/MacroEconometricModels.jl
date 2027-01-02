@@ -24,6 +24,7 @@ Pages   = [
     "src/teststat/includes_diagnostics.jl",
     "src/teststat/includes_panel.jl",
     "src/teststat/includes_spec.jl",
+    "src/teststat/metadata.jl",
     "src/teststat/panel/breitung_panel.jl",
     "src/teststat/panel/dumitrescu_hurlin.jl",
     "src/teststat/panel/fisher_johansen.jl",

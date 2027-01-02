@@ -443,6 +443,7 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     # Step 4: Group-time ATT: average identified tau per (cohort, time) cell
     # =========================================================================
     group_time_att = fill(T(NaN), n_cohorts, n_times)
+    cell_ng_mat = zeros(T, n_cohorts, n_times)
     treated_by_cell = Dict{Tuple{Int,Int}, Vector{Int}}()
     for k in 1:n_treat
         identified[k] || continue
@@ -459,7 +460,10 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     for (ci, g_time) in enumerate(cohorts)
         for (ti, t) in enumerate(all_times)
             mval = get(cell_mean, (g_time, t), T(NaN))
-            isnan(mval) || (group_time_att[ci, ti] = mval)
+            if !isnan(mval)
+                group_time_att[ci, ti] = mval
+                cell_ng_mat[ci, ti] = T(cell_count[(g_time, t)])
+            end
         end
     end
 
@@ -750,7 +754,7 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
         end
     end
     att_vcov = Matrix{T}((att_vcov .+ att_vcov') ./ 2)
-    se_agg = sqrt.(max.(diag(att_vcov), zero(T)))
+    se_agg = _safe_diag_se(att_vcov)
     for ei in 1:E
         omitted_evt[ei] && (se_agg[ei] = T(NaN))
     end
@@ -758,7 +762,7 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     # =========================================================================
     # Step 6: CIs and overall ATT
     # =========================================================================
-    z = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
+    z = T(_conf_z(conf_level))
     ci_lower = att_agg .- z .* se_agg
     ci_upper = att_agg .+ z .* se_agg
 
@@ -780,5 +784,8 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :bjs, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal;
-                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col],
+                 band_type=:pointwise, crit_value=z,
+                 group_time_axis=:calendar, all_times=all_times,
+                 cell_ng=cell_ng_mat)
 end

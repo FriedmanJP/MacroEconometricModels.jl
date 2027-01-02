@@ -206,8 +206,19 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol; depvar_name::String="y") where {T}
+                         cov_type::Symbol; depvar_name::String="y",
+                         collinearity::Symbol=:omit) where {T}
     # Combine exogenous + endogenous into full X, and exogenous + excluded instruments into Z
+    if size(X_exog, 2) > 0
+        X_exog_dm_chk, _ = _within_demean_matrix(X_exog, groups, unique_groups)
+        km_w, _, _ = _resolve_collinearity(X_exog_dm_chk, String.(exog_names), collinearity;
+                                           caller="estimate_panel_iv")
+        if !all(km_w)
+            kw = findall(km_w)
+            X_exog = X_exog[:, kw]
+            exog_names = exog_names[kw]
+        end
+    end
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
@@ -311,7 +322,8 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol; depvar_name::String="y") where {T}
+                         cov_type::Symbol; depvar_name::String="y",
+                         collinearity::Symbol=:omit) where {T}
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k_exog = size(X_exog, 2)
@@ -378,7 +390,22 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
         dX_endog[i, :] .= dX_endog_list[i]
     end
 
-    # Add intercept to differenced data
+    # Add intercept to differenced data & resolve exogenous collinearity (#1181)
+    if k_exog > 0
+        dX_chk = hcat(ones(T, n_fd), dX[:, 1:k_exog])
+        km_w, _, _ = _resolve_collinearity(dX_chk, vcat(["(Intercept)"], String.(exog_names)),
+                                           collinearity; caller="estimate_panel_iv")
+        if !all(km_w[2:end])
+            kw = findall(km_w[2:end])
+            exog_names = exog_names[kw]
+            keep_x = vcat(kw, collect((k_exog + 1):k))
+            keep_z = vcat(kw, collect((k_exog + 1):size(dZ, 2)))
+            dX = dX[:, keep_x]
+            dZ = dZ[:, keep_z]
+            k_exog = length(kw)
+            k = size(dX, 2)
+        end
+    end
     dX_c = hcat(ones(T, n_fd), dX)
     dZ_c = hcat(ones(T, n_fd), dZ)
     k_full = k + 1
@@ -393,9 +420,9 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
 
     # First-stage F on differenced endogenous
     # dZ_c leads with an intercept then differenced included exogenous.
-    first_stage_f = _panel_first_stage_f(dX_endog, dZ_c; n_incl=1 + size(X_exog, 2))
+    first_stage_f = _panel_first_stage_f(dX_endog, dZ_c; n_incl=1 + k_exog)
     # dX_c = [1 | dX_exog | dX_endog]; endogenous cols start after intercept+exog
-    endog_idx_fd = collect(2 + size(X_exog, 2):size(dX_c, 2))
+    endog_idx_fd = collect(2 + k_exog:size(dX_c, 2))
     # Differencing removes the unit effects without estimating them; the one parameter the
     # transformed design does spend (the constant) is an explicit column, so df_absorb = 0.
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(dX_c, dZ_c, endog_idx_fd; cov_type=cov_type)
@@ -447,7 +474,18 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol; depvar_name::String="y") where {T}
+                         cov_type::Symbol; depvar_name::String="y",
+                         collinearity::Symbol=:omit) where {T}
+    if size(X_exog, 2) > 0
+        km_w, _, _ = _resolve_collinearity(hcat(ones(T, n), X_exog),
+                                           vcat(["(Intercept)"], String.(exog_names)),
+                                           collinearity; caller="estimate_panel_iv")
+        if !all(km_w[2:end])
+            kw = findall(km_w[2:end])
+            X_exog = X_exog[:, kw]
+            exog_names = exog_names[kw]
+        end
+    end
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
@@ -606,10 +644,30 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
                                    tv_endog_names::Vector{Symbol},
                                    ti_exog_names::Vector{Symbol},
                                    ti_endog_names::Vector{Symbol},
-                                   cov_type::Symbol; depvar_name::String="y") where {T}
+                                   cov_type::Symbol; depvar_name::String="y",
+                                   collinearity::Symbol=:omit) where {T}
     k_tv_exog = size(X_tv_exog, 2)
-    k_tv_endog = size(X_tv_endog, 2)
     k_ti_exog = size(X_ti_exog, 2)
+    if k_tv_exog + k_ti_exog > 0
+        km_w, _, _ = _resolve_collinearity(
+            hcat(ones(T, n), X_tv_exog, X_ti_exog),
+            vcat(["(Intercept)"], String.(tv_exog_names), String.(ti_exog_names)),
+            collinearity; caller="estimate_panel_iv")
+        if !all(km_w[2:end])
+            kw_tv = findall(km_w[2:(1 + k_tv_exog)])
+            kw_ti = findall(km_w[(2 + k_tv_exog):(1 + k_tv_exog + k_ti_exog)])
+            X_tv_exog = X_tv_exog[:, kw_tv]
+            tv_exog_names = tv_exog_names[kw_tv]
+            X_ti_exog = X_ti_exog[:, kw_ti]
+            ti_exog_names = ti_exog_names[kw_ti]
+            k_tv_exog = length(kw_tv)
+            k_ti_exog = length(kw_ti)
+            k_tv_exog >= size(X_ti_endog, 2) || throw(ArgumentError(
+                "Hausman-Taylor order condition violated after omitting collinear exogenous variables: " *
+                "need k1 >= g2 (k1=$k_tv_exog, g2=$(size(X_ti_endog, 2)))."))
+        end
+    end
+    k_tv_endog = size(X_tv_endog, 2)
     k_ti_endog = size(X_ti_endog, 2)
 
     # Full X: [tv_exog, tv_endog, ti_exog, ti_endog]
@@ -855,7 +913,8 @@ end
     estimate_panel_iv(pd::PanelData{T}, depvar, exog, endog, instruments=Symbol[];
                       model::Symbol=:fe, cov_type::Symbol=:cluster,
                       time_invariant_exog=Symbol[],
-                      time_invariant_endog=Symbol[]) -> PanelIVModel{T}
+                      time_invariant_endog=Symbol[],
+                      collinearity::Symbol=:omit) -> PanelIVModel{T}
 
 Estimate a panel instrumental-variables regression model.
 
@@ -871,6 +930,7 @@ Estimate a panel instrumental-variables regression model.
 - `cov_type::Symbol` — `:ols`, `:cluster` (default)
 - `time_invariant_exog` — time-invariant exogenous (Hausman-Taylor only)
 - `time_invariant_endog` — time-invariant endogenous (Hausman-Taylor only)
+- `collinearity::Symbol=:omit` — rank-deficiency handling for exogenous regressors (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`)
 
 # Returns
 `PanelIVModel{T}` with estimated coefficients, first-stage F, and Sargan test.
@@ -904,7 +964,10 @@ function estimate_panel_iv(pd::PanelData{T}, depvar::Union{Symbol,AbstractString
                            model::Symbol=:fe,
                            cov_type::Symbol=:cluster,
                            time_invariant_exog::AbstractVector=Symbol[],
-                           time_invariant_endog::AbstractVector=Symbol[]) where {T<:AbstractFloat}
+                           time_invariant_endog::AbstractVector=Symbol[],
+                           collinearity::Symbol=:omit) where {T<:AbstractFloat}
+    collinearity in (:omit, :error) || throw(ArgumentError(
+        "estimate_panel_iv: collinearity must be :omit or :error, got :$collinearity."))
     dep_sym = Symbol(depvar)
     exog_syms = Symbol[Symbol(v) for v in exog]
     endog_syms = Symbol[Symbol(v) for v in endog]
@@ -948,7 +1011,8 @@ function estimate_panel_iv(pd::PanelData{T}, depvar::Union{Symbol,AbstractString
                                        groups, time_ids, unique_groups,
                                        N, n, exog_syms, endog_syms,
                                        ti_exog_syms, ti_endog_syms,
-                                       cov_type; depvar_name=string(dep_sym))
+                                       cov_type; depvar_name=string(dep_sym),
+                                       collinearity=collinearity)
         _warn_weak_panel_iv(res.first_stage_f, model)
         return res
     end
@@ -981,15 +1045,18 @@ function estimate_panel_iv(pd::PanelData{T}, depvar::Union{Symbol,AbstractString
     res = if model == :fe
         _estimate_fe_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym),
+                        collinearity=collinearity)
     elseif model == :fd
         _estimate_fd_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym),
+                        collinearity=collinearity)
     else
         _estimate_re_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym),
+                        collinearity=collinearity)
     end
     _warn_weak_panel_iv(res.first_stage_f, model)
     return res

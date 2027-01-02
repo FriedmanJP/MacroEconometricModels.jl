@@ -32,14 +32,30 @@
 # Numeric coefficient columns (raw Float64, not the display strings of _coef_table)
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Normalize an omitted-column mask to length `n`: empty legacy masks mean all active.
+function _resolve_omitted_mask(om::AbstractVector{Bool}, n::Int)
+    isempty(om) && return fill(false, n)
+    length(om) == n || throw(ArgumentError(
+        "omitted mask length ($(length(om))) must match coefficient length ($n)."))
+    return Vector{Bool}(om)
+end
+
 # Build the tidy NamedTuple of coefficient columns from the same (names, coef, se)
 # inputs a type's `report()` feeds `_coef_table`, computing stat/p/CI numerically.
 function _coef_nt_simple(names, coefs, se, dist::Symbol, dof_r::Int;
-                         level::Real=DEFAULT_CI_MICRO)
+                         level::Real=DEFAULT_CI_MICRO,
+                         omitted::Union{Nothing,AbstractVector{Bool}}=nothing)
     lv = _validate_conf_level(level)
     est = Float64.(collect(coefs))
-    s = Float64.(collect(se))
-    stat = Float64[(s[i] == 0.0 || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in eachindex(est)]
+    s_raw = Float64.(collect(se))
+    n = length(est)
+    has_om = omitted !== nothing
+    om = has_om ? _resolve_omitted_mask(omitted, n) : fill(false, n)
+    # Align degeneracy semantics with `_coef_table` in display.jl (#1181):
+    # omitted rows or rows with zero/non-finite SE must never emit std_error=0
+    # with collapsed CIs [est, est] claiming infinite precision.
+    s = Float64[(om[i] || !isfinite(s_raw[i]) || s_raw[i] <= 0.0) ? NaN : s_raw[i] for i in 1:n]
+    stat = Float64[(om[i] || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in 1:n]
     a = 1.0 - lv
     use_t = dist === :t && dof_r >= 1          # fall back to z when dof is degenerate
     if use_t
@@ -49,23 +65,30 @@ function _coef_nt_simple(names, coefs, se, dist::Symbol, dof_r::Int;
         zc = quantile(Normal(), 1 - a / 2)
         pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
     end
-    return (
+    ci_lo = Float64[(om[i] || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] - zc * s[i] for i in 1:n]
+    ci_hi = Float64[(om[i] || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] + zc * s[i] for i in 1:n]
+    nt = (
         term=string.(collect(names)),
         estimate=est,
         std_error=s,
         stat=stat,
         p_value=pval,
-        ci_lower=est .- zc .* s,
-        ci_upper=est .+ zc .* s,
+        ci_lower=ci_lo,
+        ci_upper=ci_hi,
     )
+    return has_om ? merge(nt, (omitted=om,)) : nt
 end
 
 # Single-block StatsAPI models — reuse coef/stderror/dof_residual + varnames.
 function _coef_nt(m::RegModel; level::Real=default_ci_level(m))
-    return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
+    b = coef(m)
+    return _coef_nt_simple(m.varnames, b, stderror(m), :t, dof_residual(m);
+                           level=level, omitted=_resolve_omitted_mask(m.omitted, length(b)))
 end
 function _coef_nt(m::PanelRegModel; level::Real=default_ci_level(m))
-    return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
+    b = coef(m)
+    return _coef_nt_simple(m.varnames, b, stderror(m), :t, dof_residual(m);
+                           level=level, omitted=_resolve_omitted_mask(m.omitted, length(b)))
 end
 function _coef_nt(m::PanelIVModel; level::Real=default_ci_level(m))
     return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
@@ -85,21 +108,28 @@ function _coef_nt(me::MarginalEffects; level::Real=default_ci_level(me))
     lv = _validate_conf_level(level)
     keep = findall(isfinite, me.effects)
     est = Float64.(me.effects[keep])
-    s = Float64.(me.se[keep])
+    s_raw = Float64.(me.se[keep])
+    m = length(keep)
+    degen = Bool[!isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:m]
+    s = Float64[degen[i] ? NaN : s_raw[i] for i in 1:m]
+    stat = Float64[degen[i] ? NaN : Float64(me.z_stat[keep[i]]) for i in 1:m]
+    pval = Float64[degen[i] ? NaN : Float64(me.p_values[keep[i]]) for i in 1:m]
     if isapprox(lv, Float64(me.conf_level); atol=1e-12)
-        lo = Float64.(me.ci_lower[keep])
-        hi = Float64.(me.ci_upper[keep])
+        lo_raw = Float64.(me.ci_lower[keep])
+        hi_raw = Float64.(me.ci_upper[keep])
+        lo = Float64[degen[i] ? NaN : lo_raw[i] for i in 1:m]
+        hi = Float64[degen[i] ? NaN : hi_raw[i] for i in 1:m]
     else
         zc = _conf_z(lv)
-        lo = est .- zc .* s
-        hi = est .+ zc .* s
+        lo = Float64[degen[i] ? NaN : est[i] - zc * s[i] for i in 1:m]
+        hi = Float64[degen[i] ? NaN : est[i] + zc * s[i] for i in 1:m]
     end
     return (
         term=me.varnames[keep],
         estimate=est,
         std_error=s,
-        stat=Float64.(me.z_stat[keep]),
-        p_value=Float64.(me.p_values[keep]),
+        stat=stat,
+        p_value=pval,
         ci_lower=lo,
         ci_upper=hi,
     )
@@ -107,21 +137,32 @@ end
 
 # DIDResult — event-study coefficients keyed by event time; CI bounds are stored,
 # and rescaled analytically (or via CS simultaneous sup-t bands) when a different
-# `level` is requested.
+# `level` is requested. Exposes `omitted`, `band_type`, `crit_value`, `conf_level` (#1181, #1184).
 function _coef_nt(r::DIDResult; level::Real=default_ci_level(r))
     lv = _validate_conf_level(level)
     est = Float64.(collect(r.att))
-    s = Float64.(collect(r.se))
-    stat = Float64[(s[i] == 0.0 || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in eachindex(est)]
+    n = length(est)
+    om = _resolve_omitted_mask(r.omitted, n)
+    s_raw = Float64.(collect(r.se))
+    is_degen = Bool[om[i] || !isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:n]
+    s = Float64[is_degen[i] ? NaN : s_raw[i] for i in 1:n]
+    stat = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in 1:n]
     pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
-    if isapprox(lv, Float64(r.conf_level); atol=1e-12)
-        lo = Float64.(collect(r.ci_lower))
-        hi = Float64.(collect(r.ci_upper))
+    same_lvl = isapprox(lv, Float64(r.conf_level); atol=1e-12)
+    if same_lvl
+        lo_raw = Float64.(collect(r.ci_lower))
+        hi_raw = Float64.(collect(r.ci_upper))
+        crit_lv = Float64(r.crit_value)
     else
         ci = StatsAPI.confint(r; level=lv)
-        lo = Float64.(ci[:, 1])
-        hi = Float64.(ci[:, 2])
+        lo_raw = Float64.(ci[:, 1])
+        hi_raw = Float64.(ci[:, 2])
+        act = findfirst(i -> !is_degen[i] && isfinite(est[i]) &&
+                             isfinite(lo_raw[i]) && isfinite(hi_raw[i]), 1:n)
+        crit_lv = act !== nothing ? (hi_raw[act] - lo_raw[act]) / (2.0 * s[act]) : _conf_z(lv)
     end
+    lo = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : lo_raw[i] for i in 1:n]
+    hi = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : hi_raw[i] for i in 1:n]
     return (
         event_time=collect(r.event_times),
         term=["e=$(e)" for e in r.event_times],
@@ -131,6 +172,82 @@ function _coef_nt(r::DIDResult; level::Real=default_ci_level(r))
         p_value=pval,
         ci_lower=lo,
         ci_upper=hi,
+        omitted=om,
+        band_type=fill(r.band_type, n),
+        crit_value=fill(crit_lv, n),
+        conf_level=fill(Float64(lv), n),
+    )
+end
+
+# DIDAggResult — Callaway-Sant'Anna (2021) Table 1 aggregated treatment effects (#1184).
+function _coef_nt(r::DIDAggResult; level::Real=default_ci_level(r))
+    lv = _validate_conf_level(level)
+    same_lvl = isapprox(lv, Float64(r.conf_level); atol=1e-12)
+    if r.type === :simple
+        est = Float64[Float64(r.overall_att)]
+        s_raw = Float64[Float64(r.overall_se)]
+        is_degen = Bool[!isfinite(s_raw[1]) || s_raw[1] <= 0.0]
+        s = Float64[is_degen[1] ? NaN : s_raw[1]]
+        stat = Float64[(is_degen[1] || !isfinite(est[1])) ? NaN : est[1] / s[1]]
+        pval = Float64[isnan(stat[1]) ? NaN : 2 * (1 - cdf(Normal(), abs(stat[1])))]
+        z_ov = _conf_z(lv)
+        lo_val = same_lvl ? Float64(r.overall_ci_lower) : (est[1] - z_ov * s[1])
+        hi_val = same_lvl ? Float64(r.overall_ci_upper) : (est[1] + z_ov * s[1])
+        lo = Float64[(is_degen[1] || !isfinite(est[1])) ? NaN : lo_val]
+        hi = Float64[(is_degen[1] || !isfinite(est[1])) ? NaN : hi_val]
+        crit_lv = same_lvl ? Float64(r.crit_value) : z_ov
+        return (
+            type=Symbol[:simple],
+            coord=Union{Missing,Int}[missing],
+            term=String["overall"],
+            estimate=est,
+            std_error=s,
+            stat=stat,
+            p_value=pval,
+            ci_lower=lo,
+            ci_upper=hi,
+            band_type=Symbol[r.band_type],
+            crit_value=Float64[crit_lv],
+            conf_level=Float64[Float64(lv)],
+        )
+    end
+    est = Float64.(collect(r.att))
+    n = length(est)
+    s_raw = Float64.(collect(r.se))
+    is_degen = Bool[!isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:n]
+    s = Float64[is_degen[i] ? NaN : s_raw[i] for i in 1:n]
+    stat = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in 1:n]
+    pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    if same_lvl
+        lo_raw = Float64.(collect(r.ci_lower))
+        hi_raw = Float64.(collect(r.ci_upper))
+        crit_lv = Float64(r.crit_value)
+    else
+        ci = StatsAPI.confint(r; level=lv)
+        lo_raw = Float64.(ci[:, 1])
+        hi_raw = Float64.(ci[:, 2])
+        act = findfirst(i -> !is_degen[i] && isfinite(est[i]) &&
+                             isfinite(lo_raw[i]) && isfinite(hi_raw[i]), 1:n)
+        crit_lv = act !== nothing ? (hi_raw[act] - lo_raw[act]) / (2.0 * s[act]) : _conf_z(lv)
+    end
+    lo = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : lo_raw[i] for i in 1:n]
+    hi = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : hi_raw[i] for i in 1:n]
+    pfx = r.type === :group ? "g=" : r.type === :calendar ? "t=" : "e="
+    coords = Union{Missing,Int}[c for c in r.coords]
+    terms = String["$(pfx)$(c)" for c in r.coords]
+    return (
+        type=fill(r.type, n),
+        coord=coords,
+        term=terms,
+        estimate=est,
+        std_error=s,
+        stat=stat,
+        p_value=pval,
+        ci_lower=lo,
+        ci_upper=hi,
+        band_type=fill(r.band_type, n),
+        crit_value=fill(crit_lv, n),
+        conf_level=fill(Float64(lv), n),
     )
 end
 
@@ -220,7 +337,7 @@ end
 # Quantile regression — one block per tau tagged by a `tau` column; same
 # t-distributed inference (dof n-k) as each per-quantile `report()` table. (#855, #936)
 function _coef_nt(m::QuantileRegModel; level::Real=default_ci_level(m))
-    dof_r = size(m.X, 1) - size(m.X, 2)
+    dof_r = StatsAPI.dof_residual(m)
     taus = Float64[]
     terms = String[]
     est = Float64[]
@@ -252,7 +369,8 @@ end
 # SUR / 3SLS — one row per (equation, term); dof varies per equation so each
 # block is built separately, mirroring the per-equation `report()` tables. (#856)
 function _coef_nt_eqstack(eqnames, varnames, betas, ses, nobs;
-                          level::Real=DEFAULT_CI_MICRO)
+                          level::Real=DEFAULT_CI_MICRO,
+                          om_masks=nothing)
     eqs = String[]
     terms = String[]
     est = Float64[]
@@ -262,8 +380,9 @@ function _coef_nt_eqstack(eqnames, varnames, betas, ses, nobs;
     lo = Float64[]
     hi = Float64[]
     for j in eachindex(eqnames)
+        k_act = om_masks === nothing ? length(betas[j]) : count(!, om_masks[j])
         blk = _coef_nt_simple(
-            varnames[j], betas[j], ses[j], :t, max(nobs - length(betas[j]), 1);
+            varnames[j], betas[j], ses[j], :t, max(nobs - k_act, 1);
             level=level,
         )
         append!(eqs, fill(eqnames[j], length(blk.term)))
@@ -282,7 +401,9 @@ function _coef_nt_eqstack(eqnames, varnames, betas, ses, nobs;
 end
 
 function _coef_nt(m::SURModel; level::Real=default_ci_level(m))
-    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs; level=level)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat; restricted=m.restricted)
+    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs;
+                            level=level, om_masks=oms)
     n = length(base.term)
     return merge(
         base,
@@ -296,7 +417,9 @@ function _coef_nt(m::SURModel; level::Real=default_ci_level(m))
 end
 
 function _coef_nt(m::ThreeSLSModel; level::Real=default_ci_level(m))
-    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs; level=level)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat)
+    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs;
+                            level=level, om_masks=oms)
     n = length(base.term)
     ni = Int[]
     for j in eachindex(m.eqnames)
@@ -314,21 +437,26 @@ function _coef_nt(m::ThreeSLSModel; level::Real=default_ci_level(m))
 end
 
 # EventStudyLP — event-time coefficients keyed by event time; CIs are stored,
-# like `DIDResult`. (#866)
+# like `DIDResult`. (#866, #1181)
 function _coef_nt(r::EventStudyLP; level::Real=default_ci_level(r))
     lv = _validate_conf_level(level)
     est = Float64.(collect(r.coefficients))
-    s = Float64.(collect(r.se))
-    stat = est ./ s
-    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    n = length(est)
+    s_raw = Float64.(collect(r.se))
+    is_degen = Bool[!isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:n]
+    s = Float64[is_degen[i] ? NaN : s_raw[i] for i in 1:n]
+    stat = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in 1:n]
+    pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
     if isapprox(lv, Float64(r.conf_level); atol=1e-12)
-        lo = Float64.(collect(r.ci_lower))
-        hi = Float64.(collect(r.ci_upper))
+        lo_raw = Float64.(collect(r.ci_lower))
+        hi_raw = Float64.(collect(r.ci_upper))
     else
         ci = StatsAPI.confint(r; level=lv)
-        lo = Float64.(ci[:, 1])
-        hi = Float64.(ci[:, 2])
+        lo_raw = Float64.(ci[:, 1])
+        hi_raw = Float64.(ci[:, 2])
     end
+    lo = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : lo_raw[i] for i in 1:n]
+    hi = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : hi_raw[i] for i in 1:n]
     return (
         event_time=collect(r.event_times),
         term=["h=$(e)" for e in r.event_times],
@@ -342,22 +470,22 @@ function _coef_nt(r::EventStudyLP; level::Real=default_ci_level(r))
 end
 
 # LPDiDResult — dynamic rows plus pooled rows tagged by `block`; pooled rows
-# carry `missing` event times. (#866)
+# carry `missing` event times. (#866, #1181)
 function _coef_nt(r::LPDiDResult; level::Real=default_ci_level(r))
     lv = _validate_conf_level(level)
     et = Union{Missing,Int}[e for e in r.event_times]
     term = ["h=$(e)" for e in r.event_times]
     est = Float64.(collect(r.coefficients))
-    s = Float64.(collect(r.se))
+    s_raw = Float64.(collect(r.se))
     same_lvl = isapprox(lv, Float64(r.conf_level); atol=1e-12)
     zc = same_lvl ? 0.0 : _conf_z(lv)
     if same_lvl
-        lo = Float64.(collect(r.ci_lower))
-        hi = Float64.(collect(r.ci_upper))
+        lo_raw = Float64.(collect(r.ci_lower))
+        hi_raw = Float64.(collect(r.ci_upper))
     else
         ci = StatsAPI.confint(r; level=lv)
-        lo = Float64.(ci[:, 1])
-        hi = Float64.(ci[:, 2])
+        lo_raw = Float64.(ci[:, 1])
+        hi_raw = Float64.(ci[:, 2])
     end
     block = fill("dynamic", length(term))
     for (nm, pool) in (("Pre-pooled", r.pooled_pre), ("Post-pooled", r.pooled_post))
@@ -367,18 +495,23 @@ function _coef_nt(r::LPDiDResult; level::Real=default_ci_level(r))
         p_est = Float64(pool.coef)
         p_se = Float64(pool.se)
         push!(est, p_est)
-        push!(s, p_se)
+        push!(s_raw, p_se)
         if same_lvl
-            push!(lo, Float64(pool.ci_lower))
-            push!(hi, Float64(pool.ci_upper))
+            push!(lo_raw, Float64(pool.ci_lower))
+            push!(hi_raw, Float64(pool.ci_upper))
         else
-            push!(lo, p_est - zc * p_se)
-            push!(hi, p_est + zc * p_se)
+            push!(lo_raw, p_est - zc * p_se)
+            push!(hi_raw, p_est + zc * p_se)
         end
         push!(block, "pooled")
     end
-    stat = est ./ s
-    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    n = length(est)
+    is_degen = Bool[!isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:n]
+    s = Float64[is_degen[i] ? NaN : s_raw[i] for i in 1:n]
+    stat = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in 1:n]
+    pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    lo = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : lo_raw[i] for i in 1:n]
+    hi = Float64[(is_degen[i] || !isfinite(est[i])) ? NaN : hi_raw[i] for i in 1:n]
     return (
         block=block, event_time=et, term=term, estimate=est, std_error=s,
         stat=stat, p_value=pval, ci_lower=lo, ci_upper=hi,

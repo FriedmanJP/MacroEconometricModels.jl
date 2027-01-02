@@ -305,11 +305,12 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
         push!(regressor_names, "x$(length(regressor_names)+1)")
     end
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(model)))
     for eq in 1:model.m
         coef_vals = T.(model.Phi[eq, :])
         se_vals = T.(model.se[eq, :])
         _coef_table(io, "Equation: $(model.varnames[eq])", regressor_names, coef_vals, se_vals;
-                    dist=:z, level=DEFAULT_CI_MACRO)
+                    dist=:z, level=lv)
     end
     _sig_legend(io)
     _manifest_footer(io, model.manifest)

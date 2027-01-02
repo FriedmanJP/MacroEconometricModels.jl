@@ -301,7 +301,7 @@ function _ms_delta_ses(nll, natmap, theta_hat::Vector{T}) where {T}
     cov_t = Matrix{T}(robust_inv(Hermitian(H); silent=true))
     J = ForwardDiff.jacobian(natmap, theta_hat)
     cov_nat = J * cov_t * permutedims(J)
-    return sqrt.(max.(diag(cov_nat), zero(T)))
+    return _safe_diag_se(cov_nat)
 end
 
 # =============================================================================

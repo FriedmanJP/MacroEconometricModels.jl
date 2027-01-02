@@ -267,7 +267,7 @@ function _panel_logit_ame_cre(m::PanelLogitModel{T}, conf_level::T, n_quad::Int)
     me = me_full[orig_idx]
     G_sub = G_full[orig_idx, :]  # K_orig × (k_full + 1), includes _mean and log_sigma_u
     var_me = G_sub * V_full * G_sub'
-    se = sqrt.(max.(diag(var_me), zero(T)))
+    se = _safe_diag_se(var_me)
 
     vn_orig = m.varnames[orig_idx]
     _panel_me_stats(me, se, vn_orig, conf_level)
@@ -399,7 +399,7 @@ function _panel_probit_ame_cre(m::PanelProbitModel{T}, conf_level::T, n_quad::In
     me = me_full[orig_idx]
     G_sub = G_full[orig_idx, :]  # K_orig × (k_full + 1), includes _mean and log_sigma_u
     var_me = G_sub * V_full * G_sub'
-    se = sqrt.(max.(diag(var_me), zero(T)))
+    se = _safe_diag_se(var_me)
 
     vn_orig = m.varnames[orig_idx]
     _panel_me_stats(me, se, vn_orig, conf_level)
@@ -419,7 +419,7 @@ function _panel_me_finalize(me::Vector{T}, G::Matrix{T}, V::Matrix{T},
     G_k = G[keep, :]
     vn_k = varnames[keep]
     var_me = G_k * V * G_k'
-    se = sqrt.(max.(diag(var_me), zero(T)))
+    se = _safe_diag_se(var_me)
     _panel_me_stats(me_k, se, vn_k, conf_level)
 end
 
@@ -434,19 +434,29 @@ function _panel_me_stats(me::Vector{T}, se::Vector{T},
         varnames = varnames[keep]
     end
     k = length(me)
+    se_out = copy(se)
     z_stat = Vector{T}(undef, k)
     p_values = Vector{T}(undef, k)
+    z_crit = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
+    ci_lower = Vector{T}(undef, k)
+    ci_upper = Vector{T}(undef, k)
     @inbounds for j in 1:k
-        z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
+        if !isfinite(se_out[j]) || se_out[j] <= zero(T)
+            se_out[j] = T(NaN)
+            z_stat[j] = T(NaN)
+            p_values[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        else
+            z_stat[j] = me[j] / se_out[j]
+            p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
+            ci_lower[j] = me[j] - z_crit * se_out[j]
+            ci_upper[j] = me[j] + z_crit * se_out[j]
+        end
     end
 
-    z_crit = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
-    ci_lower = me .- z_crit .* se
-    ci_upper = me .+ z_crit .* se
-
     MarginalEffects{T}(
-        me, se, z_stat, p_values,
+        me, se_out, z_stat, p_values,
         ci_lower, ci_upper,
         copy(varnames), :ame, conf_level
     )

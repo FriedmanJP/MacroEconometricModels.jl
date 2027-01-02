@@ -209,13 +209,14 @@ Compute analytical impulse responses from an [`ABCDSystem`](@ref):
 - `horizon::Int`: positive impulse response horizon.
 
 # Keyword Arguments
-- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for analytical state-space IRFs; other values throw `ArgumentError`).
 
 # Returns
 - `ImpulseResponse{T}`: analytical impulse response trajectories across observables and shocks.
 """
 function irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be positive; got $horizon"))
+    validate_option(ci_method, "ci_method", (:none,))
     n = nstates(sys)
     k = nobservables(sys)
     m = nshocks(sys)

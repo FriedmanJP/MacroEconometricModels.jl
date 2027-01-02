@@ -178,10 +178,10 @@ StatsAPI.vcov(m::RobustRegModel) = m.vcov_mat
 StatsAPI.residuals(m::RobustRegModel) = m.residuals
 StatsAPI.predict(m::RobustRegModel) = m.fitted
 StatsAPI.nobs(m::RobustRegModel) = length(m.y)
-StatsAPI.dof(m::RobustRegModel) = length(m.beta)
-StatsAPI.dof_residual(m::RobustRegModel) = length(m.y) - length(m.beta)
+StatsAPI.dof(m::RobustRegModel) = count(!, _infer_omitted_mask(m.X, m.beta, m.vcov_mat))
+StatsAPI.dof_residual(m::RobustRegModel) = length(m.y) - StatsAPI.dof(m)
 StatsAPI.islinear(::RobustRegModel) = true
-StatsAPI.stderror(m::RobustRegModel) = sqrt.(diag(m.vcov_mat))
+StatsAPI.stderror(m::RobustRegModel) = _safe_diag_se(m.vcov_mat)
 
 """Confidence intervals for RobustRegModel coefficients (t-distribution, default 90%)."""
 function StatsAPI.confint(m::RobustRegModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -223,8 +223,10 @@ function Base.show(io::IO, m::RobustRegModel{T};
     _estimation_header(io, "Robust Regression ($method_str, $psi_str)",
                        left_pairs, right_pairs; banner_warning=banner)
 
+    om = _infer_omitted_mask(m.X, m.beta, m.vcov_mat)
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m), level = conf_level)
+        dist = :t, dof_r = max(dof_residual(m), 1), level = conf_level,
+        omitted_rows = any(om) ? findall(om) : nothing)
     _sig_legend(io)
     _manifest_footer(io, m.manifest)
 end
@@ -702,7 +704,7 @@ StatsAPI.aic(m::RegModel) = m.aic
 StatsAPI.bic(m::RegModel) = m.bic
 StatsAPI.islinear(::RegModel) = true
 StatsAPI.r2(m::RegModel) = m.r2
-StatsAPI.stderror(m::RegModel) = sqrt.(diag(m.vcov_mat))
+StatsAPI.stderror(m::RegModel) = _safe_diag_se(m.vcov_mat)
 
 """Confidence intervals for RegModel coefficients (t-distribution, default 90%)."""
 function StatsAPI.confint(m::RegModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -722,13 +724,13 @@ StatsAPI.vcov(m::LogitModel) = m.vcov_mat
 StatsAPI.residuals(m::LogitModel) = m.residuals
 StatsAPI.predict(m::LogitModel) = m.fitted
 StatsAPI.nobs(m::LogitModel) = length(m.y)
-StatsAPI.dof(m::LogitModel) = length(m.beta)
-StatsAPI.dof_residual(m::LogitModel) = length(m.y) - length(m.beta)
+StatsAPI.dof(m::LogitModel) = count(!, _infer_omitted_mask(m.X, m.beta, m.vcov_mat))
+StatsAPI.dof_residual(m::LogitModel) = length(m.y) - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::LogitModel) = m.loglik
 StatsAPI.aic(m::LogitModel) = m.aic
 StatsAPI.bic(m::LogitModel) = m.bic
 StatsAPI.islinear(::LogitModel) = false
-StatsAPI.stderror(m::LogitModel) = sqrt.(diag(m.vcov_mat))
+StatsAPI.stderror(m::LogitModel) = _safe_diag_se(m.vcov_mat)
 
 """Confidence intervals for LogitModel coefficients (normal distribution, default 90%)."""
 function StatsAPI.confint(m::LogitModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -747,13 +749,13 @@ StatsAPI.vcov(m::ProbitModel) = m.vcov_mat
 StatsAPI.residuals(m::ProbitModel) = m.residuals
 StatsAPI.predict(m::ProbitModel) = m.fitted
 StatsAPI.nobs(m::ProbitModel) = length(m.y)
-StatsAPI.dof(m::ProbitModel) = length(m.beta)
-StatsAPI.dof_residual(m::ProbitModel) = length(m.y) - length(m.beta)
+StatsAPI.dof(m::ProbitModel) = count(!, _infer_omitted_mask(m.X, m.beta, m.vcov_mat))
+StatsAPI.dof_residual(m::ProbitModel) = length(m.y) - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::ProbitModel) = m.loglik
 StatsAPI.aic(m::ProbitModel) = m.aic
 StatsAPI.bic(m::ProbitModel) = m.bic
 StatsAPI.islinear(::ProbitModel) = false
-StatsAPI.stderror(m::ProbitModel) = sqrt.(diag(m.vcov_mat))
+StatsAPI.stderror(m::ProbitModel) = _safe_diag_se(m.vcov_mat)
 
 """Confidence intervals for ProbitModel coefficients (normal distribution, default 90%)."""
 function StatsAPI.confint(m::ProbitModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -780,12 +782,16 @@ end
 
 function _reg_wald_chi2(beta::AbstractVector{T}, V::AbstractMatrix{T},
                         X::AbstractMatrix{T};
-                        has_const_check::Bool=true) where {T<:AbstractFloat}
+                        has_const_check::Bool=true,
+                        omitted::Union{Nothing,AbstractVector{Bool}}=nothing) where {T<:AbstractFloat}
     k = length(beta)
-    slope_idx = has_const_check ?
+    slope_idx = if has_const_check
         Int[j for j in 1:min(k, size(X, 2))
-            if let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end] :
-        collect(1:k)
+            if (omitted === nothing || !omitted[j]) &&
+               let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end]
+    else
+        Int[j for j in 1:k if omitted === nothing || !omitted[j]]
+    end
     df_m = length(slope_idx)
     df_m == 0 && return (0, T(NaN), T(NaN))
     b_s = beta[slope_idx]
@@ -806,12 +812,16 @@ end
 function _reg_lr_or_wald(beta::AbstractVector{T}, V::AbstractMatrix{T},
                          X::AbstractMatrix{T}, cov_type::Symbol,
                          loglik::T, loglik_null::T;
-                         has_const_check::Bool=true) where {T<:AbstractFloat}
+                         has_const_check::Bool=true,
+                         omitted::Union{Nothing,AbstractVector{Bool}}=nothing) where {T<:AbstractFloat}
     k = length(beta)
-    slope_idx = has_const_check ?
+    slope_idx = if has_const_check
         Int[j for j in 1:min(k, size(X, 2))
-            if let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end] :
-        collect(1:k)
+            if (omitted === nothing || !omitted[j]) &&
+               let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end]
+    else
+        Int[j for j in 1:k if omitted === nothing || !omitted[j]]
+    end
     df_m = length(slope_idx)
     df_m == 0 && return ("LR χ²(0)", "—", "—")
     if cov_type in (:ols, :mle)
@@ -820,7 +830,7 @@ function _reg_lr_or_wald(beta::AbstractVector{T}, V::AbstractMatrix{T},
         pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)
         return ("LR χ²($df_m)", _fmt(stat), _format_pvalue(pval))
     end
-    _, stat, pval = _reg_wald_chi2(beta, V, X; has_const_check=has_const_check)
+    _, stat, pval = _reg_wald_chi2(beta, V, X; has_const_check=has_const_check, omitted=omitted)
     return ("Wald χ²($df_m)", _fmt(stat), _format_pvalue(pval))
 end
 
@@ -966,8 +976,9 @@ function Base.show(io::IO, m::LogitModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
     banner = m.converged ? nothing :
         "Warning: Convergence not achieved after $(m.iterations) iterations."
+    om = _infer_omitted_mask(m.X, m.beta, m.vcov_mat)
     chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
-        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null; omitted=om)
     left_pairs = Pair{String,Any}[
         "Dependent variable"  => m.depvar,
         "Estimator"           => "Logit (MLE)",
@@ -988,7 +999,7 @@ function Base.show(io::IO, m::LogitModel{T};
                        banner_warning=banner)
 
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :z, level = conf_level)
+        dist = :z, level = conf_level, omitted_rows = any(om) ? findall(om) : nothing)
     _degenerate_fit_banner(io, m.beta)
     _sig_legend(io)
 end
@@ -1001,8 +1012,9 @@ function Base.show(io::IO, m::ProbitModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
     banner = m.converged ? nothing :
         "Warning: Convergence not achieved after $(m.iterations) iterations."
+    om = _infer_omitted_mask(m.X, m.beta, m.vcov_mat)
     chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
-        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null; omitted=om)
     left_pairs = Pair{String,Any}[
         "Dependent variable"  => m.depvar,
         "Estimator"           => "Probit (MLE)",
@@ -1023,7 +1035,7 @@ function Base.show(io::IO, m::ProbitModel{T};
                        banner_warning=banner)
 
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :z, level = conf_level)
+        dist = :z, level = conf_level, omitted_rows = any(om) ? findall(om) : nothing)
     _degenerate_fit_banner(io, m.beta)
     _sig_legend(io)
 end
@@ -1090,7 +1102,9 @@ function StatsAPI.confint(r::OddsRatio{T}; level::Real=default_ci_level(r)) wher
         return hcat(r.ci_lower, r.ci_upper)
     end
     crit = T(_conf_z(lv))
-    se_log = r.se ./ r.or
+    se_log = T[(isfinite(r.or[i]) && r.or[i] > zero(T) &&
+                isfinite(r.se[i]) && r.se[i] > zero(T)) ? r.se[i] / r.or[i] : T(NaN)
+               for i in eachindex(r.or)]
     return hcat(r.or .* exp.(-crit .* se_log), r.or .* exp.(crit .* se_log))
 end
 

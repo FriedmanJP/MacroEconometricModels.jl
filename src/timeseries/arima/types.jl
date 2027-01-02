@@ -649,8 +649,9 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
 
     # Publication-quality coefficient table
     if !isempty(param_vals)
+        lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
         _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
-                    dist=:z, level=DEFAULT_CI_MACRO)
+                    dist=:z, level=lv)
         _sig_legend(io)
     end
 end
@@ -845,8 +846,9 @@ function Base.show(io::IO, m::ARFIMAModel)
         "σ²"             => _fmt(m.sigma2),
     ]
     _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     _sig_legend(io)
 end
 
@@ -917,8 +919,9 @@ StatsAPI.nobs(r::LocalWhittleResult) = r.n
 StatsAPI.pvalue(r::LocalWhittleResult) = r.pval
 
 function Base.show(io::IO, r::GPHResult)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(r)))
     _coef_table(io, "GPH Log-Periodogram Regression (Geweke–Porter-Hudak 1983)",
-                ["d"], [r.d], [r.se]; dist=:z, level=DEFAULT_CI_MACRO)
+                ["d"], [r.d], [r.se]; dist=:z, level=lv)
     _pretty_table(io, Any[
         "Frequencies (m)" r.m;
         "Trimmed"         r.trim;
@@ -929,8 +932,9 @@ function Base.show(io::IO, r::GPHResult)
 end
 
 function Base.show(io::IO, r::LocalWhittleResult)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(r)))
     _coef_table(io, "Local Whittle Estimator (Robinson 1995)",
-                ["d"], [r.d], [r.se]; dist=:z, level=DEFAULT_CI_MACRO)
+                ["d"], [r.d], [r.se]; dist=:z, level=lv)
     _pretty_table(io, Any[
         "Frequencies (m)" r.m;
         "Observations"    r.n;

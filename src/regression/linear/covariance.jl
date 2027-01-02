@@ -492,5 +492,5 @@ function conley_se(m::RegModel{T}; coords::AbstractMatrix, cutoff::Real,
                                    time_kernel=time_kernel, psd=psd)
     V = zeros(T, k, k)
     V[keep_idx, keep_idx] .= V_red
-    return (vcov=V, se=sqrt.(max.(diag(V), zero(T))), adjusted=adjusted)
+    return (vcov=V, se=_safe_diag_se(V), adjusted=adjusted)
 end
