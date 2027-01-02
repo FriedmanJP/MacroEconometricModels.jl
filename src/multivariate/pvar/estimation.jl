@@ -499,7 +499,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
             V = gmm_sandwich_vcov(S_ZX, W1, D_e)
             coef_vcov[eq] = V
             Phi[eq, :] = phi1
-            se_eq = sqrt.(max.(diag(V), zero(T)))
+            se_eq = _safe_diag_se(V)
             SE[eq, :] = se_eq
             W_eq[eq] = W1
             W_final = W1
@@ -604,7 +604,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
             W_final = W_curr
             coef_vcov[eq] = V_corrected
             Phi[eq, :] = phi_curr
-            se_eq = sqrt.(max.(diag(V_corrected), zero(T)))
+            se_eq = _safe_diag_se(V_corrected)
             SE[eq, :] = se_eq
         end
 
@@ -982,7 +982,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         coef_vcov[eq] = V_cluster
 
         Phi[eq, :] = phi_eq
-        SE[eq, :] = sqrt.(max.(diag(V_cluster), zero(T)))
+        SE[eq, :] = _safe_diag_se(V_cluster)
         for k in 1:K
             z_stat = SE[eq, k] > 0 ? Phi[eq, k] / SE[eq, k] : T(NaN)
             PVAL[eq, k] = isnan(z_stat) ? T(NaN) : T(2 * ccdf(Normal(), abs(z_stat)))

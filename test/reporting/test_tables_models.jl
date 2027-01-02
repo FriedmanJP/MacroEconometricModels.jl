@@ -45,17 +45,18 @@ end
         m = estimate_reg(y, X)
         df = DataFrame(m)
         @test names(df) ==
-            ["term", "estimate", "std_error", "stat", "p_value", "ci_lower", "ci_upper"]
+            ["term", "estimate", "std_error", "stat", "p_value", "ci_lower", "ci_upper", "omitted"]
         @test nrow(df) == length(coef(m))
         @test df.estimate ≈ coef(m)
         @test df.std_error ≈ stderror(m)
         @test df.stat ≈ coef(m) ./ stderror(m)
         @test all(df.ci_lower .< df.ci_upper)
+        @test all(.!df.omitted)
         # Tables source protocol.
         @test Tables.istable(m)
         @test Tables.columnaccess(typeof(m))
         @test Set(Tables.columnnames(Tables.columns(m))) ==
-              Set([:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper])
+              Set([:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper, :omitted])
         @test Tables.schema(m) !== nothing
     end
 
@@ -674,7 +675,7 @@ end
         @test write_csv(m, path) == path
         raw, hdr = readdlm(path, ','; header=true)
         @test vec(hdr) ==
-            ["term", "estimate", "std_error", "stat", "p_value", "ci_lower", "ci_upper"]
+            ["term", "estimate", "std_error", "stat", "p_value", "ci_lower", "ci_upper", "omitted"]
         @test size(raw, 1) == length(coef(m))
         @test Float64.(raw[:, 2]) ≈ coef(m)
 

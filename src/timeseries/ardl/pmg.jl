@@ -372,7 +372,7 @@ function _pmg_mean_group(ys, Xs, dys, ylags, Xlags, Ws, srnames, Ti,
         V .+= d * d'
     end
     V ./= T(N * (N - 1))
-    theta_se = sqrt.(max.(diag(V), zero(T)))
+    theta_se = _safe_diag_se(V)
 
     phi = mean(phi_i)
     phi_se = std(phi_i; corrected=true) / sqrt(T(N))
@@ -480,7 +480,7 @@ function _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti,
     end
     V = Matrix{T}(robust_inv(Symmetric(Info)))
     V = (V .+ V') ./ 2
-    theta_se = sqrt.(max.(diag(V), zero(T)))
+    theta_se = _safe_diag_se(V)
 
     phi = mean(phi_i)
     phi_se = std(phi_i; corrected=true) / sqrt(T(N))
@@ -565,14 +565,14 @@ function _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti,
         Vtheta[a, bcol] = dot(ga, Vc * gb)
     end
     Vtheta = (Vtheta .+ Vtheta') ./ 2
-    theta_se = sqrt.(max.(diag(Vtheta), zero(T)))
+    theta_se = _safe_diag_se(Vtheta)
 
     phi_se = sqrt(max(Vc[1, 1], zero(T)))
     phi_i = fill(phi, N)
 
     # Short-run block: keep the pooled slopes (common across units for DFE).
     sr = sr_kept
-    sr_se = sqrt.(max.(diag(Vc)[(k+2):end], zero(T)))
+    sr_se = _safe_diag_se(diag(Vc)[(k+2):end])
     sigma2 = dot(resid, resid) / T(max(n - kk - n_absorbed, 1))
     sigma2_ml = dot(resid, resid) / T(n)
     sigma2_i = fill(sigma2, N)
@@ -691,8 +691,9 @@ function Base.show(io::IO, m::PMGModel{T}) where {T}
     _pretty_table(io, spec; title="Panel ARDL (PMG/MG/DFE)",
                   column_labels=["Specification", ""], alignment=[:l, :r])
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Long-run coefficients (θ)", m.xnames, m.theta, m.theta_se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
 
     # Error-correction speed φ.
     ec = Any[
@@ -707,7 +708,7 @@ function Base.show(io::IO, m::PMGModel{T}) where {T}
     if !isempty(m.srnames)
         _coef_table(io, "Short-run coefficients" *
                     (m.method === :dfe ? " (common)" : " (mean)"),
-                    m.srnames, m.sr, m.sr_se; dist=:z, level=DEFAULT_CI_MACRO)
+                    m.srnames, m.sr, m.sr_se; dist=:z, level=lv)
     end
 
     if m.n_nonconv > 0
@@ -720,11 +721,13 @@ function Base.show(io::IO, m::PMGModel{T}) where {T}
 end
 
 """
-    report(m::PMGModel)
+    report(m::PMGModel; conf_level=default_ci_level(m))
 
 Print the panel-ARDL specification, the long-run coefficient block `θ`, the
 error-correction speed `φ`, and the averaged (or common, for DFE) short-run block. Units
 with `φ_i ≥ 0` (non-error-correcting) are flagged.
 """
-report(m::PMGModel) = show(stdout, m)
-report(io::IO, m::PMGModel) = show(io, m)
+report(m::PMGModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PMGModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)

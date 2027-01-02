@@ -144,7 +144,7 @@ end
 
 """
     estimate_sur(eqs; iterate=false, tol=default_abstol(Float64), max_iter=100,
-                 restrict=nothing, eqnames=nothing) -> SURModel
+                 restrict=nothing, eqnames=nothing, collinearity=:omit) -> SURModel
 
 Estimate a seemingly-unrelated regressions system (Zellner 1962) by feasible GLS.
 
@@ -163,6 +163,7 @@ Estimate a seemingly-unrelated regressions system (Zellner 1962) by feasible GLS
   `β̂_R = β̂ + A R'(R A R')⁻¹(r − Rβ̂)`, `A = (X'(Σ̂⁻¹⊗I)X)⁻¹`. `R` has `q` rows and
   `K = Σ kᵢ` columns (`vec(B)` stacks the equations' coefficients in order).
 - `eqnames::Union{Nothing,Vector{String}}=nothing` — equation labels.
+- `collinearity::Symbol=:omit` — rank-deficiency handling per equation (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 
 # Returns
 `SURModel{T}` — per-equation `betas`/`ses`, the residual cross-covariance `Sigma`
@@ -205,7 +206,8 @@ report(m)
 function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=default_abstol(Float64),
                       max_iter::Int=100,
                       restrict::Union{Nothing,Tuple{<:AbstractMatrix,<:AbstractVector}}=nothing,
-                      eqnames::Union{Nothing,AbstractVector}=nothing)
+                      eqnames::Union{Nothing,AbstractVector}=nothing,
+                      collinearity::Symbol=:omit)
     ys64, Xs64, vns = _normalize_eqs(eqs)
     T = Float64
     ys = Vector{Vector{T}}(ys64)
@@ -217,16 +219,42 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
     enames = eqnames === nothing ? ["eq$(j)" for j in 1:M] : String.(collect(eqnames))
     length(enames) == M || throw(ArgumentError("eqnames must have length $M"))
 
+    restricted = restrict !== nothing
+    keep_masks = Vector{BitVector}(undef, M)
+    Xs_eff = Vector{Matrix{T}}(undef, M)
+    keep_global = Int[]
+    g_off = 0
+    for j in 1:M
+        kj = size(Xs[j], 2)
+        km_j, omit_j, cond_j = _resolve_collinearity(Xs[j], vns[j], collinearity;
+                                                     caller="estimate_sur (eq $(enames[j]))")
+        keep_masks[j] = km_j
+        kidx_j = findall(km_j)
+        isempty(kidx_j) && throw(SingularSystemError(
+            "estimate_sur: equation $(enames[j]) has no linearly independent regressors.";
+            cond=cond_j, collinear_vars=omit_j))
+        if restricted && !all(km_j)
+            throw(ArgumentError(
+                "estimate_sur: equation $(enames[j]) contains collinear columns " *
+                "($(join(omit_j, ", "))) while cross-equation restriction `restrict` is supplied; " *
+                "remove redundant regressors or pass collinearity=:error."))
+        end
+        Xs_eff[j] = all(km_j) ? Xs[j] : Xs[j][:, kidx_j]
+        append!(keep_global, g_off .+ kidx_j)
+        g_off += kj
+    end
+    K_eff = length(keep_global)
+    all_kept = (K_eff == K)
+
     # ---- Equation-by-equation OLS → starting β and Σ̂ ----
     # QR-based backslash (`X \ y`) is used for every point-estimate solve: it operates on the
     # design directly (condition κ(X)), never squaring it to κ(X)²=κ(X'X) as `inv(X'X)` would.
     # Grunfeld's raw-scale regressors give κ(X'X)≈1e8, which trips robust_inv's pinv fallback and
     # returns the wrong minimum-norm fit; the covariance inverse below relaxes rcond_tol so a
     # well-posed (merely large-scale) system is inverted rather than regularized.
-    betas0 = [X \ y for (X, y) in zip(Xs, ys)]
-    resids = [ys[j] .- Xs[j] * betas0[j] for j in 1:M]
+    betas0 = [X \ y for (X, y) in zip(Xs_eff, ys)]
+    resids = [ys[j] .- Xs_eff[j] * betas0[j] for j in 1:M]
 
-    restricted = restrict !== nothing
     R = Matrix{T}(undef, 0, K)
     r = Vector{T}(undef, 0)
     if restricted
@@ -238,30 +266,30 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
             "R has $(size(R, 1)) rows but r has length $(length(r))"))
     end
 
-    beta = vcat(betas0...)
+    beta_eff = vcat(betas0...)
     Sigma = _sigma_from_resids(resids, Tn)
-    A = Matrix{T}(undef, K, K)
+    A_eff = Matrix{T}(undef, K_eff, K_eff)
     iters = 1
     converged = !iterate
     delta = T(Inf)
     eff_maxiter = max(max_iter, 1)
     for it in 1:eff_maxiter
         Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
-        Amat, rhs = _gls_normal_eqs(Xs, Xs, ys, Sinv)
-        A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
-        beta_new = A * rhs
+        Amat, rhs = _gls_normal_eqs(Xs_eff, Xs_eff, ys, Sinv)
+        A_eff = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
+        beta_new = A_eff * rhs
         if restricted
-            RAR = Symmetric(R * A * R')
+            RAR = Symmetric(R * A_eff * R')
             RARi = Matrix{T}(robust_inv(RAR; rcond_tol=eps(T)))
-            beta_new = beta_new .+ A * R' * (RARi * (r .- R * beta_new))
+            beta_new = beta_new .+ A_eff * R' * (RARi * (r .- R * beta_new))
             # Restricted covariance: A − A R'(R A R')⁻¹ R A.
-            A = A .- A * R' * RARi * (R * A)
-            A = T(0.5) .* (A .+ A')
+            A_eff = A_eff .- A_eff * R' * RARi * (R * A_eff)
+            A_eff = T(0.5) .* (A_eff .+ A_eff')
         end
-        betablk = _split_beta(beta_new, Xs)
-        resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]
+        betablk_eff = _split_beta(beta_new, Xs_eff)
+        resids = [ys[j] .- Xs_eff[j] * betablk_eff[j] for j in 1:M]
         if !iterate
-            beta = beta_new
+            beta_eff = beta_new
             iters = 1
             converged = true
             # Update Σ̂ from restricted residuals so det_sigma / loglik reflect Rβ = r.
@@ -271,8 +299,8 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
             end
             break
         end
-        delta = maximum(abs.(beta_new .- beta))
-        beta = beta_new
+        delta = maximum(abs.(beta_new .- beta_eff))
+        beta_eff = beta_new
         iters = it
         # Update Σ̂ for the next sweep (iterated FGLS → Gaussian MLE, restricted or unrestricted).
         Sigma = _sigma_from_resids(resids, Tn)
@@ -283,11 +311,20 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
     end
     converged || _warn_nonconvergence("estimate_sur", iters, eff_maxiter; metric=delta)
 
+    if all_kept
+        beta = beta_eff
+        A = A_eff
+    else
+        beta = zeros(T, K)
+        beta[keep_global] .= beta_eff
+        A = zeros(T, K, K)
+        A[keep_global, keep_global] .= A_eff
+    end
     betablk = _split_beta(beta, Xs)
     fitted = [Xs[j] * betablk[j] for j in 1:M]
 
     Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
-    ses = [sqrt.(max.(diag(A)[_block_range(Xs, j)], zero(T))) for j in 1:M]
+    ses = [_safe_diag_se(diag(A)[_block_range(Xs, j)]) for j in 1:M]
     det_sigma = det(Sigma)
     mcr2 = _mcelroy_r2(resids, ys, Sinv)
     # Exact Gaussian system log-likelihood at (β̂_FGLS, Σ̂):

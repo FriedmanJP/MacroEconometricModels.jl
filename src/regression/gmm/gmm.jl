@@ -174,7 +174,7 @@ function Base.show(io::IO, m::GMMModel{T};
                        banner_warning=banner)
 
     # Coefficient table
-    se = sqrt.(max.(diag(m.vcov), zero(T)))
+    se = _safe_diag_se(m.vcov)
     param_names = ["θ[$i]" for i in 1:m.n_params]
     _coef_table(io, "Coefficients", param_names, m.theta, se;
                 dist=:z, level=conf_level)
@@ -197,7 +197,7 @@ StatsAPI.vcov(model::GMMModel) = model.vcov
 StatsAPI.nobs(model::GMMModel) = model.n_obs
 StatsAPI.dof(model::GMMModel) = model.n_params
 StatsAPI.islinear(::GMMModel) = false
-StatsAPI.stderror(model::GMMModel) = sqrt.(max.(diag(model.vcov), zero(eltype(model.vcov))))
+StatsAPI.stderror(model::GMMModel) = _safe_diag_se(model.vcov)
 
 function StatsAPI.confint(model::GMMModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
     lv = _validate_conf_level(level)
@@ -911,7 +911,7 @@ diagnostics from an estimated [`GMMModel`](@ref).
 - `NamedTuple`: `(theta, se, t_stats, p_values, n_moments, n_params, n_obs, weighting, converged, iterations, j_test, first_stage_F)`.
 """
 function gmm_summary(model::GMMModel{T}) where {T<:AbstractFloat}
-    se = sqrt.(max.(diag(model.vcov), zero(T)))
+    se = _safe_diag_se(model.vcov)
     t_stats = model.theta ./ se
     p_values = 2 .* (1 .- cdf.(Normal(), abs.(t_stats)))
 

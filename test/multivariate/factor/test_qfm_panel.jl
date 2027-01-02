@@ -244,6 +244,31 @@ const M_PAN = MacroEconometricModels
         end
         @test occursin("Reproducibility: seed=31", sprint(io -> report(io, m_asym; repro=true)))
 
+        # #1183: report conf_level threads through IOContext and matches confint(m; level=...)
+        txt90 = sprint(io -> report(io, m_asym; conf_level=0.90))
+        txt95 = sprint(io -> report(io, m_asym; conf_level=0.95))
+        @test txt90 != txt95
+        @test occursin("90%", txt90)
+        @test occursin("95%", txt95)
+        @test occursin(M_PAN._fmt(ci95[1, 1]), txt95)
+        @test occursin(M_PAN._fmt(ci95[1, 2]), txt95)
+        @test_throws ArgumentError report(IOBuffer(), m_asym; conf_level=1.2)
+
+        # #1181: zero/negative-clamped SE produces NaN stat/p_value/CIs in Tables.jl output
+        m_zero_se = QuantileFactorPanelModel{Float64}(
+            m_asym.beta, m_asym.beta_i, m_asym.vcov_mat, [0.0; m_asym.stderr[2:end]],
+            m_asym.factors, m_asym.loadings, m_asym.tau, m_asym.r, m_asym.slope,
+            m_asym.residuals, m_asym.fitted, m_asym.objective, m_asym.converged,
+            m_asym.iterations, m_asym.n_units, m_asym.n_periods, m_asym.varnames,
+            m_asym.manifest,
+        )
+        nt_z = M_PAN._qfm_pan_coef_nt(m_zero_se; level=0.95)
+        @test isnan(nt_z.stat[1])
+        @test isnan(nt_z.p_value[1])
+        @test isnan(nt_z.ci_lower[1])
+        @test isnan(nt_z.ci_upper[1])
+        @test isfinite(nt_z.stat[2]) && isfinite(nt_z.ci_lower[2])
+
         # Float32 precision & Integer fallback
         Y32 = Float32.(Y_mat)
         W32 = Float32.(W_arr)

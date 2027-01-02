@@ -175,7 +175,7 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         d2 = randn(rng, n)
         X_col = hcat(ones(n), d1, d2, d1 .+ d2)
         y_col = 1.0 .+ d1 .- d2 .+ 0.2 .* randn(rng, n)
-        m_ols = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_reg(y_col, X_col; varnames=["const", "x1", "x2", "x3"])
+        m_ols = @test_logs (:warn, r"Collinearity detected in .*: omitted .*\(equilibrated cond") estimate_reg(y_col, X_col; varnames=["const", "x1", "x2", "x3"])
         @test m_ols.omitted == [false, false, false, true]
         @test_throws SingularSystemError estimate_reg(y_col, X_col; collinearity=:error)
 
@@ -185,7 +185,7 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         px1 = randn(rng, np); px2 = randn(rng, np)
         py = 0.5 .* ids .+ 1.2 .* px1 .- 0.8 .* px2 .+ 0.2 .* randn(rng, np)
         pd_col = xtset(DataFrame(id=ids, t=ts, y=py, x1=px1, x2=px2, x3=px1 .+ px2), :id, :t)
-        m_fe = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
+        m_fe = @test_logs (:warn, r"Collinearity detected in .*: omitted .*\(equilibrated cond") estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
         @test m_fe.omitted == [false, false, true]
         @test_throws SingularSystemError estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
 

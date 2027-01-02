@@ -482,7 +482,7 @@ StatsAPI.islinear(::MultinomialLogitModel) = false
 StatsAPI.predict(m::MultinomialLogitModel) = m.fitted
 
 function StatsAPI.stderror(m::MultinomialLogitModel{T}) where {T}
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    _safe_diag_se(m.vcov_mat)
 end
 
 function StatsAPI.confint(m::MultinomialLogitModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -734,7 +734,7 @@ function _mlogit_ame_se(m::MultinomialLogitModel{T}, keep::Vector{Int},
         G[:, p] .= (ame_p .- ame0) ./ step
     end
     V_ame = G * m.vcov_mat * G'
-    reshape(sqrt.(max.(diag(V_ame), zero(T))), Kk, J)
+    reshape(_safe_diag_se(V_ame), Kk, J)
 end
 
 # =============================================================================

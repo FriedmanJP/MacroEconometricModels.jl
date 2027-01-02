@@ -922,6 +922,7 @@ function Base.show(io::IO, m::QuantileVARModel{T}) where {T}
         push!(coef_names, "$(m.varnames[v]).L$lag")
     end
     dof_r = StatsAPI.dof_residual(m)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
 
     for (mi, tau) in enumerate(m.taus)
         _matrix_table(io, m.A0_list[mi], "Contemporaneous Impact A₀ (τ = $(_fmt(tau; digits=2)))";
@@ -929,7 +930,7 @@ function Base.show(io::IO, m::QuantileVARModel{T}) where {T}
         for eq in 1:n
             _coef_table(io, "Eq. $(m.varnames[eq]) (τ = $(_fmt(tau; digits=2)))",
                         coef_names, Vector{T}(m.B_list[mi][:, eq]), Vector{T}(m.se_list[mi][:, eq]);
-                        dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                        dist=:t, dof_r=dof_r, level=lv)
         end
     end
     _sig_legend(io)
@@ -938,15 +939,17 @@ function Base.show(io::IO, m::QuantileVARModel{T}) where {T}
 end
 
 """
-    report(m::QuantileVARModel; repro=false)
+    report(m::QuantileVARModel; conf_level=default_ci_level(m), repro=false)
 
 Print a summary of the estimated [`QuantileVARModel`](@ref), including quantile
 grid, recursive ordering, contemporaneous `A₀(τ)` matrices, and per-equation lag
-coefficient tables. Pass `repro=true` to append the reproducibility manifest footer.
+coefficient tables. Pass `conf_level` to control the displayed confidence interval
+level and `repro=true` to append the reproducibility manifest footer.
 """
-report(m::QuantileVARModel; repro::Bool=false) = report(stdout, m; repro=repro)
-report(io::IO, m::QuantileVARModel; repro::Bool=false) =
-    (show(IOContext(io, :repro => repro), m); nothing)
+report(m::QuantileVARModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)
+report(io::IO, m::QuantileVARModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), m); nothing)
 
 function Base.show(io::IO, r::QuantileImpulseResponse{T}) where {T}
     n_vars, n_shocks = length(r.variables), length(r.shocks)

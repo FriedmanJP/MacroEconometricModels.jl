@@ -261,7 +261,7 @@ function _factor_forecast_obs_se(factor_mse::Vector{Matrix{T}}, Lambda::Abstract
     obs_se = Matrix{T}(undef, h, N)
     for step in 1:h
         obs_var = Lambda * factor_mse[step] * Lambda' + Sigma_e
-        obs_se[step, :] = sqrt.(max.(diag(obs_var), zero(T)))
+        obs_se[step, :] = _safe_diag_se(obs_var)
     end
     obs_se
 end

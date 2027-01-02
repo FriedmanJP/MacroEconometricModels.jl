@@ -137,7 +137,7 @@ report(custom_m)
 
 ### Memoized Environment Capture and Canonical Hashing
 
-Session-constant metadata (Julia version, package version, `[deps]` versions discovered from `Project.toml` and `Base.loaded_modules`, BLAS configuration, OS/machine, and git commit SHA) is captured once per process via `Base.OncePerProcess`, while runtime `n_threads`, `blas_threads`, and UTC ISO-8601 `timestamp` are queried live on each call. Canonical SHA-256 hashing normalizes all IEEE-754 `NaN` bit patterns to `0x7ff8000000000000` and signed `-0.0` to `+0.0` in little-endian byte order so digests match across architectures.
+Session-constant metadata (Julia version, package version, `[deps]` versions discovered from `Project.toml` and `Base.loaded_modules`, BLAS configuration via `LinearAlgebra.BLAS.lbt_get_config()` when available, OS/machine, and git commit SHA) is captured once per process via `Base.OncePerProcess`, while runtime `n_threads`, `blas_threads`, and UTC ISO-8601 `timestamp` are queried live on each call. Compile-time fallback constants capture the package version, `[deps]` versions, and git or manifest `git-tree-sha1` / package-slug provenance at include time so relocated binaries lacking `Project.toml` or `.git/` retain complete provenance metadata. Canonical SHA-256 hashing normalizes all IEEE-754 `NaN` bit patterns to `0x7ff8000000000000` and signed `-0.0` to `+0.0` in little-endian byte order so digests match across architectures.
 
 `capture_manifest` enforces a strict primitive-only schema on `settings` (scalars, strings, symbols, 1-D primitive vectors up to 256 elements, tuples up to 64 elements, and shallow primitive dicts), preventing large matrices or model structs from bloating manifest files or breaking TOML/JSON export.
 

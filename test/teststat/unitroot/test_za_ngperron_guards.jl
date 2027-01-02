@@ -267,6 +267,44 @@ using StatsAPI
         @test np_pow / 40 >= 0.80
         @test_throws ArgumentError test_ng_perron(y_np; lags=:bogus)
         @test_throws ArgumentError test_ng_perron(y_np; lags=-1)
+
+        # #1182: _ng_perron_pvalues tuple anchoring, left-tail parity & strict monotonicity
+        M = MacroEconometricModels
+        for reg in (:constant, :trend)
+            cvs = Dict(k => Dict(lv => Float64(v) for (lv, v) in d)
+                       for (k, d) in M.NGPERRON_CRITICAL_VALUES[reg])
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                r_at = NgPerronResult(cvs[:MZa][lvl], cvs[:MZt][lvl], cvs[:MSB][lvl], cvs[:MPT][lvl], reg, cvs, 150)
+                ps_at = M._ng_perron_pvalues(r_at)
+                @test ps_at isa NTuple{4,Float64}
+                for p in ps_at
+                    @test isapprox(p, alpha; atol=1e-12)
+                end
+                eps_step = (1e-3, 1e-3, 1e-4, 1e-3)
+                r_lo = NgPerronResult(cvs[:MZa][lvl] - eps_step[1], cvs[:MZt][lvl] - eps_step[2],
+                                      cvs[:MSB][lvl] - eps_step[3], cvs[:MPT][lvl] - eps_step[4], reg, cvs, 150)
+                r_hi = NgPerronResult(cvs[:MZa][lvl] + eps_step[1], cvs[:MZt][lvl] + eps_step[2],
+                                      cvs[:MSB][lvl] + eps_step[3], cvs[:MPT][lvl] + eps_step[4], reg, cvs, 150)
+                ps_lo = M._ng_perron_pvalues(r_lo)
+                ps_hi = M._ng_perron_pvalues(r_hi)
+                for j in 1:4
+                    @test ps_lo[j] < alpha < ps_hi[j]
+                end
+            end
+            # Monotone increasing across grid for all 4 left-tailed stats (including MSB, MPT)
+            grid_mza = collect(-30.0:3.0:-1.0)
+            grid_mzt = collect(-5.0:0.5:-0.5)
+            grid_msb = collect(0.05:0.05:0.50)
+            grid_mpt = collect(0.5:1.0:9.5)
+            pmat = [collect(M._ng_perron_pvalues(
+                        NgPerronResult(grid_mza[i], grid_mzt[i], grid_msb[i], grid_mpt[i], reg, cvs, 150)))
+                    for i in eachindex(grid_mza)]
+            for j in 1:4
+                col = [pmat[i][j] for i in eachindex(pmat)]
+                @test all(x -> 0.0 < x < 1.0, col)
+                @test all(diff(col) .> 0.0)
+            end
+        end
     end
 
     # ==========================================================================

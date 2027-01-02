@@ -816,7 +816,7 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
         _qfm_pan_vcov_boot(Y_mat, W_arr, r_sel, tau_T, slope, beta, F_hat,
                            n_boot, max_iter, tol_T, threaded, rng_use)
     end
-    stderr = sqrt.(max.(diag(vcov_mat), zero(T)))
+    stderr = _safe_diag_se(vcov_mat)
 
     converged || _warn_nonconvergence(
         "estimate_panel_qfm", iters, max_iter; metric=obj)
@@ -992,24 +992,41 @@ end
 # Tables.jl Source Interface (DataFrame(m) & CSV export)
 # =============================================================================
 
-function _qfm_pan_coef_nt(m::QuantileFactorPanelModel; level::Real=DEFAULT_CI_MICRO)
+function _qfm_pan_coef_nt(m::QuantileFactorPanelModel; level::Real=default_ci_level(m))
     lv = _validate_conf_level(level)
     est = Float64.(m.beta)
     s = Float64.(m.stderr)
-    stat = est ./ s
     dof_r = StatsAPI.dof_residual(m)
     a = 1.0 - lv
     td = Distributions.TDist(dof_r)
     zc = Distributions.quantile(td, 1 - a / 2)
-    pval = Float64[2 * (1 - Distributions.cdf(td, abs(z))) for z in stat]
+    n = length(est)
+    stat = Vector{Float64}(undef, n)
+    pval = Vector{Float64}(undef, n)
+    ci_lo = Vector{Float64}(undef, n)
+    ci_hi = Vector{Float64}(undef, n)
+    @inbounds for i in 1:n
+        if !isfinite(s[i]) || s[i] <= 0.0 || !isfinite(est[i])
+            stat[i] = NaN
+            pval[i] = NaN
+            ci_lo[i] = NaN
+            ci_hi[i] = NaN
+        else
+            z = est[i] / s[i]
+            stat[i] = z
+            pval[i] = 2 * (1 - Distributions.cdf(td, abs(z)))
+            ci_lo[i] = est[i] - zc * s[i]
+            ci_hi[i] = est[i] + zc * s[i]
+        end
+    end
     return (
         term=String.(m.varnames),
         estimate=est,
         std_error=s,
         stat=stat,
         p_value=pval,
-        ci_lower=est .- zc .* s,
-        ci_upper=est .+ zc .* s,
+        ci_lower=ci_lo,
+        ci_upper=ci_hi,
     )
 end
 
@@ -1044,20 +1061,23 @@ function Base.show(io::IO, m::QuantileFactorPanelModel{T}) where {T}
     m.converged || _show_note(
         io, "WARNING: Panel quantile factor optimization did not converge within $(m.iterations) iterations.")
     tbl_title = m.slope === :heterogeneous ? "Mean Group Slope Estimates" : "Slope Estimates"
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, tbl_title, m.varnames, m.beta, m.stderr;
-                dist=:t, dof_r=StatsAPI.dof_residual(m))
+                dist=:t, dof_r=StatsAPI.dof_residual(m), level=lv)
     _sig_legend(io)
     _manifest_footer(io, m.manifest)
     return nothing
 end
 
 """
-    report(m::QuantileFactorPanelModel; repro=false)
+    report(m::QuantileFactorPanelModel; conf_level=default_ci_level(m), repro=false)
 
 Print a specification and coefficient summary table for a panel quantile
 regression with interactive quantile factor effects ([`QuantileFactorPanelModel`](@ref)).
-Pass `repro=true` to include the reproducibility manifest footer.
+Pass `conf_level` to control the displayed confidence interval level and `repro=true`
+to include the reproducibility manifest footer.
 """
-report(m::QuantileFactorPanelModel; repro::Bool=false) = report(stdout, m; repro=repro)
-report(io::IO, m::QuantileFactorPanelModel; repro::Bool=false) =
-    (show(IOContext(io, :repro => repro), m); nothing)
+report(m::QuantileFactorPanelModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)
+report(io::IO, m::QuantileFactorPanelModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), m); nothing)

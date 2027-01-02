@@ -2307,7 +2307,7 @@ function pool_mi(models::AbstractVector;
     factor = 1.0 + 1.0 / M
     V_raw = W_bar .+ factor .* B
     V_total = 0.5 .* (V_raw .+ V_raw')
-    se = sqrt.(max.(diag(V_total), 0.0))
+    se = _safe_diag_se(V_total)
 
     t_stats = Vector{Float64}(undef, K)
     dof_mi = Vector{Float64}(undef, K)
@@ -2616,7 +2616,11 @@ function Base.show(io::IO, m::MIPooledModel)
               ", K=", length(m.beta), ", method=:", m.method, ")")
         return
     end
-    pct = _ci_pct(m.conf_level)
+    lv = _validate_conf_level(get(io, :conf_level, m.conf_level))
+    pct = _ci_pct(lv)
+    ci_mat = isapprox(lv, Float64(m.conf_level); atol=1e-12) ?
+        hcat(m.ci_lower, m.ci_upper) :
+        StatsAPI.confint(m; level=lv)
     dof_str = isfinite(m.dof_complete) ? _fmt(m.dof_complete; digits=1) : "Inf"
     spec = Any[
         "Model type"        m.model_type;
@@ -2638,8 +2642,8 @@ function Base.show(io::IO, m::MIPooledModel)
         data[j, 3] = _fmt(m.se[j])
         data[j, 4] = isempty(stars) ? _fmt(m.t_stats[j]) : "$(_fmt(m.t_stats[j])) $stars"
         data[j, 5] = _format_pvalue(m.pvalues[j])
-        data[j, 6] = _fmt(m.ci_lower[j])
-        data[j, 7] = _fmt(m.ci_upper[j])
+        data[j, 6] = _fmt(ci_mat[j, 1])
+        data[j, 7] = _fmt(ci_mat[j, 2])
         data[j, 8] = isfinite(m.dof_mi[j]) ? _fmt(m.dof_mi[j]; digits=1) : "Inf"
         data[j, 9] = _fmt(m.riv[j])
         data[j, 10] = _fmt(m.fmi[j])
@@ -2654,8 +2658,12 @@ function Base.show(io::IO, m::MIPooledModel)
 end
 Base.show(io::IO, ::MIME"text/plain", m::MIPooledModel) = show(io, m)
 
-report(m::MIPooledModel) = report(stdout, m)
-report(io::IO, m::MIPooledModel) = _report_via_show(io, m)
+report(m::MIPooledModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+function report(io::IO, m::MIPooledModel; conf_level::Real=default_ci_level(m))
+    show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m)
+    return nothing
+end
 
 # --- Display & report(): MIWaldTestResult ---
 

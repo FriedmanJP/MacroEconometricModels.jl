@@ -202,33 +202,179 @@ estimate_lp_iv(Y::AbstractMatrix, shock_var::Int, instruments::AbstractMatrix,
                horizon::Int; kwargs...) =
     estimate_lp_iv(Float64.(Y), shock_var, Float64.(instruments), horizon; kwargs...)
 
-"""
-    test_weak_instruments(model::LPIVModel{T}; threshold::Real=10.0) -> NamedTuple
-    test_weak_instruments(F_stats::Vector{T}; threshold::Real=10.0) -> NamedTuple
+const _SY_BIAS_LEVELS = (0.05 => 5, 0.10 => 10, 0.20 => 20, 0.30 => 30)
+const _SY_SIZE_LEVELS = (0.10 => 10, 0.15 => 15, 0.20 => 20, 0.25 => 25)
 
-Diagnose instrument relevance across LP-IV horizons using the Stock–Yogo first-stage F-statistic threshold.
+function _sy_level_key(val::Real, levels::Tuple, name::String)
+    fv = Float64(val)
+    for (p, k) in levels
+        isapprox(fv, p; atol=1e-12) && return k
+    end
+    allowed = Tuple(first(pair) for pair in levels)
+    throw(ArgumentError("$name must be one of $allowed, got $val"))
+end
+
+function _lp_iv_effective_f_and_cv(model::LPIVModel{T}) where {T<:AbstractFloat}
+    H = model.horizon
+    q = n_instruments(model)
+    eff_F = Vector{T}(undef, H + 1)
+    mop_cv = Vector{T}(undef, H + 1)
+    for h in 0:H
+        _, endog, Z, W = _lp_iv_horizon_pieces(model, h)
+        Zt = _partial_out(Z, W)
+        xt = _partial_out(endog, W)
+        ZtZ = Matrix{T}(Zt' * Zt)
+        pi_hat = robust_inv(Symmetric(ZtZ)) * (Zt' * xt)
+        resid = xt .- Zt * pi_hat
+        bw = optimal_bandwidth_andrews(resid)
+        V_pi = Matrix{T}(newey_west(Matrix{T}(Zt), resid; bandwidth=bw))
+        signal = dot(xt, Zt * pi_hat)
+        noise = tr(V_pi * ZtZ)
+        eff_F[h + 1] = noise > zero(T) ? T(signal / noise) : T(NaN)
+
+        eig_Q = eigen(Symmetric(ZtZ))
+        sqrt_Q = eig_Q.vectors * Diagonal(sqrt.(max.(eig_Q.values, zero(T)))) * eig_Q.vectors'
+        W_tilde = sqrt_Q * V_pi * sqrt_Q
+        W_sym = (W_tilde + W_tilde') / T(2)
+        k_eff = _mop_effective_df(W_sym, q; tau=0.10)
+        mop_cv[h + 1] = T(_mop_simplified_cv(k_eff; tau=0.10, alpha=0.05))
+    end
+    return eff_F, mop_cv
+end
+
+"""
+    test_weak_instruments(model::LPIVModel{T}; threshold=nothing, cv_type=nothing, max_bias::Real=0.10, max_size::Real=0.10) -> NamedTuple
+    test_weak_instruments(F_stats::Vector{T}; threshold::Real=10.0, n_endog::Int=1, n_instruments::Int=1, cv_type::Symbol=:staiger_stock, max_bias::Real=0.10, max_size::Real=0.10) -> NamedTuple
+
+Diagnose instrument relevance across LP-IV horizons using Stock and Yogo (2005)
+weak-instrument critical values, Montiel Olea and Pflueger (2013) HAC-robust effective
+first-stage `F` diagnostics, or the Staiger and Stock (1997) `F = 10` rule of thumb.
+
+- `:staiger_stock` compares `F_stats` against the fixed `threshold` heuristic (`10.0` by
+  default; Staiger and Stock 1997).
+- `:stock_yogo_size` (default for `LPIVModel`) compares `F_stats` against Stock and Yogo
+  (2005, Table 5.2) critical values for maximal size distortion of a nominal 5% 2SLS Wald
+  test under conditionally homoskedastic, serially uncorrelated errors. Falls back to
+  `threshold` (`cv_source = :staiger_stock`) outside the tabulated range.
+- `:stock_yogo_bias` compares `F_stats` against Stock and Yogo (2005, Table 5.1) critical
+  values for maximal 2SLS relative bias (defined for `n_instruments >= n_endog + 2`, up to
+  `n_instruments = 30`). Falls back to `threshold` (`cv_source = :staiger_stock`) when
+  undefined.
+- `:mop_effective` compares each horizon's heteroskedasticity- and autocorrelation-robust
+  effective first-stage `F` (Montiel Olea and Pflueger 2013) against its simplified 10%
+  worst-case Nagar-bias critical value computed from the effective degrees of freedom
+  ``K_{\\text{eff}}``. When `n_instruments == 1`, `effective_F` equals the robust
+  Kleibergen–Paap / Wald first-stage `F`.
 
 # Arguments
 - `model::LPIVModel{T}`: Estimated LP-IV model (or a vector of horizon first-stage `F_stats`).
 
 # Keyword Arguments
-- `threshold::Real=10.0`: Minimum acceptable first-stage F-statistic.
+- `threshold::Union{Nothing,Real}=nothing`: Fallback or Staiger–Stock rule-of-thumb F-statistic threshold (defaults to `10.0` when `cv_type` is specified or on the vector method). On `LPIVModel`, supplying `threshold` without `cv_type` selects `:staiger_stock` so the explicit threshold is always honored.
+- `cv_type::Union{Nothing,Symbol}=nothing`: Critical-value rule — `:staiger_stock`, `:stock_yogo_size`,
+  `:stock_yogo_bias`, or `:mop_effective` (defaults to `:stock_yogo_size` on `LPIVModel` when
+  `threshold === nothing`, `:staiger_stock` when `threshold` is given alone, and `:staiger_stock`
+  on raw `F_stats` vectors).
+- `max_bias::Real=0.10`: Maximal 2SLS relative bias for `:stock_yogo_bias`
+  (`0.05`, `0.10`, `0.20`, or `0.30`).
+- `max_size::Real=0.10`: Maximal 5% Wald size distortion for `:stock_yogo_size`
+  (`0.10`, `0.15`, `0.20`, or `0.25`).
+- `n_endog::Int=1`: Number of endogenous regressors (vector method only).
+- `n_instruments::Int=1`: Number of excluded instruments (vector method only).
 
 # Returns
-- `NamedTuple`: `(F_stats, weak_horizons, min_F, passes_threshold, threshold)` summarizing weak-instrument horizons.
+`NamedTuple` with fields `(F_stats, weak_horizons, min_F, passes_threshold, threshold,
+stock_yogo_bias_cv, stock_yogo_size_cv, effective_F, mop_cv_10pct, cv_source)`.
+
+# References
+- Montiel Olea, J. L., and Pflueger, C. (2013). "A Robust Test for Weak Instruments."
+  *Journal of Business & Economic Statistics* 31 (3): 358–369.
+- Staiger, D., and Stock, J. H. (1997). "Instrumental Variables Regression with Weak
+  Instruments." *Econometrica* 65 (3): 557–586.
+- Stock, J. H., and Yogo, M. (2005). "Testing for Weak Instruments in Linear IV
+  Regression." In *Identification and Inference for Econometric Models: Essays in Honor
+  of Thomas Rothenberg*, 80–108. Cambridge University Press.
 """
-function test_weak_instruments(model::LPIVModel{T}; threshold::Real=10.0) where {T<:AbstractFloat}
-    th = T(threshold)
+function test_weak_instruments(model::LPIVModel{T};
+                               threshold::Union{Nothing,Real}=nothing,
+                               cv_type::Union{Nothing,Symbol}=nothing,
+                               max_bias::Real=0.10,
+                               max_size::Real=0.10) where {T<:AbstractFloat}
+    eff_cv_type = cv_type === nothing ? (threshold === nothing ? :stock_yogo_size : :staiger_stock) : cv_type
+    fallback_th = threshold === nothing ? T(10.0) : T(threshold)
+    validate_option(eff_cv_type, "cv_type", (:staiger_stock, :stock_yogo_size, :stock_yogo_bias, :mop_effective))
+    bias_key = _sy_level_key(max_bias, _SY_BIAS_LEVELS, "max_bias")
+    size_key = _sy_level_key(max_size, _SY_SIZE_LEVELS, "max_size")
+
     F_stats = model.first_stage_F
-    weak_horizons = findall(F_stats .< th)
+    n_inst = n_instruments(model)
+    sy_bias = _stock_yogo_bias_cv(1, n_inst, T)
+    sy_size = _stock_yogo_size_cv(1, n_inst, T)
+    eff_F, mop_cv = _lp_iv_effective_f_and_cv(model)
+
+    if eff_cv_type === :mop_effective
+        weak_horizons = findall(i -> !isfinite(eff_F[i]) || eff_F[i] < mop_cv[i], eachindex(eff_F))
+        th = maximum(mop_cv)
+        cv_src = :mop_effective
+    elseif eff_cv_type === :stock_yogo_size && sy_size !== nothing
+        th = sy_size[size_key]
+        weak_horizons = findall(f -> !isfinite(f) || f < th, F_stats)
+        cv_src = :stock_yogo_size
+    elseif eff_cv_type === :stock_yogo_bias && sy_bias !== nothing
+        th = sy_bias[bias_key]
+        weak_horizons = findall(f -> !isfinite(f) || f < th, F_stats)
+        cv_src = :stock_yogo_bias
+    else
+        th = fallback_th
+        weak_horizons = findall(f -> !isfinite(f) || f < th, F_stats)
+        cv_src = :staiger_stock
+    end
+
     (F_stats=F_stats, weak_horizons=weak_horizons, min_F=minimum(F_stats),
-     passes_threshold=isempty(weak_horizons), threshold=th)
+     passes_threshold=isempty(weak_horizons), threshold=th,
+     stock_yogo_bias_cv=sy_bias, stock_yogo_size_cv=sy_size,
+     effective_F=eff_F, mop_cv_10pct=mop_cv, cv_source=cv_src)
 end
 
-function test_weak_instruments(F_stats::Vector{T}; threshold::Real=10.0) where {T<:AbstractFloat}
-    th = T(threshold)
-    (F_stats=F_stats, weak_horizons=findall(F_stats .< th),
-     min_F=minimum(F_stats), passes_threshold=all(F_stats .>= th), threshold=th)
+function test_weak_instruments(F_stats::Vector{T};
+                               threshold::Real=10.0,
+                               n_endog::Int=1,
+                               n_instruments::Int=1,
+                               cv_type::Symbol=:staiger_stock,
+                               max_bias::Real=0.10,
+                               max_size::Real=0.10) where {T<:AbstractFloat}
+    isempty(F_stats) && throw(ArgumentError("F_stats must be non-empty"))
+    validate_option(cv_type, "cv_type", (:staiger_stock, :stock_yogo_size, :stock_yogo_bias, :mop_effective))
+    n_endog >= 1 || throw(ArgumentError("n_endog must be >= 1, got $n_endog"))
+    n_instruments >= 1 || throw(ArgumentError("n_instruments must be >= 1, got $n_instruments"))
+    bias_key = _sy_level_key(max_bias, _SY_BIAS_LEVELS, "max_bias")
+    size_key = _sy_level_key(max_size, _SY_SIZE_LEVELS, "max_size")
+
+    sy_bias = _stock_yogo_bias_cv(n_endog, n_instruments, T)
+    sy_size = _stock_yogo_size_cv(n_endog, n_instruments, T)
+    mop_cv_val = n_endog == 1 ? T(_mop_simplified_cv(Float64(n_instruments); tau=0.10, alpha=0.05)) : nothing
+
+    if cv_type === :mop_effective
+        mop_cv_val === nothing && throw(ArgumentError(
+            "cv_type=:mop_effective is only defined for n_endog == 1, got n_endog=$n_endog"))
+        th = mop_cv_val
+        cv_src = :mop_effective
+    elseif cv_type === :stock_yogo_size && sy_size !== nothing
+        th = sy_size[size_key]
+        cv_src = :stock_yogo_size
+    elseif cv_type === :stock_yogo_bias && sy_bias !== nothing
+        th = sy_bias[bias_key]
+        cv_src = :stock_yogo_bias
+    else
+        th = T(threshold)
+        cv_src = :staiger_stock
+    end
+
+    weak_horizons = findall(f -> !isfinite(f) || f < th, F_stats)
+    (F_stats=F_stats, weak_horizons=weak_horizons,
+     min_F=minimum(F_stats), passes_threshold=isempty(weak_horizons), threshold=th,
+     stock_yogo_bias_cv=sy_bias, stock_yogo_size_cv=sy_size,
+     effective_F=nothing, mop_cv_10pct=mop_cv_val, cv_source=cv_src)
 end
 
 """

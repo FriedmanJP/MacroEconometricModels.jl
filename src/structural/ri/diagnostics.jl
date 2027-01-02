@@ -872,7 +872,7 @@ function estimate_ri(
 
         D_jac = Diagonal(vcat(val_hat, ones(TW, p)))
         vcov_nat = _symmetrize(D_jac * V_u * D_jac)
-        se_nat = sqrt.(max.(diag(vcov_nat), zero(TW)))
+        se_nat = _safe_diag_se(vcov_nat)
         params_hat = vcat(val_hat, extra_hat)
 
         ll_fi = _riest_fire_null_loglik(
@@ -912,7 +912,7 @@ function estimate_ri(
 
         params_mean = vec(mean(draws_nat; dims=1))
         vcov_post = n_draws > 1 ? _symmetrize(cov(draws_nat)) : zeros(TW, k, k)
-        se_post = sqrt.(max.(diag(vcov_post), zero(TW)))
+        se_post = _safe_diag_se(vcov_post)
 
         val_hat = params_mean[1]
         extra_hat = p > 0 ? params_mean[2:end] : TW[]

@@ -142,7 +142,7 @@ StatsAPI.islinear(::SVModel) = false
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::SVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
+function Base.show(io::IO, m::SVModel{T}; conf_level::Real=get(io, :conf_level, default_ci_level(m))) where {T}
     lv = _validate_conf_level(conf_level)
     q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
 

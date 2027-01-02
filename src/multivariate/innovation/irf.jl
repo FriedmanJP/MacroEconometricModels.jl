@@ -220,6 +220,7 @@ function irf(model::VARModel{T}, horizon::Int;
     # reproduced bit-for-bit (the per-replication sub-seeding is thread-invariant).
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
+    validate_option(ci_method, "ci_method", (:none, :bootstrap, :theoretical))
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
     _validate_compute_Q_kwargs(method, kwargs; caller="irf", include_common=true)
@@ -781,7 +782,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
             return sim_irfs, T(count(relabeled)) / T(reps)
         end
     end
-    zeros(T, reps, horizon, n, n), zero(T)
+    throw(ArgumentError(
+        "Unsupported simulation ci_type :$ci_type; expected :bootstrap or :theoretical."))
 end
 
 """Simulate VAR data from initial conditions and innovations."""

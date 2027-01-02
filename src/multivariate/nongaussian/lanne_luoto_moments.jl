@@ -359,7 +359,8 @@ function Base.show(io::IO, r::LanneLuotoGMMResult{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
-    _show_B0_ses(io, r.B0, r.se_B0)
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(r)))
+    _show_B0_ses(io, r.B0, r.se_B0; level=lv)
     if r.form === :a_model
         _matrix_table(io, r.A0, "Contemporaneous Matrix A₀ (unit diagonal)";
             row_labels=r.varnames, col_labels=r.shock_names)
@@ -379,8 +380,14 @@ function Base.show(io::IO, r::LanneLuotoGMMResult{T}) where {T}
     _manifest_footer(io, r.manifest)
 end
 
-report(io::IO, r::LanneLuotoGMMResult; repro::Bool=false) = show(IOContext(io, :repro => repro), r)
-report(r::LanneLuotoGMMResult; repro::Bool=false) = report(stdout, r; repro=repro)
+function report(io::IO, r::LanneLuotoGMMResult;
+                conf_level::Real=default_ci_level(r), repro::Bool=false)
+    lv = _validate_conf_level(conf_level)
+    show(IOContext(io, :repro => repro, :conf_level => lv), r)
+    return nothing
+end
+report(r::LanneLuotoGMMResult; conf_level::Real=default_ci_level(r), repro::Bool=false) =
+    report(stdout, r; conf_level=conf_level, repro=repro)
 
 # =============================================================================
 # Internal Pair, Normalization & Indexing Helpers (_llgmm_*)

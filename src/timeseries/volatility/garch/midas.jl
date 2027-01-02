@@ -464,15 +464,16 @@ function _show_garch_midas(io::IO, m::GARCHMIDASModel{T}) where {T}
         (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     # short-run block: μ, α, β
     sr_names = String["μ (mean)", "α (ARCH)", "β (GARCH)"]
     sr_vals = T[m.mu, m.alpha, m.beta]
     _coef_table(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m))",
-                sr_names, sr_vals, se[1:3]; dist=:z, level=DEFAULT_CI_MACRO)
+                sr_names, sr_vals, se[1:3]; dist=:z, level=lv)
     # long-run / MIDAS block: m, θ, w
     lr_names = String["m (LR const)", "θ (MIDAS)", "w (Beta shape)"]
     lr_vals = T[m.m_const, m.theta, m.w]
-    _coef_table(io, "Long-run (MIDAS) parameters", lr_names, lr_vals, se[4:6]; dist=:z, level=DEFAULT_CI_MACRO)
+    _coef_table(io, "Long-run (MIDAS) parameters", lr_names, lr_vals, se[4:6]; dist=:z, level=lv)
 
     fit_data = Any[
         "HF observations"  length(m.y);

@@ -1033,11 +1033,12 @@ function Base.show(io::IO, m::SVARModel{T}) where {T}
     if !isempty(names)
         coefs = _ab_pack(m.A, m.B, m.pattern)
         ses = if m.vcov !== nothing
-            sqrt.(max.(diag(m.vcov), zero(T)))
+            _safe_diag_se(m.vcov)
         else
             fill(T(NaN), length(coefs))
         end
-        _coef_table(io, "Free elements", names, coefs, ses; level=DEFAULT_CI_MACRO)
+        lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
+        _coef_table(io, "Free elements", names, coefs, ses; level=lv)
         _sig_legend(io)
     end
     _matrix_table(io, m.A, "A"; row_labels=m.varnames, col_labels=m.varnames)

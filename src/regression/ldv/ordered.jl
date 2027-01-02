@@ -821,7 +821,7 @@ for MT in (:OrderedLogitModel, :OrderedProbitModel)
         StatsAPI.fitted(m::$MT) = m.fitted
 
         function StatsAPI.stderror(m::$MT{T}) where {T}
-            sqrt.(max.(diag(m.vcov_mat), zero(T)))
+            _safe_diag_se(m.vcov_mat)
         end
 
         function StatsAPI.confint(m::$MT{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -1140,7 +1140,7 @@ function _ordered_marginal_effects(m, F_cdf::Function, F_pdf::Function,
     V = m.vcov_mat
     se = if size(V, 1) >= n_theta
         V_ame = G * V[1:n_theta, 1:n_theta] * G'
-        reshape(sqrt.(max.(diag(V_ame), zero(T_type))), K, J)
+        reshape(_safe_diag_se(V_ame), K, J)
     else
         fill(T_type(NaN), K, J)
     end

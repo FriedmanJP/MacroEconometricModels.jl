@@ -277,7 +277,7 @@ function _xtcointreg_group(unit_models::Vector{CointRegModel{T}}, method::Symbol
         V_hom
     end
     vcov = Matrix{T}((vcov .+ vcov') ./ T(2))
-    se = sqrt.(max.(diag(vcov), zero(T)))
+    se = _safe_diag_se(vcov)
     tstats = T[se[j] > zero(T) ? coef[j] / se[j] : zero(T) for j in eachindex(coef)]
     pvalues = T(2) .* ccdf.(Normal(), abs.(tstats))
 
@@ -354,7 +354,7 @@ function _xtcointreg_pooled_fmols(units::Vector{Tuple{Vector{T},Matrix{T}}},
     Ainv = Matrix{T}(robust_inv(Symmetric(A)))
     coef = Ainv * b
     vcov = Ainv                                    # Var(β̂) = (Σ wᵢ S_xx,i)⁻¹
-    se = sqrt.(max.(diag(vcov), zero(T)))
+    se = _safe_diag_se(vcov)
     tstats = coef ./ se
     pvalues = T(2) .* ccdf.(Normal(), abs.(tstats))
     varnames = _cointreg_xnames_named(xnames, k)
@@ -453,7 +453,7 @@ function _xtcointreg_pooled_dols(units::Vector{Tuple{Vector{T},Matrix{T}}},
     end
     vcov = Matrix{T}(Ainv * B * Ainv)
     vcov = Matrix{T}((vcov .+ vcov') ./ T(2))
-    se = sqrt.(max.(diag(vcov), zero(T)))
+    se = _safe_diag_se(vcov)
     tstats = coef ./ se
     pvalues = T(2) .* ccdf.(Normal(), abs.(tstats))
     varnames = _cointreg_xnames_named(xnames, k)

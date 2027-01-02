@@ -23,7 +23,7 @@ end
 
 @inline function _diag_se(V, k::Int)
     if V isa AbstractMatrix && size(V, 1) >= k && size(V, 2) >= k
-        return Float64[sqrt(max(Float64(V[i, i]), 0.0)) for i in 1:k]
+        return Float64.(_safe_diag_se(@view V[1:k, 1:k]))
     end
     return fill(NaN, k)
 end
@@ -343,7 +343,7 @@ end
 
 function _coef_nt(m::RobustRegModel; level::Real=default_ci_level(m))
     k = length(m.beta)
-    dof_r = max(length(m.y) - k, 1)
+    dof_r = max(StatsAPI.dof_residual(m), 1)
     return _coef_nt_simple(_safe_labels(m.varnames, k, "x"), m.beta,
                            _diag_se(m.vcov_mat, k), :t, dof_r; level=level)
 end
@@ -424,9 +424,10 @@ end
 
 function _coef_nt(m::ARDLModel; level::Real=default_ci_level(m))
     k = length(m.coef)
-    dof_r = max(m.n - k, 1)
+    dof_r = max(StatsAPI.dof_residual(m), 1)
+    om = _resolve_omitted_mask(m.omitted, k)
     return _coef_nt_simple(_safe_labels(m.coefnames, k, "x"), m.coef,
-                           _diag_se(m.vcov, k), :t, dof_r; level=level)
+                           _diag_se(m.vcov, k), :t, dof_r; level=level, omitted=om)
 end
 
 _coef_nt(m::NARDLModel; level::Real=default_ci_level(m)) = _coef_nt(m.ardl; level=level)
@@ -1423,12 +1424,21 @@ end
 
 function _coef_nt(r::OddsRatio)
     k = length(r.or)
+    or_v = Float64.(r.or)
+    s_raw = Float64.(r.se)
+    lo_raw = Float64.(r.ci_lower)
+    hi_raw = Float64.(r.ci_upper)
+    degen = Bool[!isfinite(or_v[i]) || or_v[i] <= 0.0 ||
+                 !isfinite(s_raw[i]) || s_raw[i] <= 0.0 for i in 1:k]
+    s = Float64[degen[i] ? NaN : s_raw[i] for i in 1:k]
+    lo = Float64[degen[i] ? NaN : lo_raw[i] for i in 1:k]
+    hi = Float64[degen[i] ? NaN : hi_raw[i] for i in 1:k]
     return (
         term=_safe_labels(r.varnames, k, "x"),
-        ratio=Float64.(r.or),
-        std_error=Float64.(r.se),
-        ci_lower=Float64.(r.ci_lower),
-        ci_upper=Float64.(r.ci_upper),
+        ratio=or_v,
+        std_error=s,
+        ci_lower=lo,
+        ci_upper=hi,
         conf_level=fill(Float64(r.conf_level), k),
         label=fill(r.ratio_label, k),
     )

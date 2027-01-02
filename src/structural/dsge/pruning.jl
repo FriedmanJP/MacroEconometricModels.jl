@@ -120,7 +120,7 @@ For `irf_type=:girf`, computes Generalized IRFs via Monte Carlo simulation.
 - `sss_method::Symbol=:pruned`: stochastic steady-state fixed-point method (`:pruned` or `:fixed_point`).
 - `n_draws::Int=500`: number of Monte Carlo draws for `:girf`.
 - `shock_size::Real=1.0`: size of the impulse (in standard deviations).
-- `ci_method::Symbol=:none`: confidence interval method.
+- `ci_method::Symbol=:none`: confidence interval option (only `:none` is supported for perturbation IRFs; other values throw `ArgumentError`).
 """
 function irf(sol::PerturbationSolution{T}, horizon::Int;
              irf_type::Symbol=:analytical, from::Symbol=:deterministic_ss,
@@ -133,6 +133,7 @@ function irf(sol::PerturbationSolution{T}, horizon::Int;
         throw(ArgumentError("irf_type must be :analytical, :stochastic_ss, or :girf; got :$irf_type"))
     from in (:deterministic_ss, :stochastic_ss) ||
         throw(ArgumentError("from must be :deterministic_ss or :stochastic_ss; got :$from"))
+    validate_option(ci_method, "ci_method", (:none,))
 
     if from === :stochastic_ss || irf_type === :stochastic_ss
         return _sss_irf(sol, horizon; shock_size=T(shock_size),

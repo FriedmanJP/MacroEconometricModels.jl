@@ -94,35 +94,47 @@ end
 function _ardl_ols(Xd::Matrix{T}, yeff::Vector{T};
                    keep_mask::Union{Nothing,AbstractVector{Bool}}=nothing) where {T<:AbstractFloat}
     n, K = size(Xd)
-    if keep_mask === nothing || all(keep_mask)
-        XtX = Symmetric(Xd' * Xd)
-        XtXinv = Matrix{T}(robust_inv(XtX))
-        coef = XtXinv * (Xd' * yeff)
-        fitted = Xd * coef
-        resid = yeff .- fitted
-        ssr = sum(abs2, resid)
-        dof = max(n - K, 1)
-        sigma2 = ssr / dof
-        vcov = sigma2 .* XtXinv
-        return (coef, vcov, resid, fitted, ssr, sigma2)
+    keep_idx = keep_mask === nothing ? nothing : findall(keep_mask)
+    full_cols = keep_idx === nothing || length(keep_idx) == K
+    X_red = full_cols ? Xd : Xd[:, keep_idx]
+    k_eff = size(X_red, 2)
+    col_norms = T[norm(@view X_red[:, j]) for j in 1:k_eff]
+    inv_scales = T[cn > zero(T) ? one(T) / cn : zero(T) for cn in col_norms]
+    X_eq = copy(X_red)
+    for j in 1:k_eff
+        @views X_eq[:, j] .*= inv_scales[j]
     end
-    keep_idx = findall(keep_mask)
-    k_eff = length(keep_idx)
-    X_red = Xd[:, keep_idx]
-    XtX = Symmetric(X_red' * X_red)
-    XtXinv_red = Matrix{T}(robust_inv(XtX))
-    coef_red = XtXinv_red * (X_red' * yeff)
+    F_qr = qr(X_eq, ColumnNorm())
+    R = F_qr.R
+    r_diag = (k_eff > 0 && size(R, 1) >= k_eff) ? abs.(diag(R)) : T[]
+    r_max = isempty(r_diag) ? zero(T) : maximum(r_diag)
+    r_min = isempty(r_diag) ? zero(T) : minimum(r_diag)
+    tol_rank = eps(T) * max(n, k_eff) * r_max
+    if k_eff > 0 && n >= k_eff && r_min > tol_rank
+        coef_red = (F_qr \ yeff) .* inv_scales
+        R_inv = UpperTriangular(R) \ Matrix{T}(I, k_eff, k_eff)
+        XtXinv_eq = Matrix{T}(undef, k_eff, k_eff)
+        XtXinv_eq[F_qr.p, F_qr.p] = R_inv * R_inv'
+        XtXinv_red = (inv_scales .* XtXinv_eq) .* transpose(inv_scales)
+        XtXinv_red = Matrix{T}((XtXinv_red .+ XtXinv_red') ./ T(2))
+    else
+        XtXinv_red = Matrix{T}(robust_inv(Symmetric(X_red' * X_red); silent=true))
+        coef_red = XtXinv_red * (X_red' * yeff)
+    end
     fitted = X_red * coef_red
     resid = yeff .- fitted
     ssr = sum(abs2, resid)
     dof = max(n - k_eff, 1)
     sigma2 = ssr / dof
     vcov_red = sigma2 .* XtXinv_red
+    if full_cols
+        return (coef_red, vcov_red, resid, fitted, ssr, sigma2)
+    end
     coef = zeros(T, K)
     coef[keep_idx] .= coef_red
     vcov = zeros(T, K, K)
     vcov[keep_idx, keep_idx] .= vcov_red
-    (coef, vcov, resid, fitted, ssr, sigma2)
+    return (coef, vcov, resid, fitted, ssr, sigma2)
 end
 
 """Gaussian log-likelihood, AIC, BIC for `ssr` with `K` parameters over `n` obs."""
@@ -402,7 +414,7 @@ StatsAPI.loglikelihood(m::ARDLModel) = m.loglik
 StatsAPI.aic(m::ARDLModel) = m.aic
 StatsAPI.bic(m::ARDLModel) = m.bic
 StatsAPI.islinear(::ARDLModel) = true
-StatsAPI.stderror(m::ARDLModel) = sqrt.(diag(m.vcov))
+StatsAPI.stderror(m::ARDLModel) = _safe_diag_se(m.vcov)
 
 # =============================================================================
 # Display
@@ -444,13 +456,14 @@ function Base.show(io::IO, m::ARDLModel{T}) where {T}
     ]
     _estimation_header(io, "ARDL($(m.p); $(qstr)) Model", left, right)
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Coefficients (levels form)", m.coefnames, m.coef, stderror(m);
-                dist=:t, dof_r=max(dof_residual(m), 1), level=DEFAULT_CI_MACRO,
+                dist=:t, dof_r=max(dof_residual(m), 1), level=lv,
                 omitted_rows=isempty(m.omitted) ? nothing : findall(m.omitted))
 
     lr = long_run(m)
     _coef_table(io, "Long-run coefficients", lr.varnames, lr.theta, lr.se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
 
     ecm = ecm_form(m)
     ecm_data = Any[
@@ -465,11 +478,13 @@ function Base.show(io::IO, m::ARDLModel{T}) where {T}
 end
 
 """
-    report(m::ARDLModel)
+    report(m::ARDLModel; conf_level=default_ci_level(m))
 
 Print the ARDL specification, the levels-form coefficient table, the long-run
 coefficients with delta-method standard errors, and the error-correction summary
 (speed of adjustment α).
 """
-report(m::ARDLModel) = show(stdout, m)
-report(io::IO, m::ARDLModel) = show(io, m)
+report(m::ARDLModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::ARDLModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)

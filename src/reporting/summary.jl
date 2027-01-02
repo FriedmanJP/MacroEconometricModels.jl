@@ -156,6 +156,10 @@ point_estimate(r::DIDResult) = r.att
 has_uncertainty(::DIDResult) = true
 uncertainty_bounds(r::DIDResult) = (r.ci_lower, r.ci_upper)
 
+point_estimate(r::DIDAggResult) = r.att
+has_uncertainty(::DIDAggResult) = true
+uncertainty_bounds(r::DIDAggResult) = (r.ci_lower, r.ci_upper)
+
 point_estimate(r::EventStudyLP) = r.coefficients
 has_uncertainty(::EventStudyLP) = true
 uncertainty_bounds(r::EventStudyLP) = (r.ci_lower, r.ci_upper)
@@ -578,7 +582,7 @@ function report(io::IO, model::VARModel{T};
     dof_denom = T_eff > k ? T_eff - k : T_eff
     for j in 1:n
         sigma2_j = sum(abs2, @view(model.U[:, j])) / T(max(dof_denom, 1))
-        se_j = sqrt.(max.(diag(XtX_inv) .* sigma2_j, zero(T)))
+        se_j = _safe_diag_se(diag(XtX_inv) .* sigma2_j)
         coef_vals = model.B[:, j]
         _coef_table(io, "Equation: $(model.varnames[j])", coef_names, coef_vals, se_j;
                     dist=:t, dof_r=dof_r, level=lv)
@@ -862,14 +866,22 @@ report(io::IO, hd::BayesianHistoricalDecomposition; repro::Bool=false) = (show(I
 # =============================================================================
 
 # --- Models via abstract dispatch ---
-report(x::AbstractARIMAModel) = report(stdout, x)
-report(io::IO, x::AbstractARIMAModel) = (show(io, x); nothing)
-report(x::AbstractFactorModel; repro::Bool=false) = report(stdout, x; repro=repro)
-report(io::IO, x::AbstractFactorModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), x); nothing)
-report(x::AbstractVolatilityModel) = report(stdout, x)
-report(io::IO, x::AbstractVolatilityModel) = (show(io, x); nothing)
-report(x::AbstractMGARCHModel) = report(stdout, x)   # EV-16 (#424): CCC/DCC/BEKK
-report(io::IO, x::AbstractMGARCHModel) = (show(io, x); nothing)
+report(x::AbstractARIMAModel; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)
+report(io::IO, x::AbstractARIMAModel; conf_level::Real=default_ci_level(x)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), x); nothing)
+report(x::AbstractFactorModel; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    report(stdout, x; conf_level=conf_level, repro=repro)
+report(io::IO, x::AbstractFactorModel; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), x); nothing)
+report(x::AbstractVolatilityModel; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)
+report(io::IO, x::AbstractVolatilityModel; conf_level::Real=default_ci_level(x)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), x); nothing)
+report(x::AbstractMGARCHModel; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)   # EV-16 (#424): CCC/DCC/BEKK
+report(io::IO, x::AbstractMGARCHModel; conf_level::Real=default_ci_level(x)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), x); nothing)
 report(x::AbstractLPModel) = report(stdout, x)
 report(io::IO, x::AbstractLPModel) = (show(io, x); nothing)
 report(x::AbstractGMMModel; conf_level::Real=DEFAULT_CI_MICRO, repro::Bool=false) = report(stdout, x; conf_level=conf_level, repro=repro)
@@ -1071,9 +1083,10 @@ report(io::IO, x::PerfectForesightPath) = show(io, x)
 report(x::PerfectForesightPath) = report(stdout, x)
 report(io::IO, x::_CompiledSpec) = show(io, x)
 report(x::_CompiledSpec) = report(stdout, x)
-report(x::DSGEEstimation) = report(stdout, x)
-function report(io::IO, x::DSGEEstimation)
-    show(io, x)
+report(x::DSGEEstimation; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)
+function report(io::IO, x::DSGEEstimation; conf_level::Real=default_ci_level(x))
+    show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), x)
     println(io)
     show(io, x.solution)
     return nothing
@@ -1112,8 +1125,10 @@ report(r::DispersionTest) = report(stdout, r)          # EV-19 (#427)
 report(io::IO, r::DispersionTest) = (show(io, r); nothing)      # EV-19 (#427)
 report(m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO, repro::Bool=false) = report(stdout, m; conf_level=conf_level, repro=repro)          # EV-40 (#448)
 report(io::IO, m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO, repro::Bool=false) = (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)      # EV-40 (#448)
-report(m::CointRegModel) = report(stdout, m)      # EV-10 (#418)
-report(io::IO, m::CointRegModel) = (show(io, m); nothing)  # EV-10 (#418)
+report(m::CointRegModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)      # EV-10 (#418)
+report(io::IO, m::CointRegModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)  # EV-10 (#418)
 report(m::SURModel; conf_level::Real=default_ci_level(m)) =
     report(stdout, m; conf_level=conf_level)           # EV-35 (#443)
 function report(io::IO, m::SURModel{T}; conf_level::Real=default_ci_level(m)) where {T}
@@ -1123,9 +1138,11 @@ function report(io::IO, m::SURModel{T}; conf_level::Real=default_ci_level(m)) wh
     extra = Any["Log-lik." _fmt(m.loglik; digits=2); "Iterations" m.iterations]
     _system_footer(io, m; title = "$kind — $(length(m.eqnames)) equations, Zellner (1962) FGLS",
         extra = extra)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat; restricted=m.restricted)
     for j in eachindex(m.eqnames)
         _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
-            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1), level = lv)
+            dist = :t, dof_r = max(m.nobs - count(!, oms[j]), 1), level = lv,
+            omitted_rows = any(oms[j]) ? findall(oms[j]) : nothing)
     end
     _sig_legend(io)
     return nothing
@@ -1137,19 +1154,25 @@ function report(io::IO, m::ThreeSLSModel{T}; conf_level::Real=default_ci_level(m
     extra = Any["Instruments/eq" join(m.n_instruments, ", ")]
     _system_footer(io, m; title = "3SLS — $(length(m.eqnames)) equations, Zellner-Theil (1962)",
         extra = extra)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat)
     for j in eachindex(m.eqnames)
         _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
-            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1), level = lv)
+            dist = :t, dof_r = max(m.nobs - count(!, oms[j]), 1), level = lv,
+            omitted_rows = any(oms[j]) ? findall(oms[j]) : nothing)
     end
     _sig_legend(io)
     return nothing
 end
-report(m::PanelCointRegModel) = report(stdout, m)      # EV-22 (#430)
-report(io::IO, m::PanelCointRegModel) = (show(io, m); nothing)  # EV-22 (#430)
+report(m::PanelCointRegModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)      # EV-22 (#430)
+report(io::IO, m::PanelCointRegModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)  # EV-22 (#430)
 
 # Panel VAR
-report(x::PVARModel; repro::Bool=false) = report(stdout, x; repro=repro)
-report(io::IO, x::PVARModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), x); nothing)
+report(x::PVARModel; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    report(stdout, x; conf_level=conf_level, repro=repro)
+report(io::IO, x::PVARModel; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro, :conf_level => _validate_conf_level(conf_level)), x); nothing)
 report(x::PVARStability) = report(stdout, x)
 report(io::IO, x::PVARStability) = (show(io, x); nothing)
 report(x::PVARTestResult) = report(stdout, x)
@@ -1158,6 +1181,11 @@ report(io::IO, x::PVARTestResult) = (show(io, x); nothing)
 # DiD
 report(x::DIDResult; conf_level::Real=x.conf_level, repro::Bool=false) = report(stdout, x; conf_level=conf_level, repro=repro)
 report(io::IO, x::DIDResult; conf_level::Real=x.conf_level, repro::Bool=false) = (show(IOContext(io, :repro => repro), x; conf_level=conf_level); nothing)
+
+report(x::DIDAggResult; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    report(stdout, x; conf_level=conf_level, repro=repro)
+report(io::IO, x::DIDAggResult; conf_level::Real=default_ci_level(x), repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), x; conf_level=_validate_conf_level(conf_level)); nothing)
 report(x::EventStudyLP; conf_level::Real=default_ci_level(x)) = report(stdout, x; conf_level=conf_level)
 report(io::IO, x::EventStudyLP; conf_level::Real=default_ci_level(x)) = (show(io, x; conf_level=conf_level); nothing)
 report(x::LPDiDResult; conf_level::Real=default_ci_level(x)) = report(stdout, x; conf_level=conf_level)
@@ -1217,8 +1245,28 @@ report(io::IO, x::ExportDecomposition) = (show(io, x); nothing)
 # --- Show-existing types that lacked a report() dispatch (S3/T167) ---
 report(x::GrangerCausalityResult) = report(stdout, x)
 report(io::IO, x::GrangerCausalityResult) = (show(io, x); nothing)
-report(x::FAVARModel) = report(stdout, x)
-report(io::IO, x::FAVARModel) = (show(io, x); nothing)
+report(x::FAVARModel; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)
+function report(io::IO, x::FAVARModel{T};
+                conf_level::Real=default_ci_level(x)) where {T}
+    lv = _validate_conf_level(conf_level)
+    ctx = IOContext(io, :conf_level => lv)
+    show(ctx, x)
+    k, n = size(x.B)
+    vn = _safe_labels(x.varnames, n, "y")
+    coef_names = vcat(String[_INTERCEPT_LABEL],
+                      String["L$l.$(vn[v])" for l in 1:x.p for v in 1:n])
+    length(coef_names) == k || (coef_names = String["coef_$i" for i in 1:k])
+    se_mat = reshape(T.(stderror(x)), k, n)
+    dof_r = dof_residual(x)
+    for j in 1:n
+        _coef_table(io, "Equation: $(vn[j])", coef_names,
+                    Vector{T}(@view x.B[:, j]), Vector{T}(@view se_mat[:, j]);
+                    dist=:t, dof_r=dof_r, level=lv)
+    end
+    _sig_legend(io)
+    return nothing
+end
 report(io::IO, x::BayesianFAVARPosterior; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
     _show_bayesian_favar(IOContext(io, :repro => repro), x; conf_level=conf_level)
 report(x::BayesianFAVARPosterior; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
@@ -1349,7 +1397,7 @@ for _RT in (
     :ReproReport,
     :DataSummary, :DataDiagnostic,
     :BandpassFilterResult, :GPHResult, :LocalWhittleResult,
-    :FisherTestResult, :BartlettWhiteNoiseResult, :ARDLLongRun,
+    :FisherTestResult, :BartlettWhiteNoiseResult,
     :NegativeWeightResult,
     :IOSourceTable,
     :AbstractInformationStructure, :AbstractCovarianceEstimator, :GMMWeighting,
@@ -1368,6 +1416,11 @@ for _RT in (
         report(io::IO, x::$_RT) = _report_via_show(io, x)
     end
 end
+
+report(x::ARDLLongRun; conf_level::Real=default_ci_level(x)) =
+    report(stdout, x; conf_level=conf_level)
+report(io::IO, x::ARDLLongRun; conf_level::Real=default_ci_level(x)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), x); nothing)
 
 # Structured NamedTuple return types from package routines (e.g. ordered choice
 # marginal_effects, regime covariance tests, Sargan-J / weak-IV horizon summaries)

@@ -484,6 +484,7 @@ export contribution, total_shock_contribution, verify_decomposition
 export report, refs
 export long_table, write_csv                 # Tables.jl-compatible tidy exports (#346)
 export coef_table                            # Configurable CI coefficient table (#936)
+export metadata                                # Re-exported DataFrames/DataAPI metadata (#1182)
 export DEFAULT_CI_MACRO, DEFAULT_CI_MICRO, DEFAULT_QUANTILES_MACRO, DEFAULT_QUANTILES_MICRO, default_ci_level
 export ReproManifest, capture_manifest, reproduce, ReproReport   # reproducibility manifest (#345)
 export manifest, has_manifest, export_manifest, diff_manifests, repro_script  # Reproducibility v2 (#1009)
@@ -639,11 +640,11 @@ export test_pesaran_cd, test_wooldridge_ar, test_modified_wald
 # =============================================================================
 
 # Types
-export DIDResult, EventStudyLP, LPDiDResult, BaconDecomposition
+export DIDResult, DIDAggResult, EventStudyLP, LPDiDResult, BaconDecomposition
 export PretrendTestResult, NegativeWeightResult, HonestDiDResult
 
 # Estimation
-export estimate_did, estimate_did_event_study, estimate_did_lp
+export estimate_did, estimate_did_event_study, estimate_did_lp, aggte
 
 # Sensitivity analysis
 export sensitivity_honest_did

@@ -103,7 +103,7 @@ function StatsAPI.dof_residual(m::CointRegModel)
 end
 StatsAPI.coefnames(m::CointRegModel) = m.varnames
 StatsAPI.islinear(::CointRegModel) = true
-StatsAPI.stderror(m::CointRegModel) = sqrt.(max.(diag(m.vcov), zero(eltype(m.vcov))))
+StatsAPI.stderror(m::CointRegModel) = _safe_diag_se(m.vcov)
 
 function StatsAPI.confint(m::CointRegModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
@@ -141,8 +141,9 @@ function Base.show(io::IO, m::CointRegModel{T}) where {T}
         alignment = [:l, :r],
     )
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     _coef_table(io, "Long-run coefficients", m.varnames, m.coef, stderror(m);
-        dist = :t, dof_r = dof_residual(m), level = DEFAULT_CI_MACRO)
+        dist = :t, dof_r = dof_residual(m), level = lv)
     _sig_legend(io)
 end
 
@@ -259,8 +260,9 @@ function Base.show(io::IO, m::PanelCointRegModel{T}) where {T}
         alignment = [:l, :r],
     )
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     title = m.pooling == :group ? "Group-mean long-run coefficients" :
                                   "Pooled long-run coefficients"
-    _coef_table(io, title, m.varnames, m.coef, m.se; dist = :z, level = DEFAULT_CI_MACRO)
+    _coef_table(io, title, m.varnames, m.coef, m.se; dist = :z, level = lv)
     _sig_legend(io)
 end

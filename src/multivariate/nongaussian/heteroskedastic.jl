@@ -430,12 +430,14 @@ end
 # Display / SE helpers
 # =============================================================================
 
-function _show_B0_ses(io::IO, B0::AbstractMatrix{T}, se::AbstractMatrix) where {T}
+function _show_B0_ses(io::IO, B0::AbstractMatrix{T}, se::AbstractMatrix;
+                      level::Real=get(io, :conf_level, DEFAULT_CI_MACRO)) where {T}
+    lv = _validate_conf_level(level)
     n = size(B0, 1)
     se_m = size(se) == (n, n) ? Matrix{T}(se) : fill(T(NaN), n, n)
     names = ["B₀[$i,$j]" for j in 1:n for i in 1:n]
     _coef_table(io, "Structural Impact Matrix (B₀)", names, vec(B0), vec(se_m);
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
 end
 
 function _coerce_se_vcov(se, vcov, n::Int, ::Type{T}) where {T<:AbstractFloat}

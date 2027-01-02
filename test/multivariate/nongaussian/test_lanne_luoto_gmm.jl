@@ -428,6 +428,24 @@ end
         @test occursin("Lanne–Luoto (2021)", txt)
         report(IOBuffer(), res)
 
+        # #1183: report conf_level=0.95 vs 0.68 yields distinct CI bounds matching B0 ± z * se_B0
+        buf68 = IOBuffer()
+        buf95 = IOBuffer()
+        report(buf68, res; conf_level=0.68)
+        report(buf95, res; conf_level=0.95)
+        txt68 = String(take!(buf68))
+        txt95 = String(take!(buf95))
+        @test txt68 != txt95
+        @test occursin("95%", txt95)
+        @test occursin("68%", txt68)
+        z95 = quantile(Normal(), 0.975)
+        lo95_str = MacroEconometricModels._fmt(res.B0[1, 1] - z95 * res.se_B0[1, 1])
+        hi95_str = MacroEconometricModels._fmt(res.B0[1, 1] + z95 * res.se_B0[1, 1])
+        @test occursin(lo95_str, txt95)
+        @test occursin(hi95_str, txt95)
+        @test_throws ArgumentError report(IOBuffer(), res; conf_level=1.5)
+        @test_throws ArgumentError report(IOBuffer(), res; conf_level=0.0)
+
         # Float32 precision check (VARModel{Float32} preserves Float32 end-to-end; raw Float32 Y delegates cleanly)
         m = res.var_ols
         m32 = VARModel(Float32.(m.Y), m.p, Float32.(m.B), Float32.(m.U),

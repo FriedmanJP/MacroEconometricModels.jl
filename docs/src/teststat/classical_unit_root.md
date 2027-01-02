@@ -6,8 +6,8 @@ Pre-estimation integration testing determines whether a macroeconomic time serie
 
 ```julia
 # Parametric, nonparametric, and GLS-detrended univariate tests
-r_adf  = test_adf(y; lags=:aic, max_lags=nothing, trend=:constant)
-r_pp   = test_pp(y; trend=:constant, bandwidth=:auto)
+r_adf  = test_adf(y; lags=:aic, max_lags=nothing, trend=:constant, cv_method=:cheung_lai)
+r_pp   = test_pp(y; trend=:constant, bandwidth=:auto, cv_method=:cheung_lai)
 r_kpss = test_kpss(y; trend=:constant, bandwidth=:auto)
 r_gls  = test_dfgls(y; trend=:constant, lags=:aic, max_lags=nothing)
 r_ers  = test_ers(y; trend=:constant)
@@ -34,6 +34,7 @@ lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
 dgdp = diff(lgdp) .* 100.0
 
 report(test_adf(lgdp; trend=:trend, lags=:aic))
+report(test_adf(lgdp; trend=:trend, lags=:aic, cv_method=:mackinnon2010))
 report(test_kpss(lgdp; trend=:trend))
 report(test_dfgls(dgdp; trend=:constant, lags=:aic))
 ```
@@ -131,6 +132,7 @@ report(stationarity_summary(m_var))
 | `lags` | `Union{Int,Symbol}` | `:aic` | Augmenting lag order for `test_adf` and `test_dfgls`, or automatic selection via `:aic`, `:bic`, or `:hqic`. |
 | `max_lags` | `Union{Int,Nothing}` | `nothing` | Upper bound for information-criterion lag search (defaults to ``\lfloor 12(T/100)^{1/4}\rfloor``). |
 | `bandwidth` | `Union{Int,Symbol}` | `:auto` | Bartlett kernel truncation lag for `test_pp` and `test_kpss` (`:auto` uses ``\lfloor 4(T/100)^{2/9}\rfloor``). |
+| `cv_method` | `Symbol` | `:cheung_lai` | Critical-value and p-value surface for `test_adf` and `test_pp`: `:cheung_lai` (finite-sample lag-adjusted) or `:mackinnon2010` (response-surface critical values with asymptotic p-values). |
 | `tests` | `Vector{Symbol}` | `[:adf, :kpss, :pp]` | Subset of tests executed by `unit_root_summary` (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`). |
 | `test` | `Symbol` | `:adf` | Column-wise test dispatched by `test_all_variables` (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`, `:lm_unitroot`). |
 
@@ -146,11 +148,13 @@ report(stationarity_summary(m_var))
 | `NgPerronResult{T}` | `MZa::T`, `MZt::T`, `MSB::T`, `MPT::T`, `regression::Symbol`, `critical_values::Dict{Symbol,Dict{Int,T}}`, `nobs::Int` | `report`, `plot_result`, `pvalue`, `nobs`, `dof`, `Tables.columntable` |
 | `VARStationarityResult{T,E}` | `is_stationary::Bool`, `eigenvalues::Vector{E}`, `max_modulus::T`, `companion_matrix::Matrix{T}` | `report`, `plot_result`, `is_stationary` |
 
+All hypothesis-test and diagnostic result types also implement `DataFrames.metadata(r)` (exposing `h0`, `h1`, `cv_source`, `pvalue_method`, `tail`, `nobs`, `lags`, `bandwidth`, `kernel`, `deterministic`, and `reference`), `metadatakeys(r)`, and `DataAPI.metadatasupport`, which propagate automatically onto `DataFrame(r)`. Tabular conversions via `coef_table` and `DataFrame` report finite tail-exact `p_value` entries for `NgPerronResult` (`MZa`, `MZt`, `MSB`, `MPT`) and `DFGLSResult` modified `M`-statistics alongside `DF-GLS τ` and `ERS Pt`.
+
 ## Methodology
 
 ### QR Regression Conditioning
 
-`test_adf` and `test_pp` solve every auxiliary regression via Householder QR factorization rather than forming normal equations ``X'X``, preventing condition-number squaring when series carry large levels or steep deterministic time trends. Asymptotic and finite-sample critical values and p-values for `test_adf` and `test_pp` follow the lag-adjusted response surfaces of [mackinnon2010](@cite). For `test_dfgls`, `test_ers`, and `test_ng_perron`, GLS detrending removes deterministic components using the exact local-to-unity parameter ``\bar{c}`` before estimating the autoregressive spectral density at frequency zero, ensuring that `test_ers(y; trend).P_T` matches `test_dfgls(y; trend).pt_statistic`.
+`test_adf` and `test_pp` solve every auxiliary regression via Householder QR factorization rather than forming normal equations ``X'X``, preventing condition-number squaring when series carry large levels or steep deterministic time trends. Under the default `cv_method=:cheung_lai`, critical values and p-values pair the asymptotic quantiles of [mackinnon1996](@cite) with the finite-sample `(1/T, p/T)` lag adjustments of [cheung_lai1995](@cite) so `stat < cv[α]` agrees with `pvalue < α`; setting `cv_method=:mackinnon2010` switches to the finite-sample response-surface critical values of [mackinnon2010](@cite) (`N = 1`, no lag adjustment) with asymptotic p-values from [mackinnon1994](@cite) and [mackinnon1996](@cite). For `test_dfgls`, `test_ers`, and `test_ng_perron`, GLS detrending removes deterministic components using the exact local-to-unity parameter ``\bar{c}`` before estimating the autoregressive spectral density at frequency zero, ensuring that `test_ers(y; trend).P_T` matches `test_dfgls(y; trend).pt_statistic`.
 
 ### Complementary Inference
 
@@ -158,7 +162,7 @@ Because unit-root tests have low power against near-unit-root stationary alterna
 
 ### Error Diagnostics
 
-- `ArgumentError`: raised for unsupported `trend`, `lags`, `bandwidth`, or `test` tokens, negative lag orders, non-finite observations, constant input vectors, or insufficient sample length (`n < 20` for `test_adf`, `test_pp`, `test_kpss`, and `test_ng_perron`; `n < 30` for `test_dfgls` and `test_ers`).
+- `ArgumentError`: raised for unsupported `trend`, `lags`, `bandwidth`, `cv_method`, or `test` tokens, negative lag orders, non-finite observations, constant input vectors, or insufficient sample length (`n < 20` for `test_adf`, `test_pp`, `test_kpss`, and `test_ng_perron`; `n < 30` for `test_dfgls` and `test_ers`).
 - `SingularSystemError <: MacroModelError`: raised when collinear augmenting lags or degenerate detrended regressors produce a rank-deficient regression design.
 
 ## References

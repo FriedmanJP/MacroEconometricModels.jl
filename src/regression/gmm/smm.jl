@@ -88,7 +88,7 @@ StatsAPI.vcov(m::SMMModel) = m.vcov
 StatsAPI.nobs(m::SMMModel) = m.n_obs
 StatsAPI.dof(m::SMMModel) = m.n_params
 StatsAPI.islinear(::SMMModel) = false
-StatsAPI.stderror(m::SMMModel) = sqrt.(max.(diag(m.vcov), zero(eltype(m.theta))))
+StatsAPI.stderror(m::SMMModel) = _safe_diag_se(m.vcov)
 
 is_overidentified(m::SMMModel) = m.n_moments > m.n_params
 overid_df(m::SMMModel) = m.n_moments - m.n_params

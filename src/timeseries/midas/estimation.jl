@@ -447,18 +447,21 @@ function Base.show(io::IO, m::MIDASModel{T}) where {T}
     se = stderror(m)
     dofr = dof_residual(m)
 
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(m)))
     lin_names = m.varnames[1:p_lin]
     _coef_table(io, "Coefficients", lin_names, m.beta, se[1:p_lin];
-                dist = :t, dof_r = max(dofr, 1), level = DEFAULT_CI_MACRO)
+                dist = :t, dof_r = max(dofr, 1), level = lv)
 
     if !isempty(m.theta)
         th_names = m.varnames[(p_lin + 1):end]
         _coef_table(io, "Weight parameters (θ)", th_names, m.theta,
                     se[(p_lin + 1):end]; dist = :t, dof_r = max(dofr, 1),
-                    level = DEFAULT_CI_MACRO)
+                    level = lv)
     end
     _sig_legend(io)
 end
 
-report(m::MIDASModel) = report(stdout, m)
-report(io::IO, m::MIDASModel) = (show(io, m); nothing)
+report(m::MIDASModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::MIDASModel; conf_level::Real=default_ci_level(m)) =
+    (show(IOContext(io, :conf_level => _validate_conf_level(conf_level)), m); nothing)

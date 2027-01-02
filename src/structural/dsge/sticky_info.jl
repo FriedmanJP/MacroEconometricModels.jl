@@ -701,6 +701,7 @@ end
 function irf(sol::StickyInfoSolution{T}, horizon::Int=40;
              shock_size::Real=1.0, ci_method::Symbol=:none) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("irf: horizon must be >= 1, got $horizon."))
+    validate_option(ci_method, "ci_method", (:none,))
     n_out = length(sol.orig_indices)
     n_eps = nshocks(sol)
     vals = zeros(T, horizon, n_out, n_eps)

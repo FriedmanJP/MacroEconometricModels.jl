@@ -1400,6 +1400,7 @@ end
 function irf(sol::_GEInfoSolution{T}, horizon::Int=40;
              shock_size::Real=1.0, ci_method::Symbol=:none) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("irf: horizon must be >= 1, got $horizon."))
+    validate_option(ci_method, "ci_method", (:none,))
     n_out = length(sol.orig_indices)
     n_shk = size(sol.R_joint, 2)
     C_orig = sol.C_obs[sol.orig_indices, :]

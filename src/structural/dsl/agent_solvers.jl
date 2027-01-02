@@ -584,6 +584,7 @@ end
 function irf(sol::SSJEconomySolution{T}, horizon::Int;
              ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
     horizon > 0 || throw(ArgumentError("irf: horizon must be positive, got $horizon."))
+    validate_option(ci_method, "ci_method", (:none,))
     G1 = sol.G1
     B = sol.impact
     C = sol.C_obs

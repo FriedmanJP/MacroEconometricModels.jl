@@ -1804,7 +1804,7 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         for step in 1:h
             fvar_diag = [sigma2[i] * sum(phi[i]^(2j) for j in 0:(step-1)) for i in 1:q]
             obs_var = L_proj * Diagonal(fvar_diag) * L_proj'
-            X_se[step, :] = sqrt.(max.(diag(obs_var) .+ idio_var, zero(T)))
+            X_se[step, :] = _safe_diag_se(diag(obs_var) .+ idio_var)
         end
         X_lo = X_fc .- z_val .* X_se
         X_hi = X_fc .+ z_val .* X_se
@@ -2002,7 +2002,7 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
             Wh = W_list[hh]
             common_err_var = max.(diag(Γχ0 - Wh * Gz * Wh'), zero(T))
             X_se[hh, :] = sqrt.(common_err_var .+ idio_var_pos)
-            F_se[hh, :] = sqrt.(max.(diag(Gz - C_F * Gz * C_F'), zero(T)))
+            F_se[hh, :] = _safe_diag_se(Gz - C_F * Gz * C_F')
         end
         F_lo, F_hi = F_fc .- z_val .* F_se, F_fc .+ z_val .* F_se
         X_lo, X_hi = X_fc .- z_val .* X_se, X_fc .+ z_val .* X_se

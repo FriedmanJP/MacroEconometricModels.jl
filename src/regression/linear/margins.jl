@@ -257,30 +257,34 @@ function _marginal_effects_impl(m, link::Symbol, type::Symbol,
     # ---- Delta-method standard errors ----
     # Var(ME) = G V G'  (intercept rows of G are zero, so they do not pollute others)
     var_me = G * V * G'
-    se = sqrt.(max.(diag(var_me), zero(T)))
+    se = _safe_diag_se(var_me)
 
-    # ---- z-statistics and p-values ----
+    # ---- z-statistics, p-values & CIs (mask intercept, omitted, and non-positive SE) ----
+    omitted = _infer_omitted_mask(X, beta, V)
+    z_crit = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
     z_stat = Vector{T}(undef, k)
     p_values = Vector{T}(undef, k)
+    ci_lower = Vector{T}(undef, k)
+    ci_upper = Vector{T}(undef, k)
     @inbounds for j in 1:k
-        z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * (1 - cdf(Normal(), abs(z_stat[j]))))
-    end
-
-    # ---- Confidence intervals ----
-    z_crit = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
-    ci_lower = me .- z_crit .* se
-    ci_upper = me .+ z_crit .* se
-
-    # ---- Intercept has no marginal effect ----
-    @inbounds for j in 1:k
-        if kinds[j] == :intercept
+        if kinds[j] == :intercept || omitted[j]
             me[j] = T(NaN)
             se[j] = T(NaN)
             z_stat[j] = T(NaN)
             p_values[j] = T(NaN)
             ci_lower[j] = T(NaN)
             ci_upper[j] = T(NaN)
+        elseif !isfinite(se[j]) || se[j] <= zero(T)
+            se[j] = T(NaN)
+            z_stat[j] = T(NaN)
+            p_values[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        else
+            z_stat[j] = me[j] / se[j]
+            p_values[j] = T(2 * (1 - cdf(Normal(), abs(z_stat[j]))))
+            ci_lower[j] = me[j] - z_crit * se[j]
+            ci_upper[j] = me[j] + z_crit * se[j]
         end
     end
 
@@ -421,18 +425,30 @@ result.ci_lower # lower 90% CI
 function odds_ratio(m::LogitModel{T}; conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     beta = m.beta
-    se_beta = sqrt.(max.(diag(m.vcov_mat), zero(T)))
+    se_beta = _safe_diag_se(m.vcov_mat)
     k = length(beta)
 
+    omitted = _infer_omitted_mask(m.X, beta, m.vcov_mat)
     or = exp.(beta)
 
-    # Delta method: SE(OR_j) = OR_j * SE(beta_j)
+    # Delta method: SE(OR_j) = OR_j * SE(beta_j); CIs on log scale.
+    # Omitted regressors emit NaN across all fields; non-positive SE emits NaN inference.
     se_or = or .* se_beta
-
-    # CIs on log scale: exp(beta +/- z * SE(beta))
     z_crit = T(_conf_z(lv))
     ci_lower = exp.(beta .- z_crit .* se_beta)
     ci_upper = exp.(beta .+ z_crit .* se_beta)
+    @inbounds for j in 1:k
+        if omitted[j]
+            or[j] = T(NaN)
+            se_or[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        elseif !isfinite(se_beta[j]) || se_beta[j] <= zero(T)
+            se_or[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        end
+    end
 
     OddsRatio(or, se_or, ci_lower, ci_upper, copy(m.varnames), T(lv))
 end

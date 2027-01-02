@@ -443,4 +443,61 @@ using StatsAPI
             @test pp_s.pvalue ≈ pp_b.pvalue atol=1e-8
         end
     end
+
+    @testset "MacKinnon (2010) cv_method vs Cheung-Lai (1995) default (#1182)" begin
+        M = MacroEconometricModels
+        nile = vec(load_example(:nile).data)
+        r_cl = test_adf(nile; lags=1, trend=:constant)
+        r_cl_explicit = test_adf(nile; lags=1, trend=:constant, cv_method=:cheung_lai)
+        r_mk = test_adf(nile; lags=1, trend=:constant, cv_method=:mackinnon2010)
+
+        # Default is 100% identical to explicit :cheung_lai
+        @test r_cl.statistic == r_cl_explicit.statistic
+        @test r_cl.pvalue == r_cl_explicit.pvalue
+        @test r_cl.critical_values == r_cl_explicit.critical_values
+
+        # Test statistic is invariant to cv_method; Nile T_eff = 98 benchmark matches MacKinnon (2010) Tables 2-3
+        @test r_mk.nobs == 98
+        @test r_mk.statistic ≈ r_cl.statistic atol=1e-12
+        @test isapprox(r_mk.critical_values[1], -3.4989; atol=1e-4)
+        @test isapprox(r_mk.critical_values[5], -2.8915; atol=1e-4)
+        @test isapprox(r_mk.critical_values[10], -2.5828; atol=1e-4)
+        @test isapprox(r_mk.pvalue, 0.001176; atol=1e-5)
+        @test r_mk.critical_values[5] != r_cl.critical_values[5]
+        @test r_mk.pvalue != r_cl.pvalue
+
+        # Exact polynomial formula and ordering across all deterministic specs and sample sizes
+        for reg in (:none, :constant, :trend), n_cv in (25, 98, 500)
+            cv10 = M.adf_critical_values(reg, n_cv, 3; cv_method=:mackinnon2010)
+            @test cv10[1] < cv10[5] < cv10[10]
+            for lvl in (1, 5, 10)
+                c = M.MACKINNON_2010_ADF_COEFS[reg][lvl]
+                expected = c[1] + c[2] / n_cv + c[3] / n_cv^2 + c[4] / n_cv^3
+                @test cv10[lvl] ≈ expected atol=1e-12
+            end
+            # Lag-invariant under :mackinnon2010, lag-dependent under :cheung_lai
+            @test M.adf_critical_values(reg, n_cv, 0; cv_method=:mackinnon2010) == cv10
+        end
+
+        # Float32 type preservation & PP parity with lags=0
+        cv_f32 = M.adf_critical_values(:constant, 98, 1, Float32; cv_method=:mackinnon2010)
+        @test cv_f32[5] isa Float32
+        pp_cl = test_pp(nile; trend=:constant)
+        pp_mk = test_pp(nile; trend=:constant, cv_method=:mackinnon2010)
+        @test pp_mk.statistic ≈ pp_cl.statistic atol=1e-12
+        @test pp_mk.critical_values == M.adf_critical_values(:constant, pp_mk.nobs, 0; cv_method=:mackinnon2010)
+        @test pp_mk.pvalue ≈ M._mackinnon_pvalue(pp_mk.statistic, :constant) atol=1e-12
+        @test pp_mk.critical_values[5] != pp_cl.critical_values[5]
+
+        # Scale invariance under :mackinnon2010
+        r_mk_sc = test_adf(100.0 .* nile; lags=1, trend=:constant, cv_method=:mackinnon2010)
+        @test r_mk_sc.statistic ≈ r_mk.statistic atol=1e-8
+        @test r_mk_sc.pvalue ≈ r_mk.pvalue atol=1e-8
+
+        # Invalid cv_method rejected everywhere
+        @test_throws ArgumentError test_adf(nile; cv_method=:banana)
+        @test_throws ArgumentError test_pp(nile; cv_method=:banana)
+        @test_throws ArgumentError M.adf_critical_values(:constant, 100, 0; cv_method=:banana)
+        @test_throws ArgumentError M.adf_pvalue(-2.5, :constant, 100, 0; cv_method=:banana)
+    end
 end

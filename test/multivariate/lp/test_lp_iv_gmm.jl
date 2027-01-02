@@ -267,4 +267,106 @@ using Distributions
             @test_throws DimensionMismatch lp_gmm_moments(Y_sc, 1, 1, zeros(2), 1)
         end
     end
+
+    # =========================================================================
+    # Pillar 1, 2 & 6: Stock & Yogo (2005) + Montiel Olea & Pflueger (2013) (#1182)
+    # =========================================================================
+    @testset "5. test_weak_instruments: Stock-Yogo (2005) tables & MOP effective F (#1182)" begin
+        # Exact Stock & Yogo (2005) Table 5.1 (maximal relative 2SLS bias) lookups
+        sy_b_1_3 = M._stock_yogo_bias_cv(1, 3)
+        @test sy_b_1_3 == Dict(5 => 13.91, 10 => 9.08, 20 => 6.46, 30 => 5.39)
+        @test M._stock_yogo_bias_cv(1, 30) == Dict(5 => 21.42, 10 => 11.32, 20 => 6.09, 30 => 4.29)
+        @test M._stock_yogo_bias_cv(2, 4) == Dict(5 => 11.04, 10 => 7.56, 20 => 5.57, 30 => 4.73)
+        @test M._stock_yogo_bias_cv(3, 5) == Dict(5 => 9.53, 10 => 6.61, 20 => 4.99, 30 => 4.30)
+        @test M._stock_yogo_bias_cv(1, 1) === nothing
+        @test M._stock_yogo_bias_cv(1, 2) === nothing
+        @test M._stock_yogo_bias_cv(1, 31) === nothing
+        @test M._stock_yogo_bias_cv(4, 10) === nothing
+
+        # Exact Stock & Yogo (2005) Table 5.2 (maximal 5% Wald size distortion) lookups
+        sy_s_1_1 = M._stock_yogo_size_cv(1, 1)
+        @test sy_s_1_1 == Dict(10 => 16.38, 15 => 8.96, 20 => 6.66, 25 => 5.53)
+        @test M._stock_yogo_size_cv(1, 2) == Dict(10 => 19.93, 15 => 11.59, 20 => 8.75, 25 => 7.25)
+        @test M._stock_yogo_size_cv(1, 10) == Dict(10 => 38.54, 15 => 20.88, 20 => 14.78, 25 => 11.65)
+        @test M._stock_yogo_size_cv(2, 2) == Dict(10 => 7.03, 15 => 4.58, 20 => 3.95, 25 => 3.63)
+        @test M._stock_yogo_size_cv(3, 5) === nothing
+        @test M._stock_yogo_size_cv(1, 31) === nothing
+
+        # Raw F_stats vector mode: separation between Staiger-Stock (10.0) and Stock-Yogo (16.38)
+        wk_ss = test_weak_instruments([12.0, 20.0]; threshold=10.0, n_endog=1, n_instruments=1, cv_type=:staiger_stock)
+        @test wk_ss.passes_threshold == true
+        @test wk_ss.threshold == 10.0
+        @test wk_ss.cv_source == :staiger_stock
+        @test wk_ss.stock_yogo_bias_cv === nothing
+        @test wk_ss.stock_yogo_size_cv == sy_s_1_1
+        @test wk_ss.effective_F === nothing
+        @test isapprox(wk_ss.mop_cv_10pct, 23.109; atol=0.01)
+
+        wk_sy = test_weak_instruments([12.0, 20.0]; n_endog=1, n_instruments=1, cv_type=:stock_yogo_size)
+        @test wk_sy.passes_threshold == false
+        @test wk_sy.weak_horizons == [1]
+        @test wk_sy.threshold == 16.38
+        @test wk_sy.cv_source == :stock_yogo_size
+
+        wk_sy15 = test_weak_instruments([12.0, 20.0]; n_endog=1, n_instruments=1, cv_type=:stock_yogo_size, max_size=0.15)
+        @test wk_sy15.passes_threshold == true
+        @test wk_sy15.threshold == 8.96
+
+        wk_bias = test_weak_instruments([10.0, 15.0]; n_endog=1, n_instruments=3, cv_type=:stock_yogo_bias, max_bias=0.05)
+        @test wk_bias.threshold == 13.91
+        @test wk_bias.weak_horizons == [1]
+        @test wk_bias.cv_source == :stock_yogo_bias
+
+        # Undefined bias CV (K2=1) falls back cleanly to explicit threshold with :staiger_stock
+        wk_fb = test_weak_instruments([12.0]; n_endog=1, n_instruments=1, cv_type=:stock_yogo_bias, threshold=10.0)
+        @test wk_fb.cv_source == :staiger_stock
+        @test wk_fb.threshold == 10.0
+
+        # LPIVModel mode with K2 == 1: effective_F matches robust first-stage F and mop_f_effective
+        m_iv = estimate_lp_iv(d_iv_med.Y, 1, d_iv_med.Z, 3; lags=2)
+        wk_m = test_weak_instruments(m_iv)
+        @test wk_m.cv_source == :stock_yogo_size
+        @test wk_m.threshold == 16.38
+        @test wk_m.stock_yogo_bias_cv === nothing
+        @test wk_m.stock_yogo_size_cv == sy_s_1_1
+        # Explicit threshold without cv_type MUST honor threshold under :staiger_stock
+        wk_m_th = test_weak_instruments(m_iv; threshold=25.0)
+        @test wk_m_th.cv_source == :staiger_stock
+        @test wk_m_th.threshold == 25.0
+        # Explicit fallback threshold when :stock_yogo_bias is undefined (K2=1)
+        wk_m_fb = test_weak_instruments(m_iv; cv_type=:stock_yogo_bias, threshold=15.0)
+        @test wk_m_fb.cv_source == :staiger_stock
+        @test wk_m_fb.threshold == 15.0
+        @test length(wk_m.effective_F) == 4
+        @test length(wk_m.mop_cv_10pct) == 4
+        for h in 0:3
+            @test isapprox(wk_m.effective_F[h + 1], wk_m.F_stats[h + 1]; rtol=1e-6)
+            @test isapprox(wk_m.mop_cv_10pct[h + 1], 23.109; atol=0.01)
+        end
+        @test isapprox(wk_m.effective_F[1], montiel_olea_pflueger_f(m_iv).f_effective; rtol=1e-8)
+
+        # Scale invariance of effective_F and mop_cv_10pct under Y -> 50Y, Z -> 10Z
+        m_iv_sc = estimate_lp_iv(50.0 .* d_iv_med.Y, 1, 10.0 .* d_iv_med.Z, 3; lags=2)
+        wk_m_sc = test_weak_instruments(m_iv_sc; cv_type=:mop_effective)
+        @test wk_m_sc.cv_source == :mop_effective
+        @test isapprox(wk_m_sc.effective_F, wk_m.effective_F; rtol=1e-6)
+        @test isapprox(wk_m_sc.mop_cv_10pct, wk_m.mop_cv_10pct; rtol=1e-8)
+
+        # Multi-instrument K_eff exact reduction (homoskedastic -> q; skewed spectrum -> < q)
+        k_hom = M._mop_effective_df(2.5 .* Matrix{Float64}(I, 3, 3), 3; tau=0.10)
+        @test isapprox(k_hom, 3.0; atol=1e-12)
+        @test isapprox(M._mop_simplified_cv(k_hom; tau=0.10, alpha=0.05), 17.669; atol=0.02)
+        k_het = M._mop_effective_df(Diagonal([10.0, 0.5, 0.2]), 3; tau=0.10)
+        @test 1.0 < k_het < 3.0
+        @test M._mop_simplified_cv(k_het; tau=0.10, alpha=0.05) > 17.669
+
+        # Validation error sweep
+        @test_throws ArgumentError test_weak_instruments(m_iv; cv_type=:banana)
+        @test_throws ArgumentError test_weak_instruments(m_iv; max_bias=0.17)
+        @test_throws ArgumentError test_weak_instruments(m_iv; max_size=0.07)
+        @test_throws ArgumentError test_weak_instruments(Float64[])
+        @test_throws ArgumentError test_weak_instruments([15.0]; n_endog=0)
+        @test_throws ArgumentError test_weak_instruments([15.0]; n_instruments=0)
+        @test_throws ArgumentError test_weak_instruments([15.0]; n_endog=2, cv_type=:mop_effective)
+    end
 end

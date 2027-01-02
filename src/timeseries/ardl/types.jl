@@ -47,8 +47,9 @@ end
 
 """Print long-run multipliers as a publication-style coefficient table (#534)."""
 function Base.show(io::IO, lr::ARDLLongRun{T}) where {T}
+    lv = _validate_conf_level(get(io, :conf_level, default_ci_level(lr)))
     _coef_table(io, "ARDL Long-Run Multipliers", lr.varnames, lr.theta, lr.se;
-                dist=:z, level=DEFAULT_CI_MACRO)
+                dist=:z, level=lv)
     println(io, "  Speed-of-adjustment denom (1 − Σφ̂) = ", _fmt(lr.denom))
     _sig_legend(io)
 end
@@ -456,7 +457,7 @@ end
 function StatsAPI.confint(m::ARDLModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
     dof_r = max(StatsAPI.dof_residual(m), 1)
-    se = sqrt.(max.(diag(m.vcov), zero(T)))
+    se = _safe_diag_se(m.vcov)
     crit = T(quantile(TDist(dof_r), 1 - (1 - lv) / 2))
     return hcat(m.coef .- crit .* se, m.coef .+ crit .* se)
 end

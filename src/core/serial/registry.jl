@@ -263,6 +263,7 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "HausmanIIAResult"                  => HausmanIIAResult,
     # ── DiD / event study (RSER-07 / #780) ───────────────────────────────────
     "DIDResult"                         => DIDResult,
+    "DIDAggResult"                      => DIDAggResult,
     "EventStudyLP"                      => EventStudyLP,
     "LPDiDResult"                       => LPDiDResult,
     "BaconDecomposition"                => BaconDecomposition,

@@ -260,7 +260,7 @@ function test_hegy(y::AbstractVector{T};
     resid = Y - X * beta
     sigma2 = sum(resid .^ 2) / dof
     covb = sigma2 * XtX_inv
-    se = sqrt.(max.(diag(covb), zero(T)))
+    se = _safe_diag_se(covb)
 
     off = f.pi_offset
     pi_idx = (off + 1):(off + f.npi)

@@ -307,6 +307,59 @@ end
         end
     end
 
+    @testset "HEGY p-value helper (#1182)" begin
+        M = MacroEconometricModels
+        for (freq, n_obs, n_pairs) in ((4, 200, 1), (12, 240, 5))
+            r = test_hegy(_seasonal_rw(n_obs, freq; seed=110 + freq); frequency=freq)
+            pv = M._hegy_pvalues(r)
+            @test pv isa Vector{Float64}
+            @test length(pv) == 2 + n_pairs + 2
+            @test all(p -> isfinite(p) && 0.0 < p < 1.0, pv[1:(2 + n_pairs)])
+            @test isnan(pv[end - 1])
+            @test isnan(pv[end])
+
+            # Exact anchoring & tail parity: t(0), t(π) left-tailed; pair_F right-tailed
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                r_at = HEGYResult(r.frequency, r.deterministic, r.lags, r.pi_coefs,
+                                  r.t_zero_cv[lvl], r.t_nyquist_cv[lvl], r.t_zero_cv, r.t_nyquist_cv,
+                                  r.pair_freqs, fill(r.pair_F_cv[lvl], n_pairs), r.pair_F_cv,
+                                  r.F_seasonal, r.F_all, r.nobs)
+                p_at = M._hegy_pvalues(r_at)
+                for j in 1:(2 + n_pairs)
+                    @test isapprox(p_at[j], alpha; atol=1e-12)
+                end
+                r_rej = HEGYResult(r.frequency, r.deterministic, r.lags, r.pi_coefs,
+                                   r.t_zero_cv[lvl] - 1e-3, r.t_nyquist_cv[lvl] - 1e-3,
+                                   r.t_zero_cv, r.t_nyquist_cv,
+                                   r.pair_freqs, fill(r.pair_F_cv[lvl] + 1e-3, n_pairs), r.pair_F_cv,
+                                   r.F_seasonal, r.F_all, r.nobs)
+                r_nrej = HEGYResult(r.frequency, r.deterministic, r.lags, r.pi_coefs,
+                                    r.t_zero_cv[lvl] + 1e-3, r.t_nyquist_cv[lvl] + 1e-3,
+                                    r.t_zero_cv, r.t_nyquist_cv,
+                                    r.pair_freqs, fill(r.pair_F_cv[lvl] - 1e-3, n_pairs), r.pair_F_cv,
+                                    r.F_seasonal, r.F_all, r.nobs)
+                p_rej = M._hegy_pvalues(r_rej)
+                p_nrej = M._hegy_pvalues(r_nrej)
+                for j in 1:(2 + n_pairs)
+                    @test p_rej[j] < alpha < p_nrej[j]
+                end
+            end
+        end
+
+        # Strict monotonicity: increasing for left-tail t(0)/t(π), decreasing for right-tail F(pair)
+        r_q = test_hegy(_det_seasonal(160, 4; seed=101); frequency=4)
+        t_grid = collect(-6.0:0.5:-1.0)
+        f_grid = collect(0.5:1.5:15.5)
+        rows = [M._hegy_pvalues(HEGYResult(r_q.frequency, r_q.deterministic, r_q.lags, r_q.pi_coefs,
+                                           t_grid[i], t_grid[i], r_q.t_zero_cv, r_q.t_nyquist_cv,
+                                           r_q.pair_freqs, [f_grid[i]], r_q.pair_F_cv,
+                                           r_q.F_seasonal, r_q.F_all, r_q.nobs))
+                for i in eachindex(t_grid)]
+        @test all(diff([row[1] for row in rows]) .> 0.0)
+        @test all(diff([row[2] for row in rows]) .> 0.0)
+        @test all(diff([row[3] for row in rows]) .< 0.0)
+    end
+
     # =======================================================================
     # Error handling
     # =======================================================================

@@ -6824,6 +6824,71 @@ title = "A Robust Test for Weak Instruments"
 volume = "31"
 year = 2013
 
+[references.cheung_lai1995]
+authors = "Cheung, Yin-Wong and Lai, Kon S."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "277--280"
+publisher = ""
+title = "Lag Order and Critical Values of the Augmented Dickey-Fuller Test"
+volume = "13"
+year = 1995
+
+[references.mackinnon1994]
+authors = "MacKinnon, James G."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "167--176"
+publisher = ""
+title = "Approximate Asymptotic Distribution Functions for Unit-Root and Cointegration Tests"
+volume = "12"
+year = 1994
+
+[references.mackinnon1996]
+authors = "MacKinnon, James G."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Journal of Applied Econometrics"
+pages = "601--618"
+publisher = ""
+title = "Numerical Distribution Functions for Unit Root and Cointegration Tests"
+volume = "11"
+year = 1996
+
+[references.mammen1993]
+authors = "Mammen, Enno"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Annals of Statistics"
+pages = "255--285"
+publisher = ""
+title = "Bootstrap and Wild Bootstrap for High Dimensional Linear Models"
+volume = "21"
+year = 1993
+
+[references.stock_yogo2005]
+authors = "Stock, James H. and Yogo, Motohiro"
+doi = ""
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Identification and Inference for Econometric Models: Essays in Honor of Thomas Rothenberg"
+pages = "80--108"
+publisher = "Cambridge University Press"
+title = "Testing for Weak Instruments in Linear IV Regression"
+volume = ""
+year = 2005
+
 [type_refs]
 DataTransform = ["mccracken_ng2016", "mccracken_ng2020"]
 RaggedEdgeSummary = ["banbura_modugno2014", "mccracken_ng2016"]
@@ -6853,7 +6918,8 @@ sovereign_moments = ["arellano2008", "chatterjee_eyigungor2012", "hatchondo_mart
 stochastic_steady_state = ["epstein_zin1989", "caldara_etal2012", "andreasen_etal2018", "basu_bundick2017"]
 whittle_loglikelihood = ["mankiw_reis2002", "meyer_gohde2010"]
 ABCDSystem = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
-ADFResult = ["dickey_fuller1979"]
+ADFResult = ["dickey_fuller1979", "cheung_lai1995", "mackinnon1996", "mackinnon2010"]
+test_adf = ["dickey_fuller1979", "cheung_lai1995", "mackinnon1996", "mackinnon2010"]
 APARCHModel = ["ding_granger_engle1993", "glosten_jagannathan_runkle1993"]
 ARCHModel = ["engle1982"]
 ARDLBoundsTest = ["pesaran_shin_smith2001", "narayan2005"]
@@ -6901,6 +6967,8 @@ CorTestResult = ["kendall1938", "spearman1904", "knight1966"]
 CounterfactualHistory = ["caravello_mckay_wolf2025", "sims_zha1995"]
 CounterfactualMoments = ["mckay_wolf2023", "caravello_mckay_wolf2025"]
 DIDResult = ["callaway_santanna2021", "goodman_bacon2021"]
+DIDAggResult = ["callaway_santanna2021", "mammen1993"]
+aggte = ["callaway_santanna2021", "mammen1993"]
 DMTestResult = ["diebold_mariano1995", "harvey_leybourne_newbold1997"]
 DSGEEstimation = ["sims2002", "christiano_eichenbaum_evans2005", "hansen_singleton1982", "smets_wouters2007"]
 DSGESolution = ["sims2002", "blanchard_kahn1980"]
@@ -7039,7 +7107,9 @@ OrderedLogitModel = ["mccullagh1980", "brant1990", "wooldridge2010", "chesher_ir
 OrderedProbitModel = ["mccullagh1980", "wooldridge2010", "chesher_irish1987", "gourieroux_etal1987"]
 PANICResult = ["bai_ng2004", "bai_ng2010"]
 PMGModel = ["pesaran_shin_smith1999", "pesaran_smith1995", "blackburne_frank2007"]
-PPResult = ["phillips_perron1988"]
+PPResult = ["phillips_perron1988", "cheung_lai1995", "mackinnon1996", "mackinnon2010"]
+test_pp = ["phillips_perron1988", "cheung_lai1995", "mackinnon1996", "mackinnon2010"]
+test_weak_instruments = ["staiger_stock1997", "stock_yogo2005", "montiel_olea_pflueger2013"]
 PVARModel = ["holtz_eakin1988", "arellano_bond1991", "blundell_bond1998"]
 PVARStability = ["holtz_eakin1988"]
 PVARTestResult = ["hansen1982"]

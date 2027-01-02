@@ -11,7 +11,7 @@ instrument-project every equation's regressors, then apply the SUR GLS step.
 
 
 """
-    estimate_3sls(eqs, Z; instruments=:common, eqnames=nothing) -> ThreeSLSModel
+    estimate_3sls(eqs, Z; instruments=:common, eqnames=nothing, collinearity=:omit) -> ThreeSLSModel
 
 Estimate a simultaneous system by three-stage least squares (Zellner & Theil 1962).
 
@@ -27,6 +27,7 @@ Estimate a simultaneous system by three-stage least squares (Zellner & Theil 196
 # Keyword Arguments
 - `instruments::Symbol=:common` — `:common` or `:perequation`; must match the shape of `Z`.
 - `eqnames::Union{Nothing,Vector{String}}=nothing` — equation labels.
+- `collinearity::Symbol=:omit` — rank-deficiency handling per equation (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 
 # Returns
 `ThreeSLSModel{T}` — per-equation `betas`/`ses`, the 2SLS-residual cross-covariance `Sigma`
@@ -70,7 +71,8 @@ report(m)
 """
 function estimate_3sls(eqs::AbstractVector, Z;
                        instruments::Symbol=:common,
-                       eqnames::Union{Nothing,AbstractVector}=nothing)
+                       eqnames::Union{Nothing,AbstractVector}=nothing,
+                       collinearity::Symbol=:omit)
     ys64, Xs64, vns = _normalize_eqs(eqs)
     T = Float64
     ys = Vector{Vector{T}}(ys64)
@@ -114,6 +116,25 @@ function estimate_3sls(eqs::AbstractVector, Z;
     enames = eqnames === nothing ? ["eq$(j)" for j in 1:M] : String.(collect(eqnames))
     length(enames) == M || throw(ArgumentError("eqnames must have length $M"))
 
+    # ---- Per-equation collinearity check (#1181) ----
+    Xs_eff = Vector{Matrix{T}}(undef, M)
+    keep_global = Int[]
+    g_off = 0
+    for j in 1:M
+        kj = size(Xs[j], 2)
+        km_j, omit_j, cond_j = _resolve_collinearity(Xs[j], vns[j], collinearity;
+                                                     caller="estimate_3sls (eq $(enames[j]))")
+        kidx_j = findall(km_j)
+        isempty(kidx_j) && throw(SingularSystemError(
+            "estimate_3sls: equation $(enames[j]) has no linearly independent regressors.";
+            cond=cond_j, collinear_vars=omit_j))
+        Xs_eff[j] = all(km_j) ? Xs[j] : Xs[j][:, kidx_j]
+        append!(keep_global, g_off .+ kidx_j)
+        g_off += kj
+    end
+    K_full = g_off
+    all_kept = (length(keep_global) == K_full)
+
     # ---- Stage 1: rank verification & projection onto instrument space, X̂ᵢ = P_{Zᵢ} Xᵢ ----
     Xhat = Vector{Matrix{T}}(undef, M)
     Qs = Vector{Matrix{T}}(undef, M)
@@ -122,7 +143,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
         sv_z = svd(Zj)
         tol_z = 1e-10 * max(maximum(sv_z.S; init=0.0), 1.0)
         rz = count(>(tol_z), sv_z.S)
-        k_j = size(Xs[j], 2)
+        k_j = size(Xs_eff[j], 2)
         if rz == 0
             throw(IdentificationError(
                 "estimate_3sls: equation $j instrument matrix has zero numerical rank; " *
@@ -131,9 +152,9 @@ function estimate_3sls(eqs::AbstractVector, Z;
         end
         Q_z = sv_z.U[:, 1:rz]
         Qs[j] = Q_z
-        Xhat_j = Q_z * (Q_z' * Xs[j])
+        Xhat_j = Q_z * (Q_z' * Xs_eff[j])
         sv_x = svdvals(Xhat_j)
-        tol_x = 1e-10 * max(norm(Xs[j]), 1.0)
+        tol_x = 1e-10 * max(norm(Xs_eff[j]), 1.0)
         rank_j = count(>(tol_x), sv_x)
         if rank_j < k_j
             throw(IdentificationError(
@@ -145,7 +166,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
         incl_j = Int[]
         endog_j = Int[]
         for c in 1:k_j
-            xc = @view Xs[j][:, c]
+            xc = @view Xs_eff[j][:, c]
             resid_c = xc .- Q_z * (Q_z' * xc)
             if norm(resid_c) <= 1e-10 * max(norm(xc), 1.0)
                 push!(incl_j, c)
@@ -157,10 +178,10 @@ function estimate_3sls(eqs::AbstractVector, Z;
             q_j = rz - length(incl_j)
             df2_j = Tn - rz
             if q_j > 0 && df2_j > 0
-                W_j = Xs[j][:, incl_j]
+                W_j = Xs_eff[j][:, incl_j]
                 f_min_j = T(Inf)
                 for e in endog_j
-                    xe = @view Xs[j][:, e]
+                    xe = @view Xs_eff[j][:, e]
                     resid_u = xe .- Q_z * (Q_z' * xe)
                     ssr_u = dot(resid_u, resid_u)
                     if ssr_u > zero(T)
@@ -182,7 +203,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
 
     # ---- Stage 2: equation-by-equation 2SLS → Σ̂  (β = (X̂'X̂)⁻¹X̂'y = X̂ \ y) ----
     betas2 = [Xhat[j] \ ys[j] for j in 1:M]
-    resids2 = [ys[j] .- Xs[j] * betas2[j] for j in 1:M]
+    resids2 = [ys[j] .- Xs_eff[j] * betas2[j] for j in 1:M]
     Sigma = _sigma_from_resids(resids2, Tn)
 
     # ---- Stage 3: unified whitened-QR GMM-3SLS (exact for both common and per-equation Z) ----
@@ -190,7 +211,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
     rs = [size(Qs[j], 2) for j in 1:M]
     roffs = cumsum(vcat(0, rs))
     R_tot = roffs[end]
-    ks = [size(Xs[j], 2) for j in 1:M]
+    ks = [size(Xs_eff[j], 2) for j in 1:M]
     koffs = cumsum(vcat(0, ks))
     K_tot = koffs[end]
 
@@ -216,7 +237,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
     @inbounds for j in 1:M
         rj = (roffs[j] + 1):roffs[j + 1]
         kj = (koffs[j] + 1):koffs[j + 1]
-        QtX[rj, kj] .= Qs[j]' * Xs[j]
+        QtX[rj, kj] .= Qs[j]' * Xs_eff[j]
         Qty[rj] .= Qs[j]' * ys[j]
     end
 
@@ -228,25 +249,35 @@ function estimate_3sls(eqs::AbstractVector, Z;
         R_mat = UpperTriangular(F_qr.R)
         dR = abs.(diag(R_mat))
         if !isempty(dR) && minimum(dR) > sqrt(eps(T)) * maximum(dR)
-            beta = Vector{T}(F_qr \ My)
+            beta_eff = Vector{T}(F_qr \ My)
             Rinv = R_mat \ Matrix{T}(I, K_tot, K_tot)
-            A = Matrix{T}(Symmetric(Rinv * Rinv'))
+            A_eff = Matrix{T}(Symmetric(Rinv * Rinv'))
         else
-            A = Matrix{T}(robust_inv(Symmetric(MX' * MX); rcond_tol=eps(T)))
-            beta = A * (MX' * My)
+            A_eff = Matrix{T}(robust_inv(Symmetric(MX' * MX); rcond_tol=eps(T)))
+            beta_eff = A_eff * (MX' * My)
         end
     else
         W_Q = Matrix{T}(robust_inv(Hermitian(S_QQ); rcond_tol=eps(T)))
         Amat = QtX' * W_Q * QtX
         rhs = QtX' * (W_Q * Qty)
-        A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
-        beta = A * rhs
+        A_eff = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
+        beta_eff = A_eff * rhs
+    end
+
+    if all_kept
+        beta = beta_eff
+        A = A_eff
+    else
+        beta = zeros(T, K_full)
+        beta[keep_global] .= beta_eff
+        A = zeros(T, K_full, K_full)
+        A[keep_global, keep_global] .= A_eff
     end
 
     betablk = _split_beta(beta, Xs)
     resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]   # residuals from ORIGINAL X
     fitted = [Xs[j] * betablk[j] for j in 1:M]
-    ses = [sqrt.(max.(diag(A)[_block_range(Xs, j)], zero(T))) for j in 1:M]
+    ses = [_safe_diag_se(diag(A)[_block_range(Xs, j)]) for j in 1:M]
 
     det_sigma = det(Sigma)
     mcr2 = _mcelroy_r2(resids, ys, Sinv)

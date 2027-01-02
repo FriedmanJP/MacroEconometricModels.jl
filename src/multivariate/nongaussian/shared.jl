@@ -120,7 +120,7 @@ function _delta_B0_se(params::AbstractVector{T}, V::AbstractMatrix{T}, B0_fn, n:
     end
     J = ForwardDiff.jacobian(p -> vec(B0_fn(p)), Vector{T}(params))
     VB = J * V * J'
-    se = reshape(sqrt.(max.(diag(VB), zero(T))), n, n)
+    se = reshape(_safe_diag_se(VB), n, n)
     _finite_se!(se)
     se, Matrix{T}(VB)
 end

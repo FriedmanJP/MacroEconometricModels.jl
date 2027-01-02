@@ -442,6 +442,7 @@ Other options: `:mle` (inverse information, R's `summary(glm(...))` errors), `:h
 - `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
 - `max_iter::Int=100` — maximum IRLS iterations.
 - `tol::Real=default_abstol(T)` — IRLS convergence tolerance.
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 - `depvar::String="y"` — dependent variable display name.
 
 # Returns
@@ -470,6 +471,7 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           clusters::Union{Nothing,AbstractVector}=nothing,
                           max_iter::Int=100,
                           tol::Real=default_abstol(T),
+                          collinearity::Symbol=:omit,
                           depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
 
@@ -482,8 +484,17 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     offv = off === nothing ? zeros(T, n) : off
 
-    beta, mu, w, loglik_val, converged, iterations =
-        _irls_poisson(yv, Xm, offv; max_iter=max_iter, tol=T(tol))
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_poisson")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_poisson: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
+
+    beta_fit, mu, w, loglik_val, converged, iterations =
+        _irls_poisson(yv, X_fit, offv; max_iter=max_iter, tol=T(tol))
     converged || _warn_nonconvergence("estimate_poisson", iterations, max_iter)
 
     # ---- Null model (intercept only, same offset) ----
@@ -493,18 +504,23 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
     pseudo_r2 = loglik_null == zero(T) ? T(NaN) : one(T) - loglik_val / loglik_null
     dev = _poisson_deviance(yv, mu)
     null_dev = _poisson_deviance(yv, mu0)
-    aic_val = -2 * loglik_val + 2 * T(k)
-    bic_val = -2 * loglik_val + log(T(n)) * T(k)
+    aic_val = -2 * loglik_val + 2 * T(k_eff)
+    bic_val = -2 * loglik_val + log(T(n)) * T(k_eff)
 
-    info_inv = Matrix{T}(robust_inv(Xm' * Diagonal(w) * Xm))
-    vcov_mat = if cov_type === :mle || cov_type === :ols
+    info_inv = Matrix{T}(robust_inv(X_fit' * Diagonal(w) * X_fit))
+    vcov_fit = if cov_type === :mle || cov_type === :ols
         info_inv
     else
         # Score residuals y - μ with the IRLS weights (GMT pseudo-ML sandwich)
-        _reg_vcov(Xm, yv .- mu, cov_type, info_inv; clusters=clusters, weights=w)
+        _reg_vcov(X_fit, yv .- mu, cov_type, info_inv; clusters=clusters, weights=w)
     end
 
-    PoissonModel{T}(yv, Xm, beta, Matrix{T}(vcov_mat),
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_fit
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_fit
+
+    PoissonModel{T}(yv, Xm, beta, vcov_mat,
                     _count_dev_residuals(yv, mu, zero(T)), mu, off,
                     loglik_val, loglik_null, pseudo_r2, dev, null_dev,
                     aic_val, bic_val, vn, converged, iterations, cov_type, depvar)
@@ -583,6 +599,7 @@ Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = 
 - `varnames::Union{Nothing,Vector{String}}=nothing` — regressor names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum L-BFGS optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 - `depvar::String="y"` — dependent variable display name.
 
 # Algorithm
@@ -613,6 +630,7 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          max_iter::Int=1000,
                          tol::Real=default_abstol(T),
+                         collinearity::Symbol=:omit,
                          depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
     n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including alpha)"))
@@ -624,22 +642,31 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     end
     offv = off === nothing ? zeros(T, n) : off
 
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_negbin")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_negbin: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
+
     # ---- Starting values: Poisson β, Cameron–Trivedi moment α ----
-    beta0, mu0, _, _, _, _ = _irls_poisson(yv, Xm, offv; max_iter=100, tol=default_abstol(T))
+    beta0, mu0, _, _, _, _ = _irls_poisson(yv, X_fit, offv; max_iter=100, tol=default_abstol(T))
     a_mom = _ct_moment_alpha(yv, mu0)
     alpha0 = clamp(a_mom, T(1e-3), T(10))
 
-    obj = p -> _nb2_negll(p, yv, Xm, offv)
+    obj = p -> _nb2_negll(p, yv, X_fit, offv)
     p0 = vcat(beta0, log(alpha0))
     res = _minimize_unconstrained(obj, p0;
         method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
     p̂ = res.minimizer
-    beta = Vector{T}(p̂[1:k])
-    alpha = max(exp(p̂[k+1]), T(1e-10))
+    beta_fit = Vector{T}(p̂[1:k_eff])
+    alpha = max(exp(p̂[k_eff+1]), T(1e-10))
     converged = res.converged
     converged || _warn_nonconvergence("estimate_negbin", res.iterations, max_iter)
 
-    eta = Xm * beta .+ offv
+    eta = X_fit * beta_fit .+ offv
     mu = exp.(min.(eta, T(700)))
 
     # Covariance of (β, α): interior uses delta method from (β, log α); boundary α <= 1e-6
@@ -647,55 +674,60 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     # I(β, 0) = blkdiag(X'diag(μ)X, 0.5 Σ μ²) if the constrained boundary Hessian is not PD).
     # Robust/clustered sandwiches replace the bread with bread * B * bread via exact scores.
     is_mle_cov = (cov_type === :mle || cov_type === :ols)
-    V = if alpha > T(1e-6)
+    V_fit = if alpha > T(1e-6)
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
         Vp_use = if is_mle_cov
             Vp
         else
-            S_p = _nb2_score_matrix(beta, alpha, yv, Xm, offv; log_alpha=true)
+            S_p = _nb2_score_matrix(beta_fit, alpha, yv, X_fit, offv; log_alpha=true)
             B_p = if cov_type === :cluster
                 _score_cluster_meat(S_p, clusters; df_corr=true)[1]
             elseif cov_type === :hc1
-                (T(n) / T(n - k - 1)) .* (S_p' * S_p)
+                (T(n) / T(n - k_eff - 1)) .* (S_p' * S_p)
             else
                 S_p' * S_p
             end
             Vp * B_p * Vp
         end
-        J = Matrix{T}(I, k + 1, k + 1)
-        J[k+1, k+1] = alpha
+        J = Matrix{T}(I, k_eff + 1, k_eff + 1)
+        J[k_eff+1, k_eff+1] = alpha
         Matrix{T}(Symmetric(J * Vp_use * J'))
     else
-        obj_ba = q -> -_nb2_loglik(@view(q[1:k]), q[k + 1], yv, Xm, offv)
-        H_ba = Matrix{T}(Symmetric(ForwardDiff.hessian(obj_ba, vcat(beta, alpha))))
+        obj_ba = q -> -_nb2_loglik(@view(q[1:k_eff]), q[k_eff + 1], yv, X_fit, offv)
+        H_ba = Matrix{T}(Symmetric(ForwardDiff.hessian(obj_ba, vcat(beta_fit, alpha))))
         ev_ba = eigvals(Symmetric(H_ba))
         V_bread = if !isempty(ev_ba) && minimum(ev_ba) > T(1e-8) * max(maximum(ev_ba), one(T))
             Matrix{T}(Symmetric(robust_inv(Hermitian(H_ba))))
         else
-            V_b = zeros(T, k + 1, k + 1)
-            V_b[1:k, 1:k] .= Matrix{T}(robust_inv(Hermitian(Matrix{T}(Symmetric((Xm .* mu)' * Xm)))))
+            V_b = zeros(T, k_eff + 1, k_eff + 1)
+            V_b[1:k_eff, 1:k_eff] .= Matrix{T}(robust_inv(Hermitian(Matrix{T}(Symmetric((X_fit .* mu)' * X_fit)))))
             info_a = T(0.5) * sum(abs2, mu)
-            V_b[k + 1, k + 1] = info_a > zero(T) ? one(T) / info_a : T(NaN)
+            V_b[k_eff + 1, k_eff + 1] = info_a > zero(T) ? one(T) / info_a : T(NaN)
             V_b
         end
         if is_mle_cov
             V_bread
         else
-            S_ba = _nb2_score_matrix(beta, alpha, yv, Xm, offv; log_alpha=false)
+            S_ba = _nb2_score_matrix(beta_fit, alpha, yv, X_fit, offv; log_alpha=false)
             B_ba = if cov_type === :cluster
                 _score_cluster_meat(S_ba, clusters; df_corr=true)[1]
             elseif cov_type === :hc1
-                (T(n) / T(n - k - 1)) .* (S_ba' * S_ba)
+                (T(n) / T(n - k_eff - 1)) .* (S_ba' * S_ba)
             else
                 S_ba' * S_ba
             end
             Matrix{T}(Symmetric(V_bread * B_ba * V_bread))
         end
     end
-    alpha_se = sqrt(max(V[k+1, k+1], zero(T)))
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_fit
+    V = zeros(T, k + 1, k + 1)
+    idx_v = vcat(keep_idx, k + 1)
+    V[idx_v, idx_v] .= V_fit
+    alpha_se = _safe_diag_se(T[V[k+1, k+1]])[1]
 
-    loglik_val = _nb2_loglik(beta, alpha, yv, Xm, offv)
+    loglik_val = _nb2_loglik(beta_fit, alpha, yv, X_fit, offv)
 
     # ---- Null model: intercept-only NegBin2, same offset ----
     ones_n = ones(T, n, 1)
@@ -705,7 +737,7 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     loglik_null = -res0.minimum
 
     pseudo_r2 = loglik_null == zero(T) ? T(NaN) : one(T) - loglik_val / loglik_null
-    npar = k + 1
+    npar = k_eff + 1
     aic_val = -2 * loglik_val + 2 * T(npar)
     bic_val = -2 * loglik_val + log(T(n)) * T(npar)
 
@@ -836,11 +868,26 @@ function incidence_rate_ratio(m::Union{PoissonModel{T},NegBinModel{T}};
     lv = _validate_conf_level(conf_level)
     beta = m.beta
     se_beta = stderror(m)
+    k = length(beta)
+    omitted = _infer_omitted_mask(m.X, beta, @view m.vcov_mat[1:k, 1:k])
     irr = exp.(beta)
     z_crit = T(_conf_z(lv))
-    OddsRatio{T}(irr, irr .* se_beta,
-                 exp.(beta .- z_crit .* se_beta),
-                 exp.(beta .+ z_crit .* se_beta),
+    se_irr = irr .* se_beta
+    ci_lower = exp.(beta .- z_crit .* se_beta)
+    ci_upper = exp.(beta .+ z_crit .* se_beta)
+    @inbounds for j in 1:k
+        if omitted[j]
+            irr[j] = T(NaN)
+            se_irr[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        elseif !isfinite(se_beta[j]) || se_beta[j] <= zero(T)
+            se_irr[j] = T(NaN)
+            ci_lower[j] = T(NaN)
+            ci_upper[j] = T(NaN)
+        end
+    end
+    OddsRatio{T}(irr, se_irr, ci_lower, ci_upper,
                  copy(m.varnames), T(lv),
                  "Incidence Rate Ratios", "IRR")
 end
@@ -899,21 +946,26 @@ function marginal_effects(m::Union{PoissonModel{T},NegBinModel{T}};
     me = g(m.beta)
     G = ForwardDiff.jacobian(g, m.beta)             # k × k
     Vb = m.vcov_mat[1:k, 1:k]
-    se = sqrt.(max.(diag(G * Vb * G'), zero(T)))
+    se = _safe_diag_se(G * Vb * G')
 
+    omitted = _infer_omitted_mask(m.X, m.beta, Vb)
+    z_crit = T(_conf_z(lv))
     z_stat = Vector{T}(undef, k)
     p_values = Vector{T}(undef, k)
+    ci_lower = Vector{T}(undef, k)
+    ci_upper = Vector{T}(undef, k)
     @inbounds for j in 1:k
-        z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
-    end
-    z_crit = T(_conf_z(lv))
-    ci_lower = me .- z_crit .* se
-    ci_upper = me .+ z_crit .* se
-    @inbounds for j in 1:k
-        if kinds[j] == :intercept
+        if kinds[j] == :intercept || omitted[j]
             me[j] = T(NaN); se[j] = T(NaN); z_stat[j] = T(NaN)
             p_values[j] = T(NaN); ci_lower[j] = T(NaN); ci_upper[j] = T(NaN)
+        elseif !isfinite(se[j]) || se[j] <= zero(T)
+            se[j] = T(NaN); z_stat[j] = T(NaN)
+            p_values[j] = T(NaN); ci_lower[j] = T(NaN); ci_upper[j] = T(NaN)
+        else
+            z_stat[j] = me[j] / se[j]
+            p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
+            ci_lower[j] = me[j] - z_crit * se[j]
+            ci_upper[j] = me[j] + z_crit * se[j]
         end
     end
     MarginalEffects{T}(me, se, z_stat, p_values, ci_lower, ci_upper,
@@ -944,15 +996,16 @@ end
 
 StatsAPI.vcov(m::PoissonModel) = m.vcov_mat
 StatsAPI.stderror(m::PoissonModel{T}) where {T} =
-    sqrt.(max.(diag(m.vcov_mat), zero(T)))
-StatsAPI.dof(m::PoissonModel) = length(m.beta)
-StatsAPI.dof_residual(m::PoissonModel) = length(m.y) - length(m.beta)
+    _safe_diag_se(m.vcov_mat)
+StatsAPI.dof(m::PoissonModel) = count(!, _infer_omitted_mask(m.X, m.beta, m.vcov_mat))
+StatsAPI.dof_residual(m::PoissonModel) = length(m.y) - StatsAPI.dof(m)
 
 StatsAPI.vcov(m::NegBinModel) = m.vcov_mat[1:length(m.beta), 1:length(m.beta)]
 StatsAPI.stderror(m::NegBinModel{T}) where {T} =
-    sqrt.(max.(diag(m.vcov_mat)[1:length(m.beta)], zero(T)))
-StatsAPI.dof(m::NegBinModel) = length(m.beta) + 1
-StatsAPI.dof_residual(m::NegBinModel) = length(m.y) - length(m.beta) - 1
+    _safe_diag_se(diag(m.vcov_mat)[1:length(m.beta)])
+StatsAPI.dof(m::NegBinModel) =
+    count(!, _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:length(m.beta), 1:length(m.beta)])) + 1
+StatsAPI.dof_residual(m::NegBinModel) = length(m.y) - StatsAPI.dof(m)
 
 function StatsAPI.confint(m::Union{PoissonModel{T},NegBinModel{T}};
                           level::Real=DEFAULT_CI_MICRO) where {T}
@@ -1001,8 +1054,9 @@ function Base.show(io::IO, m::PoissonModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
     banner = m.converged ? nothing :
         "Warning: Convergence not achieved after $(m.iterations) iterations."
+    om = _infer_omitted_mask(m.X, m.beta, m.vcov_mat)
     chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
-        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null; omitted=om)
     left_pairs = Pair{String,Any}[
         "Dependent variable"  => m.depvar,
         "Estimator"           => "Poisson (log link)",
@@ -1024,7 +1078,7 @@ function Base.show(io::IO, m::PoissonModel{T};
     _estimation_header(io, "Poisson Regression", left_pairs, right_pairs;
                        banner_warning=banner)
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-                dist=:z, level=conf_level)
+                dist=:z, level=conf_level, omitted_rows=any(om) ? findall(om) : nothing)
     _sig_legend(io)
 end
 
@@ -1032,8 +1086,10 @@ function Base.show(io::IO, m::NegBinModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
     banner = m.converged ? nothing :
         "Warning: Convergence not achieved after $(m.iterations) iterations."
+    k_b = length(m.beta)
+    om = _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:k_b, 1:k_b])
     chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
-        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null; omitted=om)
     left_pairs = Pair{String,Any}[
         "Dependent variable"  => m.depvar,
         "Estimator"           => "Negative Binomial 2 (log link)",
@@ -1056,7 +1112,7 @@ function Base.show(io::IO, m::NegBinModel{T};
     _estimation_header(io, "Negative Binomial Regression", left_pairs, right_pairs;
                        banner_warning=banner)
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-                dist=:z, level=conf_level)
+                dist=:z, level=conf_level, omitted_rows=any(om) ? findall(om) : nothing)
     _coef_table(io, "Dispersion", ["alpha"], [m.alpha], [m.alpha_se];
                 dist=:z, level=conf_level)
     _sig_legend(io)

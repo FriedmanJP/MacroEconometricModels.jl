@@ -324,7 +324,7 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     J = ForwardDiff.jacobian(th -> _star_resid(th, y_eff, z, sv, sigma_s, ttype, k, nc),
                              theta_hat)
     covm = Matrix{T}(robust_inv(Hermitian(J' * J); silent=true)) .* sigma2
-    se_all = sqrt.(max.(diag(covm), zero(T)))
+    se_all = _safe_diag_se(covm)
     se_phi1 = se_all[1:k]
     se_phi2 = se_all[(k + 1):(2k)]
     # θ carries log γ, so SE(γ) = γ·SE(log γ) by the delta method.

@@ -470,6 +470,7 @@ from the delta method applied to the inverse observed-information matrix. `dist=
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 - `depvar::String="y"` — dependent variable display name.
 
 # Returns
@@ -495,6 +496,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
                         clusters::Union{Nothing,AbstractVector}=nothing,
                         varnames::Union{Nothing,Vector{String}}=nothing,
                         max_iter::Int=1000, tol::Real=default_abstol(T),
+                        collinearity::Symbol=:omit,
                         depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -518,6 +520,15 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     vn = something(varnames, ["x$i" for i in 1:k])
     length(vn) == k || throw(ArgumentError("varnames must have length $k"))
 
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_tobit")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_tobit: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
+
     n_left  = isfinite(L) ? count(<=(L), yv) : 0
     n_right = isfinite(U) ? count(>=(U), yv) : 0
     n_uncensored = n - n_left - n_right
@@ -525,8 +536,8 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         "Tobit estimation requires at least one uncensored observation strictly inside ($L, $U) (all $n observations are censored)"))
 
     # ---- Starting values from OLS ----
-    beta0 = Xm \ yv
-    resid0 = yv .- Xm * beta0
+    beta0 = X_fit \ yv
+    resid0 = yv .- X_fit * beta0
     sigma0 = max(std(resid0), sqrt(eps(T)))
 
     # ---- Optimize ----
@@ -534,22 +545,22 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     if dist === :normal
         # Olsen space: params = [δ; η], δ = β/σ, η = log(1/σ)
         p0 = vcat(beta0 ./ sigma0, log(one(T) / sigma0))
-        obj = p -> _tobit_negll_olsen(p, yv, Xm, L, U)
+        obj = p -> _tobit_negll_olsen(p, yv, X_fit, L, U)
         res = _minimize_unconstrained(obj, p0;
             method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
         p̂ = res.minimizer
-        δ̂ = p̂[1:k]; η̂ = p̂[k+1]; γ̂ = exp(η̂)
+        δ̂ = p̂[1:k_eff]; η̂ = p̂[k_eff+1]; γ̂ = exp(η̂)
         σ̂ = one(T) / γ̂
-        β̂ = δ̂ ./ γ̂
+        β̂_fit = δ̂ ./ γ̂
         # Observed information in (δ, η) space → covariance
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
         Vp_use = if is_mle_cov
             Vp
         else
-            S_mat = Matrix{T}(undef, n, k + 1)
+            S_mat = Matrix{T}(undef, n, k_eff + 1)
             @inbounds for i in 1:n
-                xi = @view Xm[i, :]
+                xi = @view X_fit[i, :]
                 yi = yv[i]
                 S_mat[i, :] .= ForwardDiff.gradient(
                     p -> _tobit_obs_ll_olsen(p, yi, xi, L, U), p̂)
@@ -559,29 +570,29 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         # Jacobian J = ∂(β, σ)/∂(δ, η):  β_j = δ_j e^{-η},  σ = e^{-η}
         #   ∂β_j/∂δ_l = (l==j) e^{-η} = (l==j) σ ;  ∂β_j/∂η = -δ_j e^{-η} = -β_j
         #   ∂σ/∂δ_l   = 0                          ;  ∂σ/∂η   = -e^{-η}   = -σ
-        J = zeros(T, k + 1, k + 1)
-        for j in 1:k
+        J = zeros(T, k_eff + 1, k_eff + 1)
+        for j in 1:k_eff
             J[j, j] = σ̂
-            J[j, k+1] = -β̂[j]
+            J[j, k_eff+1] = -β̂_fit[j]
         end
-        J[k+1, k+1] = -σ̂
-        V = Symmetric(J * Vp_use * J')
+        J[k_eff+1, k_eff+1] = -σ̂
+        V_fit = Symmetric(J * Vp_use * J')
     else
         # Direct (β, log σ) space
         p0 = vcat(beta0, log(sigma0))
-        obj = p -> _tobit_negll_direct(p, yv, Xm, L, U, dist)
+        obj = p -> _tobit_negll_direct(p, yv, X_fit, L, U, dist)
         res = _minimize_unconstrained(obj, p0;
             method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
         p̂ = res.minimizer
-        β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
+        β̂_fit = p̂[1:k_eff]; σ̂ = exp(p̂[k_eff+1])
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
         Vp_use = if is_mle_cov
             Vp
         else
-            S_mat = Matrix{T}(undef, n, k + 1)
+            S_mat = Matrix{T}(undef, n, k_eff + 1)
             @inbounds for i in 1:n
-                xi = @view Xm[i, :]
+                xi = @view X_fit[i, :]
                 yi = yv[i]
                 S_mat[i, :] .= ForwardDiff.gradient(
                     p -> _tobit_obs_ll_direct(p, yi, xi, L, U, dist), p̂)
@@ -589,23 +600,27 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
             _mle_score_sandwich(Vp, S_mat, cov_type, clusters)
         end
         # J: β identity, σ = e^{logσ} ⇒ ∂σ/∂logσ = σ
-        J = Matrix{T}(I, k + 1, k + 1)
-        J[k+1, k+1] = σ̂
-        V = Symmetric(J * Vp_use * J')
+        J = Matrix{T}(I, k_eff + 1, k_eff + 1)
+        J[k_eff+1, k_eff+1] = σ̂
+        V_fit = Symmetric(J * Vp_use * J')
     end
 
-    Vfull = Matrix{T}(V)
+    β̂ = zeros(T, k)
+    β̂[keep_idx] .= β̂_fit
+    Vfull = zeros(T, k + 1, k + 1)
+    idx_v = vcat(keep_idx, k + 1)
+    Vfull[idx_v, idx_v] .= Matrix{T}(V_fit)
     converged = res.converged
     converged || _warn_nonconvergence("estimate_tobit", res.iterations, max_iter)
-    fitted = Xm * β̂
+    fitted = X_fit * β̂_fit
     resid = yv .- fitted
 
     D = _tobit_stddist(dist, T)
-    loglik = _tobit_loglik(β̂, σ̂, yv, Xm, L, U, D)
-    npar = k + 1
+    loglik = _tobit_loglik(β̂_fit, σ̂, yv, X_fit, L, U, D)
+    npar = k_eff + 1
     aic = -2 * loglik + 2 * T(npar)
     bic = -2 * loglik + log(T(n)) * T(npar)
-    sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
+    sigma_se = _safe_diag_se(T[Vfull[k+1, k+1]])[1]
 
     TobitModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
                   loglik, aic, bic, L, U, n_left, n_right, dist, vn, :tobit, converged, depvar, cov_type)
@@ -641,6 +656,7 @@ Optimizes `(β, log σ)` with `Optim.LBFGS` and forward-mode autodiff; delta-met
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw `SingularSystemError`).
 - `depvar::String="y"` — dependent variable display name.
 
 # Examples
@@ -661,6 +677,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                            clusters::Union{Nothing,AbstractVector}=nothing,
                            varnames::Union{Nothing,Vector{String}}=nothing,
                            max_iter::Int=1000, tol::Real=default_abstol(T),
+                           collinearity::Symbol=:omit,
                            depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -685,44 +702,59 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     vn = something(varnames, ["x$i" for i in 1:k])
     length(vn) == k || throw(ArgumentError("varnames must have length $k"))
 
-    beta0 = Xm \ yv
-    resid0 = yv .- Xm * beta0
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_truncreg")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_truncreg: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+    X_fit = k_eff == k ? Xm : Xm[:, keep_idx]
+
+    beta0 = X_fit \ yv
+    resid0 = yv .- X_fit * beta0
     sigma0 = max(std(resid0), sqrt(eps(T)))
 
     p0 = vcat(beta0, log(sigma0))
-    obj = p -> _truncreg_negll(p, yv, Xm, L, U)
+    obj = p -> _truncreg_negll(p, yv, X_fit, L, U)
     res = _minimize_unconstrained(obj, p0;
         method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
     p̂ = res.minimizer
-    β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
+    β̂_fit = p̂[1:k_eff]; σ̂ = exp(p̂[k_eff+1])
 
     H = ForwardDiff.hessian(obj, p̂)
     Vp = Matrix{T}(robust_inv(H))
     Vp_use = if cov_type === :mle || cov_type === :ols
         Vp
     else
-        S_mat = Matrix{T}(undef, n, k + 1)
+        S_mat = Matrix{T}(undef, n, k_eff + 1)
         @inbounds for i in 1:n
-            xi = @view Xm[i, :]
+            xi = @view X_fit[i, :]
             yi = yv[i]
             S_mat[i, :] .= ForwardDiff.gradient(
                 p -> _truncreg_obs_ll(p, yi, xi, L, U), p̂)
         end
         _mle_score_sandwich(Vp, S_mat, cov_type, clusters)
     end
-    J = Matrix{T}(I, k + 1, k + 1)
-    J[k+1, k+1] = σ̂
-    Vfull = Matrix{T}(Symmetric(J * Vp_use * J'))
+    J = Matrix{T}(I, k_eff + 1, k_eff + 1)
+    J[k_eff+1, k_eff+1] = σ̂
+    V_fit = Matrix{T}(Symmetric(J * Vp_use * J'))
+
+    β̂ = zeros(T, k)
+    β̂[keep_idx] .= β̂_fit
+    Vfull = zeros(T, k + 1, k + 1)
+    idx_v = vcat(keep_idx, k + 1)
+    Vfull[idx_v, idx_v] .= V_fit
 
     converged = res.converged
     converged || _warn_nonconvergence("estimate_truncreg", res.iterations, max_iter)
-    fitted = Xm * β̂
+    fitted = X_fit * β̂_fit
     resid = yv .- fitted
     loglik = -res.minimum
-    npar = k + 1
+    npar = k_eff + 1
     aic = -2 * loglik + 2 * T(npar)
     bic = -2 * loglik + log(T(n)) * T(npar)
-    sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
+    sigma_se = _safe_diag_se(T[Vfull[k+1, k+1]])[1]
 
     TruncRegModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
                      loglik, aic, bic, L, U, n, :normal, vn, :truncreg, converged, depvar, cov_type)
@@ -926,21 +958,26 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
     me = g(theta)
     G = ForwardDiff.jacobian(g, theta)            # k × (k+1)
     var_me = G * m.vcov_mat * G'
-    se = sqrt.(max.(diag(var_me), zero(T)))
+    se = _safe_diag_se(var_me)
 
+    omitted = _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:k, 1:k])
+    z_crit = T(_conf_z(lv))
     z_stat = Vector{T}(undef, k)
     p_values = Vector{T}(undef, k)
+    ci_lower = Vector{T}(undef, k)
+    ci_upper = Vector{T}(undef, k)
     @inbounds for j in 1:k
-        z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
-    end
-    z_crit = T(_conf_z(lv))
-    ci_lower = me .- z_crit .* se
-    ci_upper = me .+ z_crit .* se
-    @inbounds for j in 1:k
-        if kinds[j] == :intercept
+        if kinds[j] == :intercept || omitted[j]
             me[j] = T(NaN); se[j] = T(NaN); z_stat[j] = T(NaN)
             p_values[j] = T(NaN); ci_lower[j] = T(NaN); ci_upper[j] = T(NaN)
+        elseif !isfinite(se[j]) || se[j] <= zero(T)
+            se[j] = T(NaN); z_stat[j] = T(NaN)
+            p_values[j] = T(NaN); ci_lower[j] = T(NaN); ci_upper[j] = T(NaN)
+        else
+            z_stat[j] = me[j] / se[j]
+            p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
+            ci_lower[j] = me[j] - z_crit * se[j]
+            ci_upper[j] = me[j] + z_crit * se[j]
         end
     end
     MarginalEffects{T}(me, se, z_stat, p_values, ci_lower, ci_upper,
@@ -958,13 +995,14 @@ for M in (:TobitModel, :TruncRegModel)
         StatsAPI.residuals(m::$M) = m.residuals
         StatsAPI.predict(m::$M) = m.fitted
         StatsAPI.nobs(m::$M) = length(m.y)
-        StatsAPI.dof(m::$M) = length(m.beta) + 1
-        StatsAPI.dof_residual(m::$M) = length(m.y) - length(m.beta) - 1
+        StatsAPI.dof(m::$M) =
+            count(!, _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:length(m.beta), 1:length(m.beta)])) + 1
+        StatsAPI.dof_residual(m::$M) = length(m.y) - StatsAPI.dof(m)
         StatsAPI.loglikelihood(m::$M) = m.loglik
         StatsAPI.aic(m::$M) = m.aic
         StatsAPI.bic(m::$M) = m.bic
         StatsAPI.islinear(::$M) = false
-        StatsAPI.stderror(m::$M) = sqrt.(max.(diag(m.vcov_mat)[1:length(m.beta)], zero(eltype(m.beta))))
+        StatsAPI.stderror(m::$M) = _safe_diag_se(diag(m.vcov_mat)[1:length(m.beta)])
     end
 end
 
@@ -995,7 +1033,9 @@ function Base.show(io::IO, m::TobitModel{T};
     lo = isfinite(m.lower) ? _fmt(m.lower) : "-Inf"
     up = isfinite(m.upper) ? _fmt(m.upper) : "Inf"
     banner = m.converged ? nothing : "Warning: Optimization did not converge."
-    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
+    k_b = length(m.beta)
+    om = _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:k_b, 1:k_b])
+    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X; omitted=om)
 
     left_pairs = Pair{String,Any}[
         "Dependent variable" => m.depvar,
@@ -1017,7 +1057,7 @@ function Base.show(io::IO, m::TobitModel{T};
     _estimation_header(io, "Tobit Regression", left_pairs, right_pairs;
                        banner_warning=banner)
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-                dist=:z, level=conf_level)
+                dist=:z, level=conf_level, omitted_rows=any(om) ? findall(om) : nothing)
     _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se];
                 dist=:z, level=conf_level)
     _sig_legend(io)
@@ -1028,7 +1068,9 @@ function Base.show(io::IO, m::TruncRegModel{T};
     lo = isfinite(m.lower) ? _fmt(m.lower) : "-Inf"
     up = isfinite(m.upper) ? _fmt(m.upper) : "Inf"
     banner = m.converged ? nothing : "Warning: Optimization did not converge."
-    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
+    k_b = length(m.beta)
+    om = _infer_omitted_mask(m.X, m.beta, @view m.vcov_mat[1:k_b, 1:k_b])
+    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X; omitted=om)
 
     left_pairs = Pair{String,Any}[
         "Dependent variable" => m.depvar,
@@ -1048,7 +1090,7 @@ function Base.show(io::IO, m::TruncRegModel{T};
     _estimation_header(io, "Truncated Regression", left_pairs, right_pairs;
                        banner_warning=banner)
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-                dist=:z, level=conf_level)
+                dist=:z, level=conf_level, omitted_rows=any(om) ? findall(om) : nothing)
     _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se];
                 dist=:z, level=conf_level)
     _sig_legend(io)

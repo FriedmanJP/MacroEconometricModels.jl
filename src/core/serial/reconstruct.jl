@@ -179,6 +179,13 @@ end
 
 serial_field_default(::Type{<:CrossSectionData}, ::Val{:obs_labels}) = String[]
 serial_field_default(::Type{<:CrossSectionData}, ::Val{:weights}) = nothing
+serial_field_default(::Type{<:DIDResult}, ::Val{:band_type}) = :pointwise
+serial_field_default(::Type{<:DIDResult}, ::Val{:crit_value}) = NaN
+serial_field_default(::Type{<:DIDResult}, ::Val{:group_time_axis}) = :calendar
+serial_field_default(::Type{<:DIDResult}, ::Val{:all_times}) = nothing
+serial_field_default(::Type{<:DIDResult}, ::Val{:group_time_se}) = nothing
+serial_field_default(::Type{<:DIDResult}, ::Val{:cell_ng}) = nothing
+serial_field_default(::Type{<:DIDResult}, ::Val{:cell_infl}) = nothing
 
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     fnames = serial_fields(T)

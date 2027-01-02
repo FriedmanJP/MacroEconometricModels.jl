@@ -404,4 +404,89 @@ end
         end
         @test isempty(asym_fns)
     end
+
+    @testset "Relocated provenance fallbacks & LBT BLAS config (#1185)" begin
+        expected_ver = String(TOML.parsefile(joinpath(dirname(TEST_ROOT), "Project.toml"))["version"])
+        @test !isempty(_MEM._REPRO_COMPILED_PKG_VERSION)
+        @test _MEM._REPRO_COMPILED_PKG_VERSION == expected_ver
+        @test _MEM._REPRO_COMPILED_PKG_VERSION != "unknown"
+        @test haskey(_MEM._REPRO_COMPILED_DEPS, "Distributions")
+        @test haskey(_MEM._REPRO_COMPILED_DEPS, "StatsAPI")
+        @test _MEM._REPRO_COMPILED_DEP_VERSIONS["Distributions"] != "unknown"
+        @test _MEM._REPRO_COMPILED_DEP_VERSIONS["Distributions"] != "stdlib"
+        expected_la = let v = Base.pkgversion(LinearAlgebra)
+            v === nothing ? "stdlib" : string(v)
+        end
+        @test _MEM._REPRO_COMPILED_DEP_VERSIONS["LinearAlgebra"] == expected_la
+
+        # Runtime pkgversion unavailable (relocated binary) falls back to compiled constant
+        @test _MEM._repro_package_version(; runtime_ver=nothing) == expected_ver
+        @test _MEM._repro_package_version(; runtime_ver=nothing) != "unknown"
+        @test _MEM._repro_package_version(; runtime_ver=nothing, compiled_ver="") == "unknown"
+
+        # LBT BLAS config formatting
+        bc = _MEM._repro_blas_config()
+        @test !isempty(bc) && bc != "unknown"
+        @test !occursin('\n', bc)
+        if isdefined(LinearAlgebra.BLAS, :lbt_get_config)
+            expected_bc = replace(strip(string(LinearAlgebra.BLAS.lbt_get_config())), r"\s+" => " ")
+            @test bc == expected_bc
+        end
+
+        # Missing Project.toml / non-git directory simulation
+        mktempdir() do empty_dir
+            deps_missing = _MEM._repro_dependency_versions(; dir=empty_dir)
+            @test !isempty(deps_missing)
+            @test deps_missing["Distributions"] == _MEM._REPRO_COMPILED_DEP_VERSIONS["Distributions"]
+            @test deps_missing["Distributions"] != "stdlib"
+            @test deps_missing["LinearAlgebra"] == expected_la
+            @test !isempty(_MEM._repro_dependency_versions(; dir=nothing))
+
+            # Fallback to compile-time captured version when module is unloaded
+            deps_unloaded = _MEM._repro_dependency_versions(
+                ; dir=empty_dir,
+                compiled_deps=Dict("SyntheticPkg" => "00000000-0000-0000-0000-000000000001"),
+                compiled_versions=Dict("SyntheticPkg" => "1.2.3"))
+            @test deps_unloaded["SyntheticPkg"] == "1.2.3"
+
+            # Git fallback when .git/ is absent
+            @test _MEM._compute_git_info(; dir=empty_dir) == _MEM._REPRO_COMPILED_GIT_INFO
+            @test _MEM._compute_git_info(; dir=nothing) == _MEM._REPRO_COMPILED_GIT_INFO
+            @test _MEM._compute_git_info(; dir=empty_dir, fallback=("unknown", false)) == ("unknown", false)
+
+            # Registry Manifest.toml git-tree-sha1 discovery (UUID-checked)
+            fake_tree = "0123456789abcdef0123456789abcdef01234567"
+            good_manifest = joinpath(empty_dir, "Manifest_good.toml")
+            write(good_manifest, """
+            manifest_format = "2.0"
+            [[deps.MacroEconometricModels]]
+            uuid = "14a6ec33-bcac-448e-845f-2fb6769698f1"
+            git-tree-sha1 = "$fake_tree"
+            """)
+            @test _MEM._compute_git_info(; dir=empty_dir, manifest_paths=[good_manifest],
+                                         fallback=("unknown", false)) == ("tree:" * fake_tree, false)
+
+            bad_manifest = joinpath(empty_dir, "Manifest_bad.toml")
+            write(bad_manifest, """
+            manifest_format = "2.0"
+            [[deps.MacroEconometricModels]]
+            uuid = "99999999-9999-9999-9999-999999999999"
+            git-tree-sha1 = "$fake_tree"
+            """)
+            @test _MEM._compute_git_info(; dir=empty_dir, manifest_paths=[bad_manifest],
+                                         fallback=("unknown", false)) == ("unknown", false)
+
+            # Package slug fallback for registry directory layout
+            slug_dir = joinpath(empty_dir, "packages", "MacroEconometricModels", "AbCdE")
+            mkpath(slug_dir)
+            @test _MEM._compute_git_info(; dir=slug_dir, manifest_paths=String[],
+                                         fallback=("unknown", false)) == ("slug:AbCdE", false)
+        end
+
+        # Serialized container headers record non-"unknown" package_version
+        let rng = Xoshiro(1185)
+            vm = estimate_var(randn(rng, 40, 2), 1)
+            @test _MEM._build_container(vm)["package_version"] == expected_ver
+        end
+    end
 end

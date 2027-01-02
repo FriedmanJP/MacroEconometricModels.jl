@@ -125,10 +125,13 @@ end
 
 function _system_confint(m::Union{SURModel{T},ThreeSLSModel{T}}, level::Real) where {T}
     lv = _validate_conf_level(level)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat;
+                                      restricted=(m isa SURModel && m.restricted))
     lo = T[]
     hi = T[]
     for j in eachindex(m.eqnames)
-        dof_r = max(m.nobs - length(m.betas[j]), 1)
+        k_act = count(!, oms[j])
+        dof_r = max(m.nobs - k_act, 1)
         crit = T(quantile(TDist(dof_r), 1 - (1 - lv) / 2))
         append!(lo, m.betas[j] .- crit .* m.ses[j])
         append!(hi, m.betas[j] .+ crit .* m.ses[j])
@@ -191,9 +194,11 @@ function Base.show(io::IO, m::SURModel{T}) where {T}
     extra = Any["Log-lik." _fmt(m.loglik; digits=2); "Iterations" m.iterations]
     _system_footer(io, m; title = "$kind — $(length(m.eqnames)) equations, Zellner (1962) FGLS",
         extra = extra)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat; restricted=m.restricted)
     for j in eachindex(m.eqnames)
         _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
-            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1))
+            dist = :t, dof_r = max(m.nobs - count(!, oms[j]), 1),
+            omitted_rows = any(oms[j]) ? findall(oms[j]) : nothing)
     end
     _sig_legend(io)
 end
@@ -202,9 +207,11 @@ function Base.show(io::IO, m::ThreeSLSModel{T}) where {T}
     extra = Any["Instruments/eq" join(m.n_instruments, ", ")]
     _system_footer(io, m; title = "3SLS — $(length(m.eqnames)) equations, Zellner-Theil (1962)",
         extra = extra)
+    oms = _infer_system_omitted_masks(m.betas, m.ses, m.vcov_mat)
     for j in eachindex(m.eqnames)
         _coef_table(io, "Equation: $(m.eqnames[j])", m.varnames[j], m.betas[j], m.ses[j];
-            dist = :t, dof_r = max(m.nobs - length(m.betas[j]), 1))
+            dist = :t, dof_r = max(m.nobs - count(!, oms[j]), 1),
+            omitted_rows = any(oms[j]) ? findall(oms[j]) : nothing)
     end
     _sig_legend(io)
 end

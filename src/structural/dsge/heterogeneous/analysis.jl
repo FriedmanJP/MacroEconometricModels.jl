@@ -207,6 +207,7 @@ IRF sequence `h[k]` of the output: the impact (`h=0`, row 1) is the direct feed-
 function irf(sol::HADSGESolution{T}, horizon::Int;
              ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
     horizon <= 0 && throw(ArgumentError("horizon must be positive; got $horizon"))
+    validate_option(ci_method, "ci_method", (:none,))
     lsol = sol.linear_solution
     G1 = lsol.G1
     B = lsol.impact

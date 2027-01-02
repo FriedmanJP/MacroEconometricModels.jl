@@ -40,6 +40,7 @@ function _vecm_reject_svec_ci(kwargs, method::Symbol)
             "bands would reuse a frozen SVEC rotation rather than re-identifying " *
             "each draw. Point IRFs with ci_method=:none remain available."))
     end
+    validate_option(ci, "ci_method", (:none,))
     nothing
 end
 

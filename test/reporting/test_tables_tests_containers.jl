@@ -255,7 +255,11 @@ using Test
         dng = DataFrame(ng)
         @test dng.test ==
             ["Ng-Perron MZa", "Ng-Perron MZt", "Ng-Perron MSB", "Ng-Perron MPT"]
-        @test all(ismissing, dng.p_value)
+        @test all(p -> !ismissing(p) && isfinite(p) && 0.0 <= p <= 1.0, dng.p_value)
+        @test dng.p_value[1] < 0.05  # -10.0 < -8.1 (MZa left-tail)
+        @test dng.p_value[2] < 0.05  # -2.2 < -1.98 (MZt left-tail)
+        @test dng.p_value[3] < 0.05  # 0.2 < 0.233 (MSB left-tail)
+        @test dng.p_value[4] < 0.05  # 2.5 < 3.17 (MPT left-tail)
         @test dng.decision == ["reject", "reject", "reject", "reject"]
         dg = MEM.DFGLSResult{Float64}(
             -2.5, 0.01, 2.0, 0.02, -10.0, -2.2, 0.2, 2.5, 2, :constant,
@@ -265,7 +269,8 @@ using Test
         @test nrow(ddg) == 6
         @test ddg.test[1:2] == ["DF-GLS τ", "ERS Pt"]
         @test ddg.decision[1:2] == ["reject", "reject"]        # -2.5 < -1.9; 2.0 < 2.9
-        @test ismissing(ddg.p_value[3])
+        @test all(p -> !ismissing(p) && isfinite(p) && 0.0 <= p <= 1.0, ddg.p_value[3:6])
+        @test all(p -> p < 0.05, ddg.p_value[3:6])
     end
 
     @testset "DataFrame(Johansen/Fisher-Johansen/PANIC/HEGY) (#860)" begin
@@ -300,6 +305,9 @@ using Test
         @test dhe.test[1:2] == ["HEGY t(0)", "HEGY t(π)"]
         @test dhe.decision[1:2] == ["reject", "fail to reject"]
         @test dhe.decision[3] == "reject"                      # 8.0 > 6.5 (right)
+        @test all(p -> !ismissing(p) && isfinite(p) && 0.0 <= p <= 1.0, dhe.p_value[1:3])
+        @test dhe.p_value[1] < 0.05 && dhe.p_value[2] > 0.05 && dhe.p_value[3] < 0.05
+        @test ismissing(dhe.p_value[4]) && ismissing(dhe.p_value[5])
         @test ismissing(dhe.decision[4]) && ismissing(dhe.decision[5])
     end
 
